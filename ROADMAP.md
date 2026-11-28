@@ -1,10 +1,856 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=106 -->
+<!-- ants-roadmap-id-high-water: LOTTO=153 -->
 
 # ROADMAP — LottoTracker
 
 Status keys: 📋 planned · 🚧 in progress · ✅ shipped · 💭 considered
+
+## Review fixes (2026-11-28)
+
+Work this section before the rest of the roadmap. Each item comes from the four reviews of 2026-11-28 (records kept locally). Sessions in order; each closes its items and commits, nothing is pushed until the last.
+1. Privacy gate: LOTTO-0109, LOTTO-0110, LOTTO-0131.
+2. Message data loss: LOTTO-0107, LOTTO-0108.
+3. Stored-data loss: LOTTO-0111, LOTTO-0113, LOTTO-0112.
+4. Tests kept off real data: LOTTO-0114, LOTTO-0115.
+5. Page and scoring honesty: LOTTO-0116, LOTTO-0117.
+6. Tray: LOTTO-0118, LOTTO-0119.
+7. KDE Connect watcher: LOTTO-0120, LOTTO-0121.
+8. Server and page: LOTTO-0122, LOTTO-0123, LOTTO-0124, LOTTO-0125.
+9. Results requests and input bounds: LOTTO-0126, LOTTO-0127.
+10. Test accuracy: LOTTO-0128, LOTTO-0129, LOTTO-0130.
+11. Recorded answers in the verifiers: LOTTO-0132.
+12. Build requests and parses: LOTTO-0133.
+13. Idle and paint cost: LOTTO-0134, LOTTO-0135.
+14. Refactors: LOTTO-0137, LOTTO-0140, LOTTO-0141.
+15. Refactors: LOTTO-0138, LOTTO-0139, LOTTO-0142.
+16. Code comments: LOTTO-0143, LOTTO-0144, LOTTO-0145, LOTTO-0146.
+17. Documents: LOTTO-0147, LOTTO-0148, LOTTO-0149, LOTTO-0150.
+18. Run ./local-CI.sh --force, run close-findings' sweep over the whole batch, then make the one push.
+Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 wait on LOTTO-0106.
+
+- 📋 [LOTTO-0107] **Stop the adb import from emptying the SMS dump.**
+  Review: Codebase
+  - tools/import_adb.py::main: the documented `> lotto_sms_raw.txt`
+    redirect truncates the dump before a byte is read; empty input then
+    exits 0, and the exit-3 path has already overwritten it. An empty dump
+    that exists hides the no-dump notice.
+  - tools/import_adb.py: takes no lock, so a running watcher can append
+    during a re-pull (INV-38 covers watchers only).
+  Fix: an output-path argument, a temp file beside the dump renamed only
+  on exit 0 with at least one record, non-zero exit on empty input, the
+  same sidecar flock as watch_sms.append_new. README, the tool's
+  docstring and docs/design.md change with it.
+  Check: a verify_watch case feeds empty stdin against a non-empty dump —
+  red (dump emptied, exit 0), then green (dump unchanged, non-zero).
+  **Layman:** Copying messages off the phone by cable can wipe your saved messages if the phone sends nothing, and this stops that.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0108] **Make the SMS record boundary impossible to forge from a message body.**
+  Review: Codebase
+  - watch_sms.py::format_row and every dump reader (tickets.rows/load,
+    load_payouts, newest_record_date, append_new, high_water): text-mode
+    reads turn a lone CR into a newline, so a body holding CR then a
+    `Row:` header reads back as a second record; a CRLF body is
+    re-appended every catch-up. The address strip also misses CR.
+  - tools/import_adb.py::sanitise: a forged header carrying the next
+    expected index is accepted, and splitlines() splits on separators
+    rows() ignores; its docstring's "same bytes as format_row" is untrue.
+  - The boundary pattern is hand-written four times (watch_sms twice,
+    import_adb, tickets.rows). Share one where design.md's rule that
+    import_adb imports nothing of the project allows.
+  Fix: newline="" on the readers and the appender, CR treated as a
+  boundary (or a space) in format_row, sanitise splits on \n only and
+  checks the whole header shape.
+  Check: verify_watch cases — a CR-forged body and a CRLF body each go red
+  (second record / duplicate), then green; same for an import_adb stream.
+  **Layman:** A specially written text message could pretend to be a second bank message, and this closes that gap.
+  Kind: security.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0109] **Make the push gate check the commits being pushed, not the working copy.**
+  Review: Codebase
+  - local-CI.sh privacy step and tools/verify_privacy.py::read_text: run
+    without --staged or a range, so a leak in one pushed commit that a
+    later commit removes passes. The pre-commit comment promises a
+    full-strength re-check at push.
+  - local-CI.sh: the verifiers test the checked-out tree, not the pushed
+    tip; pushing another branch's tip runs nothing against it. Refuse (or
+    warn) when the tip is not HEAD; --force stays for uncommitted work.
+  - .githooks: no commit-msg hook checks messages for SMS content.
+  May need a short spec first (a per-commit privacy mode is new
+  behaviour; spec-format.md section 1 decides).
+  Check: verify_hooks scratch-repo cases — a leak committed then removed
+  goes red at the pre-push path, then green after; tip not HEAD refuses;
+  a message with a reference-shaped string is refused.
+  **Layman:** The safety check before publishing looks at your current files instead of what is actually sent, so a private detail added and later removed could slip out.
+  Kind: security.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0110] **Classify a pushed range by what its commits carry.**
+  Review: Codebase
+  - .githooks/pre-push and local-CI.sh range diff: a new ref passes a
+    bare sha, and `git diff --name-only <sha>` diffs it against the
+    working tree, so a dirty .md can make a code push read as
+    documentation only. Found by review-tests, review-code and
+    review-readability.
+  - local-CI.sh: a failed diff (unknown remote sha) is swallowed and adds
+    no files.
+  - .githooks/pre-push: a deletion-only push leaves GATE_RANGES empty and
+    falls back to upstream..HEAD, so unrelated red work blocks a delete.
+  Fix: list files with `git log --name-only --format= <sha> --not
+  --remotes`; a failed listing means run everything; a deletion-only
+  push runs only the secret scan.
+  Check: verify_hooks cases for a new ref with a dirty .md, an unknown
+  remote sha, and a deletion-only push — each red, then green.
+  **Layman:** A new branch can be mistaken for a documentation-only change and skip most checks, and this makes the check look at the right files.
+  Kind: fix.
+  Source: review-tests-2026-11-28, review-code-2026-11-28.
+
+- 📋 [LOTTO-0111] **Never overwrite the accepted-wins file when it cannot be read.**
+  Review: Codebase
+  - serve.py::read_accepted / write_accepted: any OSError (transient
+    included), a malformed file or an unknown version reads as empty, and
+    the next accept writes a one-entry file over it. Also found by
+    review-readability.
+  - serve.py: accepted.json is written without fsync and with umask
+    permissions.
+  Fix: refuse the write (500, file untouched, or move the bad file
+  aside), write with mode 0o600 and fsync. Amend LOTTO-0104 section 6,
+  which reasons only about a hand-repaired file.
+  Check: verify_page accept_route_guards with an unreadable store and
+  with a version-2 store — POST /accept leaves the bytes unchanged (red,
+  then green); the written file's mode is 0600.
+  **Layman:** If the file of wins you have accepted cannot be read for a moment, the next accept wipes all the earlier ones, and this stops that.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0112] **Refuse an archive year or feed page that would leave a hole in the record.**
+  Review: Codebase
+  - backfill.py::build: a 200 answer that parses to zero rows is written
+    and, for a past year, cached forever; write_archive replaces the only
+    copy with the hole. Exempt a year with nothing drawn yet.
+  - backfill.py::fetch: a past-year page cached while that year was
+    current is trusted forever.
+  - backfill.py::_write_atomic: no fsync before rename; leaves the temp
+    file on failure.
+  - history.py::all_draws: feed rows get no ball-count shape check
+    (backfill.SHAPE does this for the archive); drawTime is not validated
+    before it reaches the cache path, URL and strptime.
+  - history.py::all_draws: one 400-row page per game with no
+    completeness check loses the oldest feed-era draws as rows grow.
+  Live steps inside this item: does the API honour pageSize 400, and is
+  drawTime in SAST.
+  Check: verify_sources stub probes — zero-row year, wrong ball count,
+  bad drawTime, exactly 400 rows newer than FEED_FROM — each red, then
+  green; a write that raises leaves no temp file.
+  **Layman:** A results page that comes back blank or odd can leave a permanent gap in the draw history that the app then scores across, and this refuses it.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0113] **Make every state-file write durable and private from the moment it is created.**
+  Review: Codebase
+  - supervise.py::write_atomic: no fsync before os.replace, against its
+    own docstring.
+  - supervise.py::_write_warned: the temp file is opened with the umask's
+    mode and chmod-ed to 0600 only after writing; it follows symlinks.
+  - watch_sms.py::write_threads: the temp file is left behind when
+    json.dump raises (review-readability lead).
+  Fix: one helper — os.open with O_EXCL and mode 0o600, fsync, replace,
+  remove the temp file on failure — used by all three (and by the
+  accepted-wins store).
+  Check: a verifier patches os.fsync and the open mode — fsync called and
+  mode 0600 at creation; a raising write leaves no temp file. Red, then
+  green.
+  **Layman:** Some of the app's small record files are written in a way a power cut can spoil, or that leaves them briefly readable by others, and this fixes that.
+  Kind: security.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0114] **Give the verifiers their own data folder, and ignore a relative XDG_DATA_HOME.**
+  Review: Test
+  - tools/verify_watch.py::absent_dbus_is_named: runs the real watcher
+    against paths.DUMP; only a shadow dbus module stops a real
+    collection, and the size/mtime check sees a write only after it
+    happened. paths.DATA is the repository folder in a source checkout,
+    so no existing variable redirects it.
+  - paths.py::_data_home (review-code): a relative XDG_DATA_HOME is
+    accepted; the XDG spec says to ignore it.
+  Fix: a data-folder override in paths.py for tests; the case runs its
+  child with it pointed at its temp folder; only absolute XDG paths used.
+  Check: verify_paths cases — override honoured, relative value ignored
+  (red, then green); verify_watch's child never opens the real dump.
+  **Layman:** One automatic test runs the real message reader next to your real message file, and this points it at a throwaway folder instead.
+  Kind: review-fix.
+  Source: review-tests-2026-11-28, review-code-2026-11-28.
+
+- 📋 [LOTTO-0115] **Keep large and private scratch off the RAM-backed /tmp.**
+  Review: Test
+  - tools/verify_appimage.py: the scratch folder defaults to the system
+    temp folder and receives the AppImage, a copy of the dump and
+    archive_cache/. On this machine /tmp is RAM.
+  - local-CI.sh: the gate's fetch cache defaults to ${TMPDIR:-/tmp}
+    (public answers only).
+  Fix: default both under the project's scratch folder on disk; keep the
+  existing scratch-parent argument and the clean-up on exit.
+  Check: run each with TMPDIR unset and confirm the folder it creates is
+  not under /tmp; it is removed on exit.
+  **Layman:** Two test steps put their working files in memory, one of them a copy of your private messages, and this moves them to disk.
+  Kind: fix.
+  Source: review-tests-2026-11-28.
+
+- 📋 [LOTTO-0116] **Tell the truth on the page when a refresh fails or the dump holds no tickets.**
+  Review: Codebase
+  - page.py::_notice: serve.State.fail() sets stale and error together and
+    _notice tests error first, so a failed refresh after a good build
+    says "no ticket could be checked" over checked figures; the stale
+    notice is unreachable. Also review-readability.
+  - page.py::_notice: the first-build-failure notice says "Press Refresh"
+    on a branch that draws no Refresh button.
+  - page.py::render / serve.py::build_model: a dump that exists with zero
+    tickets renders R0.00 totals and an empty wins list with no notice —
+    the cardinal rule (LOTTO-0002 section 6).
+  - page.py::_notice docstring says three states; there are five.
+  Check: verify_page cases — built+stale+error page names the earlier
+  fetch, not "nothing was checked"; the not-built error page has a Refresh
+  button or does not say "Press Refresh"; an empty-dump model shows only
+  a notice naming why. Each red, then green.
+  **Layman:** After a failed refresh the page says nothing was checked even though your earlier results are still shown, and an empty message file shows zero totals with no explanation.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0117] **Never score a pool as lost because a results source answered empty.**
+  Review: Codebase
+  - check.py::paying_combinations: an empty division table from an
+    undrawn newest feed row scores the whole pool as losses (ADR-0010 and
+    INV-22 forbid the silence). Also a review-readability lead.
+  - check.py::plain_two_pays: an empty payout table returns False and
+    drops an INV-79 win silently.
+  - check.py::daily_page_price: a page with prizes but not this label
+    falls back to the feed estimate; decide raise or flag in INV-90.
+  - check.py::reconcile: a reference with no covered draw reads computed
+    0, not None (ADR-0006).
+  - check.py::priced plain fallback has no game test, so a missing
+    "+ PowerBall" row can be priced from the plain row. Count (counts only)
+    cached pages that would change before narrowing.
+  Live step: does the feed return empty winLevels for an undrawn issue.
+  Check: verify_pools / verify_payouts stub probes for each — red, then
+  green (raise, or the older drawn row used; computed None).
+  **Layman:** If the results website lists a draw before it happens, or a prize page comes back blank, the app can quietly count winning tickets as losers, and this makes it stop and say so.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0118] **Fix the tray's Stop/Start item and its startup and shutdown paths.**
+  Review: Codebase
+  - tray.py::_begin / sync: _begin disables act_toggle and sync never
+    re-enables it; after a failed Start the new-ticket notice names a
+    disabled item.
+  - tray.py::main: aboutToQuit fires only from a running loop, so an
+    exception before app.exec() orphans the server and watcher; the
+    comment there says otherwise. SmsWatch.start has no OSError guard.
+  - tray.py::quit ignores busy: stop() can race a worker inside start()
+    and miss the child.
+  - supervise.py::Supervisor.stop: TimeoutExpired after kill() escapes,
+    skipping the watcher stop and app.quit.
+  - supervise.py::fetch_older discards the exception cause.
+  - LOTTO-0007 (y): with no system tray, main() shows a modal
+    QMessageBox.critical that SIGTERM does not end (reproduced headless).
+  Check: headless verifier cases for each — act_toggle enabled after a
+  stub start; child reaped after a startup raise and after a timing-out
+  wait; a no-tray run exits on SIGTERM within a timeout. Red, then green.
+  **Layman:** After you start the app from its menu the Stop item stays greyed out, and a few rare start-up and shut-down problems can leave parts running.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0119] **Send each re-buy warning once, even with two trays running, and never crash on an unknown game.**
+  Review: Codebase
+  - tray.py::main / supervise.py::expiry_notices: no single-instance
+    guard, so two trays both read expiry_warned.json before either writes
+    and warn twice. (The two-watchers half is settled by LOTTO-0007 (i).)
+  - supervise.py::expiry_notices: expiry.DISPLAY_NAME[t.game] is an
+    unguarded subscript in the tray timer; LOTTO-0034 records it as
+    checked by nothing.
+  Fix: a flock around the read-then-write in expiry_notices (kept out of
+  the children); a verifier asserting DISPLAY_NAME and DRAW_DAYS share
+  their keys, or a guard to the unknown-game notice.
+  Check: two processes call expiry_notices on one state file — both warn
+  (red), then one does (green); a game in one table only goes red, then
+  green.
+  **Layman:** Starting the app twice can show the same buy-again warning twice, and a game missing from one table can stop the warnings.
+  Kind: fix.
+  Source: review-code-2026-11-28, review-readability-2026-11-28.
+
+- 📋 [LOTTO-0120] **Reconnect to KDE Connect on the one-minute rule and harden the watcher's signal path.**
+  Review: Codebase
+  - watch_sms.py::owner_changed: the first retry after "gone" is
+    RETRY_GRACE (5 s), which restarts a daemon the user stopped. User
+    ruling 2026-11-28: use RETRY_EVERY (LOTTO-0003 section 4.8) and
+    delete RETRY_GRACE.
+  - watch_sms.py::run: the signal match has no object path, so a second
+    paired phone's messages are written to the dump.
+  - watch_sms.py::append_new: a torn append leaves no final newline, so
+    the next record is folded into the torn body.
+  - watch_sms.py::Watch.handle: an OSError on the signal path is dropped
+    by dbus-python with no notice.
+  - watch_sms.py::wanted: str.lower() maps non-ASCII to ASCII, so it can
+    disagree with SQLite's ASCII LIKE (INV-32).
+  Check: verify_watch cases — retry_at about 60 s after "gone"; a signal
+  from another device path dropped; an append after a newline-less tail
+  kept; a raising append caught and flagged; a U+212A keyword filtered
+  the same both sides. Each red, then green.
+  **Layman:** When you stop KDE Connect on purpose the app restarts it within seconds, and a few rarer cases can lose or mix up messages.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0121] **Pace the first-run history catch-up so KDE Connect is not flooded.**
+  Review: Codebase
+  - watch_sms.py::Watch.pull_history: with an empty dump it sends every
+    requestConversation back to back with no pacing; kdeconnectd crashed
+    once about a minute in (verify-delivery).
+  - watch_sms.py::Watch.consume: each history-reply signal re-reads and
+    re-parses the whole dump (LOTTO-0007 (j) batched only the snapshot).
+  Fix: a queue of pending threads sent a few per tick; buffer replies
+  during catch-up and append in one pass; --once and the catch-up end wait
+  for an empty queue.
+  Check: a stub proxy counts requests in flight (all at once, then at
+  most N per tick) and dump reads per 200-message reply (about 200, then
+  1, content identical). A real first run only with the user's consent.
+  **Layman:** On a first run the app asks the phone for every old conversation at once, and KDE Connect crashed once doing it, so this asks a few at a time.
+  Kind: fix.
+  Source: verify-delivery-2026-11-28, review-code-2026-11-28.
+
+- 📋 [LOTTO-0122] **Work out claim deadlines when the page is served, not when it was built.**
+  Review: Codebase
+  - serve.py::build_model: expired and expires_in_days are frozen at
+    build time, so a lapsed win stays claimable and POST /accept takes it.
+  Fix: recompute both from expires and clock.today() in the GET view copy
+  and in _accept before accept_target; note it in LOTTO-0002 section 4.1.
+  Check: verify_page — a win whose expires is before a patched today is
+  not waiting and /accept answers 409. Red, then green.
+  **Layman:** A page left open for days can still offer to accept a win whose claim deadline has passed.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0123] **Bring every theme's dim, accent and warning text up to 4.5:1 contrast.**
+  Review: Codebase
+  - page.py THEMES: accent on background, accent on panel, dim on panel and
+    warn on panel fall below 4.5:1 in solarized-dark, solarized-light,
+    light, sepia, gruvbox and tokyo (INV-62, WCAG 1.4.3). The default Dark
+    theme passes.
+  Check: extend verify_page::theme_is_dark_and_readable to those pairs
+  — red on the current palette, green after retuning.
+  **Layman:** In some colour themes the faint, highlighted and not-checkable text is too pale to read comfortably.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0124] **Close the small HTTP and page-escaping gaps in the local server.**
+  Review: Codebase
+  - serve.py: the stdlib send_error answers (400, 414, 431) carry no
+    SECURITY_HEADERS or no-store (INV-12, INV-21).
+  - serve.py::_read_body: int() accepts "+5", " 5", "1_0"; a
+    Transfer-Encoding body is ignored and left on a kept-alive socket.
+  - page.py: the font URL is HTML-escaped inside a CSS url().
+  - page.py: draws_remaining is interpolated without _e().
+  Check: verify_page raw-socket cases — a long path and too many headers
+  get SECURITY_HEADERS; "Content-Length: +5" gets 400; a chunked POST
+  closes; a font value with ")" is rejected. Red, then green.
+  **Layman:** A few unusual web requests get answers without the server's usual protections.
+  Kind: security.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0125] **Stop the page's status poll on an error, and never print None or 9999.**
+  Review: Codebase
+  - page.py status poll script: any 4xx from /status is read as still
+    building and re-arms forever (403 is reachable on the phone).
+  - page.py::_date_cell and _glance_wins: a missing date prints "None"
+    and a missing expiry yields "9999" (defensive: serve does not send
+    one today).
+  Check: page.render with a win lacking date or expires shows neither
+  string (red, then green); the poll stops on a non-200 answer (stubbed
+  XHR check, or by reading if no harness runs the script).
+  **Layman:** Two small page glitches: an endless background check after an error, and odd placeholder text where a date is missing.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0126] **Retry a rate-limited or briefly failing results request.**
+  Review: Codebase
+  - results.py::_post_live: 429, 502, 503 and 504 are never retried, so
+    rate limiting aborts the build. INV-27 ("HTTPError is never
+    retried", for 404) and its retry_http_error break pin today's
+    behaviour, so amend INV-27 and its break in the same change.
+  Check: verify_page post_retries_transport_failure gains a 503-then-200
+  script (red, then green); the 404 one-attempt case stays green.
+  **Layman:** When the results website is busy for a moment the whole refresh fails instead of trying again.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0127] **Bound the number of draws read from a ticket message.**
+  Review: Codebase
+  - tickets.py::parse reads ndraws with an unbounded pattern, and
+    expiry.py::draw_dates loops once per draw on the tray's GUI thread;
+    unknown senders are kept.
+  Fix: cap ndraws at parse (a bound well above any real ticket) and say
+  where in LOTTO-0034.
+  Check: verify_expiry — a ticket with a huge ndraws is rejected or
+  bounded within a short time. Red, then green.
+  **Layman:** A message claiming an absurd number of draws could freeze the tray while it counts them.
+  Kind: security.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0128] **Make verify_expiry's red tests and positive control trustworthy again.**
+  Review: Test
+  - tools/verify_expiry.py ALSO_RED: five breaks (never_records,
+    phone_wording_skipped, quiet_ignores_no_record,
+    quiet_notice_names_date, write_failure_escapes) also turn
+    phone_wording and/or phone_names_no_ticket red, undeclared, so each
+    exits "RED-TEST TOO COARSE". The collateral is genuine: declare it
+    with a reason, as the LOTTO-0068 ALSO_RED note does.
+  - tools/verify_expiry.py::expired_tickets_are_silent: a fixed TODAY
+    plus the live dump, so the next real 1- or 2-draw purchase makes the
+    control hold more than one notice and accuse correct code.
+  Check: `--break` on all five exits 0; add a synthetic one-draw ticket
+  dated after TODAY — the control goes red before the fix, green after.
+  **Layman:** Some of the expiry tests' self-checks fail, and one test will start failing on an ordinary future purchase.
+  Kind: audit-fix.
+  Source: review-tests-2026-11-28.
+
+- 📋 [LOTTO-0129] **Isolate verify_page and verify_hooks from the caller's environment, and make their claims exact.**
+  Review: Test
+  - tools/verify_page.py::_stub_transport: the urlopen stub sits under
+    results._post's gate cache and never clears LOTTO_GATE_FETCH_CACHE;
+    with it set, INV-27 and INV-28 fail and stub answers poison the cache
+    (confirmed by run).
+  - tools/verify_hooks.py staged_copy_is_read: calls verify_privacy
+    in-process with inherited GIT_DIR / GIT_INDEX_FILE (confirmed by run).
+  - tools/verify_page.py port probe: binds after the child exited, so it
+    cannot see its defect and can only false-red.
+  - tools/verify_page.py spend_over_checkable prints PASS for INV-16 when
+    only the rendering half is tested.
+  Check: run verify_page with the cache variable set and verify_hooks with
+  GIT_* exported — red now, green after; the probe connects while the
+  child lives; INV-16's derivation gets its own pure-function case or the
+  row is relabelled.
+  **Layman:** A few tests only pass because of how they happen to be started, and two report more than they check.
+  Kind: review-fix.
+  Source: review-tests-2026-11-28.
+
+- 📋 [LOTTO-0130] **Make the data verifiers' assertions catch what they claim.**
+  Review: Test
+  - tools/verify_watch.py round trip: never compares the address read
+    back, which decides sender_known.
+  - tools/verify_watch.py race case: a 3 s wall-clock barrier, false red
+    under load; barrier on readiness files instead.
+  - tools/verify_periods.py::periods_reconcile: won_m == won_y passes when
+    a win is dropped from both bucket kinds; compare with an independent
+    total.
+  - tools/verify_pools.py INV-31 / INV-121 probes: built from the real
+    paying_combinations after the memo is cleared, so they hit the live
+    feed and an outage ends in a traceback; give them a stub table.
+  Check: a format_row break blanking the address goes red; a break
+  dropping every win goes red; the probes pass with results._post raising.
+  **Layman:** Several tests would still pass if the thing they guard broke, and this makes them able to fail.
+  Kind: review-fix.
+  Source: review-tests-2026-11-28.
+
+- 📋 [LOTTO-0131] **Make the privacy check find a pasted real line, and stop fixtures colliding with real messages.**
+  Review: Test
+  - tools/verify_privacy.py IDENTIFYING loop: greedy matches are taken
+    from the tracked file and looked up in the dump, so a real header with
+    trailing words escapes. Match in the dump, then search tracked files.
+  - tools/verify_senders.py PURCHASE and tools/verify_boards.py: realistic
+    prices and 2020 dates can match a future real SMS and block pushes;
+    use the impossible values verify_watch settled on (R99.00, 1970).
+    Sweep every fixture for the same shapes.
+  - local-CI.sh: the verify_privacy label is compared in run() and typed
+    by hand elsewhere; a rename silently turns off the CI-lane output
+    withholding. Use one constant.
+  Check: a fixture holding a real-shaped header plus " today" goes red,
+  then green; renaming the label in a scratch copy trips a guard.
+  **Layman:** The check that stops your messages reaching the public copy can miss a pasted line with extra words, and two test samples could be mistaken for a real message.
+  Kind: review-fix.
+  Source: review-tests-2026-11-28, review-readability-2026-11-28.
+
+- 📋 [LOTTO-0132] **Replay recorded results answers in the verifiers, keeping the source-comparison checks live.**
+  Review: Test
+  User ruling 2026-11-28 ("Mix"): checks comparing the two results
+  sources stay live; every other verifier calling the live API replays
+  recorded answers.
+  - Stays live: verify_sources main() (INV-3 feed vs archive).
+  - To recordings: verify_pools reach pass, verify_periods
+    periods_reconcile, verify_payouts categories_partition,
+    verify_expiry calendar_matches_history / calendar_matches_real_draws,
+    verify_coverage main().
+  - Open: verify_pools' published-label drift check compares code with
+    the live feed, not two sources; a recording can never detect drift.
+  - The gate time is live waits (verify_pools alone makes 18 distinct
+    requests); the memo-clear repeats hit the gate cache.
+  A recording goes stale as the dump grows, so this needs a re-record
+  command and a staleness check; LOTTO_GATE_FETCH_CACHE is the base.
+  Check: time the gate before and after; the moved cases pass with
+  results._post raising; a stale recording is reported, not scored.
+  **Layman:** Most of the pre-publish checking time is spent waiting on the results website, so tests that do not compare the two results sources will use saved answers instead.
+  Kind: perf.
+  Source: review-tests-2026-11-28.
+
+- 📋 [LOTTO-0133] **Fetch and parse each results source once per build.**
+  Review: Codebase
+  - results.py::draws is not memoised: 13 list POSTs per build. User
+    ruling: memoise per build. LOTTO-0001 section 10's "not memoised" is
+    a stated fact in a request-count model (blame: the original text), not
+    a recorded decision, so amend section 10 and its totals with it. A
+    (game, count) key gives 6; 3 needs check's rows served from the 400
+    fetch — live step: is page 1 at size 50 a prefix of size 400.
+  - backfill.py::payouts: an unpublished Daily page is refetched, with a
+    1 s sleep, per winning line per refresh (memo in memory only; INV-90).
+  - history.py::all_draws parses the archive JSON once per pool.
+  - tickets.py: the dump is read and split three times per build; one
+    shared loader also removes the three copied loops.
+  - history.py::covered scans every draw per entry, and serve.py calls it
+    twice per entry (comment there says once); bisect and reuse it.
+  - serve.py::refresh: the build memos stay held between builds.
+  Then measure whether parallel requests are worth it.
+  Check: results.requests_made, cProfile of build_model and VmRSS before
+  and after; the model byte-identical.
+  **Layman:** Each refresh downloads and reads the same results several times over, and doing it once makes refreshing faster and less likely to fail.
+  Kind: optimize.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0134] **Cut the tray's and watcher's idle wakeups.**
+  Review: Codebase
+  - tray.py::quit_on_signals: a 250 ms wake timer all session; use
+    signal.set_wakeup_fd with a QSocketNotifier (INV-99 must stay green).
+  - watch_sms.py tick: the 2 s timer keeps firing after catch-up; stop it
+    and re-arm on reconnect (--once still needs it). Name the interval
+    once, since discovery_settled's "still * 2" depends on it.
+  - tray.py::sync re-sets the icon and tooltip every 5 s unchanged.
+  - tray.py::check_expiring_tickets parses the whole dump on the GUI
+    thread; run it through run_async.
+  - tray.py::check_new_tickets: a new ticket triggers a full results
+    refetch; measure before choosing a re-score-only route (INV-37).
+  Check: `perf stat -e sched:sched_wakeup` on an idle tray and watcher,
+  before and after; tray_signal_reaps_children stays green.
+  **Layman:** The tray and message reader wake the computer several times a second while doing nothing, and this lets them sleep.
+  Kind: perf.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0135] **Measure and trim the page's repeated script and paint work.**
+  Review: Codebase
+  - page.py script: data-label is set on every cell of every card table on
+    each load.
+  - page.py CSS: a two-gradient mask on every card row in narrow windows;
+    a double drop-shadow over the slips during the punch animation; a
+    backdrop blur on the sticky header redone each scroll frame.
+  None is measured and none runs on an idle page, so measure first and
+  fix only what shows.
+  Check: a browser performance profile (headless) of load and scroll,
+  before and after.
+  **Layman:** The page does some drawing and set-up work again and again that may slow scrolling on a slow machine.
+  Kind: optimize.
+  Source: review-code-2026-11-28.
+
+- 💭 [LOTTO-0136] **Decide whether the page's font and theme styles may be cached between loads.**
+  Review: Codebase
+  - page.py / serve.py::do_GET: the base64 font and all theme CSS are
+    re-sent and re-decoded on every GET under no-store. INV-21, INV-87
+    and INV-96 require the inline, no-store form today, so a cacheable
+    static route or a font subset is a contract change. Considered until
+    that decision is made.
+  Check: `curl -s http://127.0.0.1:4322/ | wc -c` before and after.
+  **Layman:** Every time the page opens it re-sends its whole typeface and colour styles, and stopping that needs a design decision first.
+  Kind: optimize.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0137] **Give watch_sms.py's run loop a typed state object and clear names.**
+  Review: Debt
+  - watch_sms.py::run: about 200 lines of nested closures sharing an
+    untyped state dict; started, water and known are missing from its
+    initial literal, so an early read raises KeyError. Use a small class
+    with every field initialised.
+  - watch_sms.py::pull_targets: the high_water parameter shadows the
+    module function high_water().
+  - watch_sms.py::Watch.accept reads as a pure filter but updates
+    self.threads.
+  - watch_sms.py catches SystemExit with no stated reason; drop it or say
+    why.
+  Do after the watcher fixes and idle-tick work, which touch the same
+  loop.
+  Check: verify_watch green; a fresh state object holds every key before
+  begin_catchup.
+  **Layman:** The message reader's main loop is hard to follow and change safely, and this tidies it without changing what it does.
+  Kind: refactor.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0138] **Remove duplicated tables and rules from the scoring code.**
+  Review: Debt
+  - check.py __main__: the category print tuple and CATEGORY_NOTE are two
+    hand-kept lists.
+  - check.py::buildable_labels and retired_divisions write the (hits,
+    special) domain twice.
+  - The price-era rule ("sizekhaya" if bought after HANDOVER) is written
+    in tickets.py and twice in serve.py; one tickets.era() helper.
+  - backfill.py::parse_page: slug=None silently turns off the SHAPE
+    guard; make it required.
+  - check.py::_struct says nothing; rename (serve.refresh clears it).
+  - check.py::amount has no production caller (only verify_pools); fold
+    into priced() or mark it as the test seam.
+  - check.py __main__ loads the dump by a relative default, not
+    paths.DUMP.
+  Check: verify_pools, verify_periods and verify_sources green; adding a
+  category to CATEGORY_NOTE alone prints it; totals unchanged.
+  **Layman:** Some scoring rules are written out in several places that must be kept in step by hand, and this keeps one copy of each.
+  Kind: refactor.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0139] **Remove copied values and private cross-calls from page.py and serve.py.**
+  Review: Debt
+  - page.py game colours are written twice (literal backgrounds and
+    --g/--gs); keep verify_page's .ball rule check working.
+  - page.py::_sorted_table callers hand-copy the default sort index 5,
+    which must track "Draw" in WIN_COLUMNS; derive it once.
+  - page.py: the empty-state sentence is built twice.
+  - page.py::_spend_section's w means won totals, elsewhere one win.
+  - page.py: a backslash-newline inside a CSS string reads like "\n".
+  - serve.py::build_model: about 190 lines; spend totals computed in two
+    places with no cross-pointer.
+  - serve.py::accept_target calls page._waiting and page._long_date,
+    whose names say private; _waiting decides what /accept allows.
+  - serve.py::BODY_KEYS covers only the /settings body.
+  Check: verify_page green and the rendered HTML byte-identical against
+  the fixture model.
+  **Layman:** The page and server code repeat a few values by hand and reach into each other's private parts, and this tidies that.
+  Kind: refactor.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0140] **Name the tray's menu labels once and import the dump path from paths.**
+  Review: Debt
+  - tray.py menu labels are hand-copied literals, and _end can restore an
+    old text; verify_watch scrapes them, so update its anchors in the
+    same edit.
+  - tray.py imports watch_sms only for DUMP, which is paths.DUMP;
+    verify_paths sets watch_sms.DUMP before importing tray, so check it
+    first.
+  Check: verify_watch's notice-vs-menu case and verify_paths green.
+  **Layman:** The tray's menu wording is typed out in several places, and this keeps one copy.
+  Kind: refactor.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0141] **Tidy tools/demo_page.py and write its page as UTF-8.**
+  Review: Debt
+  - tools/demo_page.py writes the page with no encoding (review-code).
+  - tools/demo_page.py::entry takes eight positional arguments; its
+    letters L, P, D say nothing; each ticket carries two different bought
+    dates; fixture_model's origin in verify_page is unstated.
+  Check: run it under LC_ALL=C with non-ASCII text (red, then green); the
+  demo page's tickets show one date each; output otherwise unchanged.
+  **Layman:** The screenshot page generator is awkward to read and writes its file in whatever text encoding the computer uses.
+  Kind: refactor.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0142] **Add type hints to the public functions of tickets.py and serve.py.**
+  Review: Debt
+  - tickets.py and serve.py public functions lack the type hints
+    python.md asks for (android_entry.py is in the Android item).
+    ruff.toml selects only E4, E7, E9 and F, so nothing checks hints;
+    decide whether to enable ANN for these files.
+  Check: `ruff check --select ANN` on both files goes from findings to
+  clean; pyright and mypy stay green.
+  **Layman:** Some code lacks the labels that say what kind of values a function takes and returns.
+  Kind: refactor.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0143] **Correct the stale comments and docstrings in the scoring modules.**
+  Review: Document
+  - check.py: "ONE pool selector" (history.all_draws filters too); "Both
+    are cached" (only payout pages are on disk); several comments say
+    amount() where priced() is meant, and "name LOTTO-0029 fixes" reads as
+    a planned rename; archive_divisions' no-special-ball assumption is
+    unstated. LOTTO-0009 section 4.5 names amount() too (review-code).
+  - backfill.py: the module docstring says prize amounts are not scraped
+    here; "other five pools" (SLUGS holds seven).
+  - expiry.py: "seven irregularities: five ... and one" adds to six.
+  - tickets.py: the divisions sentence belongs to check.py; "Both go
+    through rows()" is wrong; "section 4.1" names no document; "7 picks"
+    where the branch takes more than six; the rebrand table list is stale.
+  - results.py: the ATTEMPTS-0 comment names an error that is not raised.
+  Check: check-doc-facts on the edited files; each claim re-read against
+  the code.
+  **Layman:** Notes inside the scoring code say things that are no longer true.
+  Kind: doc-fix.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0144] **Correct the stale comments and docstrings in page.py and serve.py.**
+  Review: Document
+  - page.py: "two POSTs" (there are three); browser storage holds more
+    than the theme name (also check INV-63's "one browser key"); the JS
+    string is an undocumented %-template; "every rule reads a variable"
+    (game colours are fixed hex); a comment quotes old notice wording;
+    several comments explain a rule through the bug it replaced.
+  - serve.py: entry_reason and history.scorable must change together and
+    neither says so; _body_read is also true after a 400 or 413; the
+    caches refresh() clears carry no back-pointer, and "the three" are
+    five; a comment tells an old bug's history.
+  Check: check-doc-facts on the edited files; each claim re-read against
+  the code.
+  **Layman:** Notes inside the page and server code say things that are no longer true.
+  Kind: doc-fix.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0145] **Correct the stale comments in the app shells and the SMS watcher.**
+  Review: Document
+  - supervise.py: check_due says aware datetimes (clock.now is naive); the
+    module docstring says no state and misses an import; "tables below"
+    are above; "those four" invariants are six; "three callers" of
+    read_settings are four (also review-code).
+  - tray.py: "four details" are not named; the main() comment is a long
+    history and is false (fix with LOTTO-0118).
+  - android_entry.py::WIFI_INTERVAL_S is a second hand-kept list of the
+    WIFI_REFRESH keys; say so at both, or assert they match.
+  - watch_sms.py: append_new's comment narrates history; the cold fill is
+    given as ten minutes, about twelve, and a 1200 s cap — name it once.
+  Check: check-doc-facts on the edited files.
+  **Layman:** Notes inside the tray, start-up and message-reader code say things that are no longer true.
+  Kind: doc-fix.
+  Source: review-readability-2026-11-28.
+
+- 📋 [LOTTO-0146] **Correct the gate, CI and packaging comments.**
+  Review: Document
+  - .github/workflows/ci.yml: a stale "five checks" count, though the same
+    file says no count is kept (both reviews); the PySide6 comment misses
+    verify_paths' tray import.
+  - local-CI.sh: the header and --help say four local-only checks; "the
+    cheapest of the nine" has no referent; --help's sed range is tied by
+    hand to the header; dated history sits before live rules.
+  - packaging/Containerfile: a broken comment sentence, and "the versions
+    the checkout was released with" says not where (it pins PySide6 while
+    ci.yml does not).
+  - tools/build_appimage.sh repeats the base image tag.
+  Drop counts that change rather than re-taking them.
+  Check: check-doc-facts; `./local-CI.sh --help` prints the whole option
+  block.
+  **Layman:** Comments in the pre-publish checks and packaging files give wrong counts and old history.
+  Kind: doc-fix.
+  Source: review-readability-2026-11-28, review-code-2026-11-28.
+
+- 📋 [LOTTO-0147] **Bring the specs up to date with the shipped code.**
+  Review: Document
+  - LOTTO-0013 section 4.3 says open_on_start defaults true (False since
+    LOTTO-0095); its section 4.2 sketch mints the token before Popen, the
+    code deliberately after.
+  - LOTTO-0034 section 4.6 lists three FAULT_NOTICES; there are five.
+  - LOTTO-0014 INV-14 and LOTTO-0002 section 4.7 say two booleans;
+    wifi_refresh is a checked string (write the table's own key).
+  - LOTTO-0014: record the accepted threat of the open desktop GET /
+    (any local process can read the token and the page), which INV-123
+    chose and sections 9 and 10 only imply.
+  - LOTTO-0002's memory section says the rendered HTML is held.
+  Check: check-doc-facts on each spec; every amended INV keeps its "what
+  checks this" row true.
+  **Layman:** Some design documents describe older behaviour than the app now has.
+  Kind: doc-fix.
+  Source: review-code-2026-11-28.
+
+- 📋 [LOTTO-0148] **Make two README sentences exact.**
+  Review: Document
+  - README.md re-buy warning: "two draws before your last one"; the rule
+    is two draws or fewer left (LOTTO-0034 section 3.1, WARN_AT).
+  - README.md server address: "refuses any request that does not name
+    that address"; localhost on the same port is accepted by design
+    (LOTTO-0014 section 4.1).
+  Check: each sentence re-read against its spec section; check-doc-facts.
+  **Layman:** Two sentences in the guide describe the warning time and the server address slightly wrongly.
+  Kind: doc-fix.
+  Source: verify-delivery-2026-11-28.
+
+- 📋 [LOTTO-0149] **Say in CLAUDE.md that review records stay on this machine.**
+  Review: Document
+  - CLAUDE.md working conventions: "Every review-code sweep leaves a
+    record file in docs/reviews/" must say the records are local only
+    (.gitignore since 2026-11-28).
+  - CLAUDE.md commands: "the one verify_page.py case that starts" the tray
+    misses verify_paths' tray import (review-code).
+  - CLAUDE.md "It gates COMMITTED changes": re-read once LOTTO-0109 lands.
+  Check: check-doc-facts on CLAUDE.md.
+  **Layman:** The project's instructions still say review records are kept in the public folder, and this says they stay local.
+  Kind: doc-fix.
+  Source: user-request-2026-11-28.
+
+- 📋 [LOTTO-0150] **Remove the older review records from the public repository.**
+  Review: Document
+  - docs/reviews/: the records committed before 2026-11-28 are still
+    tracked. `git rm --cached` each (local copies stay); new ones are
+    already ignored.
+  - .gitignore: drop "Records committed before that date are still
+    tracked until removed" once done.
+  - Links into docs/reviews/ from tracked files: CLAUDE.md (LOTTO-0149),
+    shipped ROADMAP item notes and a released CHANGELOG entry. Those two
+    are frozen records and keep their path, now naming a local record.
+  Check: `git ls-files docs/reviews` prints nothing; the files still
+  exist on disk; verify_privacy --require-content passes.
+  **Layman:** Old review notes are still published on GitHub, and this takes them off while keeping your local copies.
+  Kind: doc-fix.
+  Source: user-request-2026-11-28.
+
+- 💭 [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
+  Review: Codebase
+  Blocked on LOTTO-0106 (paused for the Play Store decision); not work
+  for the fix sessions.
+  - MainActivity.kt::onRequestPermissionsResult: any result with SMS
+    allowed opens a fresh server and download, ignoring metered networks
+    (INV-130). Open fresh only when READ_SMS was just granted.
+  - android_entry.py::resume never clears the re-buy pause that the
+    phone notice says reopening clears.
+  - android_entry.py: time.monotonic stops in suspend, so Wi-Fi refresh
+    intervals run long on a sleeping phone.
+  - android_entry.py: _running is shared by two executors without a lock.
+  - MainActivity.kt: the in-app URL check ignores the port; ACTION_VIEW
+    has no ActivityNotFoundException catch.
+  - android_entry.py::since_ms rereads the whole inbox when no recent
+    ticket exists (section 4.2 promises a day's worth).
+  - build.gradle.kts versionCode collides once a part reaches 100.
+  - android_entry.py public functions lack type hints.
+  Check: verifier cases for the Python halves; Kotlin unit tests or a
+  read-through for the rest.
+  **Layman:** Several bugs in the paused phone app, to fix before it is ever released.
+  Kind: fix.
+  Source: review-code-2026-11-28.
+  Blocked-by: LOTTO-0106.
+
+- 💭 [LOTTO-0152] **Tighten the APK build and its checks.**
+  Review: Test
+  Blocked on LOTTO-0106 (paused); not work for the fix sessions.
+  - tools/verify_apk.py data check matches exact basenames, so a renamed
+    copy of a data file passes (INV-124).
+  - tools/verify_apk.py permission check reads only
+    "uses-permission:" lines; confirm whether aapt2 prints a
+    uses-permission-sdk-23 form (needs a built APK).
+  - tools/build_apk.sh mounts the whole tree, real data included, into a
+    networked build container; stage only the listed sources.
+  - build.gradle.kts pythonSources: nothing checks it covers
+    android_entry.py's imports (review-readability).
+  Check: an APK carrying a renamed data file fails verify_apk; a fake
+  import missing from the list fails the new check.
+  **Layman:** The phone app's build and its safety checks have gaps that could let a private file into the app package.
+  Kind: audit-fix.
+  Source: review-tests-2026-11-28, review-code-2026-11-28.
+  Blocked-by: LOTTO-0106.
+
+- 💭 [LOTTO-0153] **Correct the Android spec and comments.**
+  Review: Document
+  Blocked on LOTTO-0106 (paused); not work for the fix sessions.
+  - LOTTO-0106 section 3 says the phone's re-buy notice names the game
+    and date; section 4.6, INV-132 and the code say REMINDER. Section 4.1
+    says Kotlin stops the server; it never does.
+  - build.gradle.kts: versionNumber reads like versionText; the 0-99
+    limit is unstated.
+  - res/xml backup rules repeat five exclusions three times with no
+    cross-reference; Notices.kt creates the channel before the permission
+    check and replaces same-text notices, both unstated;
+    MainActivity.kt's resumed == null means two things.
+  Check: check-doc-facts on LOTTO-0106.
+  **Layman:** The phone app's design notes and code comments say a few things that are not true.
+  Kind: doc-fix.
+  Source: review-code-2026-11-28, review-readability-2026-11-28.
+  Blocked-by: LOTTO-0106.
 
 ## Core
 
@@ -2558,6 +3404,9 @@ Status keys: 📋 planned · 🚧 in progress · ✅ shipped · 💭 considered
   own event loop; the process outlived `timeout 8` by minutes. Spawns no
   child, so nothing is orphaned. Not from LOTTO-0102: the same code path
   on any build.
+  2026-11-28: (y) is still open (reproduced headless) and is now filed
+  as part of LOTTO-0118, with the tray's other startup and shutdown
+  fixes.
   Source: cold-eyes-2026-08-01 loop 3.
 
 - ✅ [LOTTO-0026] **A feed-side rename of `MATCH n` scores every line as a loss.**
