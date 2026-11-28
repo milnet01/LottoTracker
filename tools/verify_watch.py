@@ -13,6 +13,8 @@ statement used to make for free:
   INV-37  what the tray says about an arrival names an action the user can take
   INV-38  two watchers appending at once lose nothing and collide never
   INV-39  a KDE Connect restart is noticed rather than survived by half
+  INV-133 only the chosen device writes; a signal-path write error is caught
+  INV-134 history is asked a few threads per tick, replies written per tick
   INV-129 the Android app imports through the same writer path (LOTTO-0106)
 
 INV-32 is checked against SQLite rather than against a second transcription of
@@ -85,6 +87,9 @@ BODIES = [
     # Excluded, and the reason one exclusion is not enough: the continuation
     # carries no kWh at all.
     "R100.00 for VAS00000000000. Enter tokens on SMS 1 first.",
+    # KELVIN SIGN (U+212A), not a K. SQLite's LIKE folds ASCII only, so adb
+    # keeps this; Python's str.lower() folds it to "k" (LOTTO-0120).
+    "R99.00 Lotto for VAS00000000000. U: 52.3KWh",
     # Not lottery, not VAS: no marker, so neither path may take it.
     "Your account balance is R1,234.56 as at 01 Jan.",
     "Your OTP is 000000. Do not share it with anyone.",
@@ -502,71 +507,85 @@ def daemon_restart_is_read():
     return bad
 
 
-def not_ready_at_start_is_waited_for():
-    """INV-39: a daemon not ready at START is waited for, not a crash.
+class FakeDBusException(Exception):
+    pass
 
-    Seen 2026-11-06 at boot (LOTTO-0097): the device object existed but its
-    conversations plugin had not loaded, so connect() - which only builds a
-    proxy and calls nothing - succeeded, and the FIRST real call raised
-    `UnknownInterface`. That call was outside every retry guard, so the error
-    left run() and the watcher stopped for the whole session.
 
-    Drives the real run() against stand-in dbus and GLib modules and a stand-in
-    clock, so it needs no phone, no KDE Connect and no dbus-python. The first
-    phone handle fails its first call; every later one answers. The watcher
-    must survive that and reach for KDE Connect again.
+class FakePhone:
+    """A stand-in conversations proxy: what run() calls, counted."""
+
+    object_path = "/modules/kdeconnect/devices/phone"
+
+    def __init__(self, ready=True, threads=(), on_request=None):
+        self.ready, self.asked = ready, 0
+        self.threads = list(threads)
+        self.requests = []
+        self.on_request = on_request
+
+    def requestAllConversationThreads(self):
+        self.asked += 1
+        if not self.ready:
+            raise FakeDBusException(
+                "org.freedesktop.DBus.Error.UnknownInterface")
+
+    def activeConversations(self):
+        return list(self.threads)
+
+    def requestConversation(self, thread, _start, _count):
+        self.requests.append(thread)
+        if self.on_request:
+            self.on_request(thread)
+
+
+def conv_msg(body, date_ms, thread, address="Std Bank"):
+    """One ConversationMessage in KDE Connect's field order (watch_sms.py)."""
+    return (0, body, [(address,)], date_ms, 1, 1, thread, 0, 0, [])
+
+
+def deliver(receivers, signal, *args, path=None):
+    """Emit one signal to every receiver run() registered for it."""
+    for fn, kw in receivers.get(signal, ()):
+        extra = {kw["path_keyword"]: path} if "path_keyword" in kw else {}
+        fn(*args, **extra)
+
+
+def _run_with_fakes(connect, drive, once=False, folder=None, now=None):
+    """Run the real watch_sms.run() against stand-in dbus, GLib and clock.
+
+    Needs no phone, no KDE Connect and no dbus-python. `drive(tick, now,
+    receivers)` plays the main loop: it advances `now[0]`, calls `tick()` and
+    stops when it returns False, and can emit signals through `receivers`
+    (signal name -> [(handler, keyword arguments)]).
     """
     import contextlib
     import io
     import types
 
-    class DBusException(Exception):
-        pass
-
-    class Phone:
-        def __init__(self, ready):
-            self.ready, self.asked = ready, 0
-
-        def requestAllConversationThreads(self):
-            self.asked += 1
-            if not self.ready:
-                raise DBusException(
-                    "org.freedesktop.DBus.Error.UnknownInterface")
-
-        def activeConversations(self):
-            return []
-
-    handed = []
-
-    def connect():
-        handed.append(Phone(ready=bool(handed)))
-        return handed[-1]
-
-    now = [1000.0]
+    now = now if now is not None else [1000.0]
+    receivers: dict = {}
+    ticks: list = [None]
     loop_ran = [False]
 
     class MainLoop:
         def run(self):
             loop_ran[0] = True
-            self.stop = False
-            for _ in range(5):
-                now[0] += watch_sms.RETRY_EVERY + 1
-                if ticks[0]() is False or self.stop:
-                    break
+            drive(lambda: ticks[0](), now, receivers)
 
         def quit(self):
-            self.stop = True
+            pass
 
-    ticks: list = [None]
+    def add_signal_receiver(fn, **kw):
+        receivers.setdefault(kw.get("signal_name"), []).append((fn, kw))
+
     glib = types.SimpleNamespace(
         MainLoop=MainLoop,
         timeout_add_seconds=lambda _n, fn: ticks.__setitem__(0, fn))
-    bus = types.SimpleNamespace(add_signal_receiver=lambda *a, **k: None)
+    bus = types.SimpleNamespace(add_signal_receiver=add_signal_receiver)
     # Namespaces rather than ModuleType: the import system takes any object
     # already in sys.modules, and a namespace lets the checkers see the names.
     glib_mod = types.SimpleNamespace(DBusGMainLoop=lambda **_k: None)
     mainloop = types.SimpleNamespace(glib=glib_mod)
-    fake_dbus = types.SimpleNamespace(DBusException=DBusException,
+    fake_dbus = types.SimpleNamespace(DBusException=FakeDBusException,
                                       SessionBus=lambda: bus,
                                       mainloop=mainloop)
     repo = types.SimpleNamespace(GLib=glib)
@@ -581,15 +600,20 @@ def not_ready_at_start_is_waited_for():
     watch_sms.connect = connect
     watch_sms.time = types.SimpleNamespace(
         monotonic=lambda: now[0], time=time.time, sleep=time.sleep)
-    died = None
+    out = io.StringIO()
+    got = {"died": None, "written": None, "receivers": receivers,
+           "loop_ran": False}
     try:
         with tempfile.TemporaryDirectory() as tmp, \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            where = folder or tmp
             try:
-                watch_sms.run(path=os.path.join(tmp, "dump.txt"),
-                              threads_path=os.path.join(tmp, "threads.json"))
+                got["written"] = watch_sms.run(
+                    once=once, path=os.path.join(where, "dump.txt"),
+                    threads_path=os.path.join(where, "threads.json"))
             except Exception as exc:  # noqa: BLE001 - the defect under test
-                died = type(exc).__name__
+                got["died"] = type(exc).__name__
     finally:
         watch_sms.connect, watch_sms.time = saved
         for k, v in saved_mods.items():
@@ -597,6 +621,309 @@ def not_ready_at_start_is_waited_for():
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = v
+    got["loop_ran"] = loop_ran[0]
+    got["out"] = out.getvalue()
+    return got
+
+
+def retry_waits_a_minute_after_gone():
+    """INV-39, LOTTO-0120: a daemon that went away is left alone a minute.
+
+    The first retry after "gone" used to come 5 s later (RETRY_GRACE), and
+    reaching for KDE Connect starts it, so a daemon the user stopped on
+    purpose was back within seconds. LOTTO-0003 s4.8 says 60 s.
+    """
+    calls = []
+    now = [1000.0]
+
+    def connect():
+        calls.append(now[0])
+        return FakePhone()
+
+    gone_at = []
+
+    def drive(tick, clock, receivers):
+        for _ in range(3):
+            clock[0] += 2
+            tick()
+        gone_at.append(clock[0])
+        deliver(receivers, "NameOwnerChanged", watch_sms.KDECONNECT,
+                ":1.404", "")
+        for _ in range(45):
+            clock[0] += 2
+            tick()
+
+    got = _run_with_fakes(connect, drive, now=now)
+    after = [t for t in calls if gone_at and t > gone_at[0]]
+    if got["died"] or not gone_at:
+        print(f"  RETRY: the run did not reach the test ({got['died']})")
+        return 1
+    if not after:
+        print("  RETRY: KDE Connect was never reached for again after it went")
+        return 1
+    waited = after[0] - gone_at[0]
+    if waited < watch_sms.RETRY_EVERY:
+        print(f"  RETRY: reached for KDE Connect {waited:.0f}s after it went, "
+              f"not {watch_sms.RETRY_EVERY:.0f}s")
+        return 1
+    return 0
+
+
+def other_device_is_dropped():
+    """LOTTO-0120: a signal from a second paired device never reaches the dump.
+
+    The match rule has no object path, so it hears every device; the watcher
+    reads only the first (connect()), and only its messages belong here.
+    """
+    phone = FakePhone()
+    ours = ("Played R99.00 Lotto for 1 draw(s)\nRef:VAS00000000000")
+    theirs = ("Played R99.00 Powerball for 1 draw(s)\nRef:VAS00000000000")
+
+    def drive(tick, clock, receivers):
+        clock[0] += 2
+        tick()
+        deliver(receivers, "conversationUpdated",
+                conv_msg(theirs, 1700000000001, 7),
+                path="/modules/kdeconnect/devices/someone-else")
+        deliver(receivers, "conversationUpdated",
+                conv_msg(ours, 1700000000002, 8), path=phone.object_path)
+        for _ in range(3):
+            clock[0] += 2
+            tick()
+
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        got = _run_with_fakes(lambda: phone, drive, folder=tmp)
+        dump = os.path.join(tmp, "dump.txt")
+        bodies = ([b for _a, _d, b in tickets.rows(tickets.read_dump(dump))]
+                  if os.path.exists(dump) else [])
+    if got["died"]:
+        print(f"  DEVICE: the run died ({got['died']})")
+        return 1
+    if theirs in bodies:
+        print("  DEVICE: another device's message was written to the dump")
+        bad += 1
+    if ours not in bodies:
+        print("  DEVICE: the paired phone's own message was not written")
+        bad += 1
+    return bad
+
+
+def torn_tail_is_not_swallowed():
+    """LOTTO-0120: an append after a torn, newline-less tail stays a record.
+
+    A torn write leaves the last record with no final newline. The next header
+    then starts mid-line, rows() cannot see it, and the new message is folded
+    into the torn record's body.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+        torn = watch_sms.format_row(0, "Std Bank", 1767936736696,
+                                    BODIES[0])[:-12]
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(torn)
+        watch_sms.append_new([("Std Bank", 1767936736697, BODIES[1])], path)
+        got = tickets.rows(tickets.read_dump(path))
+    if [d for _a, d, _b in got] != [1767936736696, 1767936736697]:
+        print(f"  TORN: the dump reads as {len(got)} record(s), not 2 - the "
+              "new message was folded into the torn one")
+        return 1
+    if got[1][2] != BODIES[1].strip():
+        print("  TORN: the appended message's body changed")
+        return 1
+    return 0
+
+
+def signal_write_failure_is_caught():
+    """LOTTO-0120: a disk error on the signal path is caught and acted on.
+
+    dbus-python swallows an exception a handler raises, so the message is lost
+    with no notice. It must be caught, named by type only, and the catch-up
+    re-run, which collects the message again from the phone.
+    """
+    body = BODIES[0]
+    phone = FakePhone(threads=[conv_msg(BODIES[2], 1700000000000, 3)])
+    armed = [False]
+    real_append = watch_sms.append_new
+
+    def append_new(messages, path=watch_sms.DUMP):
+        if armed[0]:
+            armed[0] = False
+            raise OSError(28, "No space left on device")
+        return real_append(messages, path)
+
+    raised, asked_before = [], []
+
+    def drive(tick, clock, receivers):
+        # Settle discovery and let the catch-up finish into listening.
+        for _ in range(int(watch_sms.QUIET) * 2):
+            clock[0] += 2
+            tick()
+        asked_before.append(phone.asked)
+        armed[0] = True
+        try:
+            deliver(receivers, "conversationUpdated",
+                    conv_msg(body, 1700000000009, 4), path=phone.object_path)
+        except OSError as exc:
+            raised.append(exc)
+        for _ in range(3):
+            clock[0] += 2
+            tick()
+
+    watch_sms.append_new = append_new
+    try:
+        got = _run_with_fakes(lambda: phone, drive)
+    finally:
+        watch_sms.append_new = real_append
+    bad = 0
+    if got["died"] or not asked_before:
+        print(f"  SIGNAL WRITE: the run did not reach the test ({got['died']})")
+        return 1
+    if raised:
+        print("  SIGNAL WRITE: the disk error escaped the signal handler, "
+              "which dbus-python drops with no notice")
+        bad += 1
+    if "OSError" not in got["out"]:
+        print("  SIGNAL WRITE: the failure was not reported")
+        bad += 1
+    if body in got["out"]:
+        print("  SIGNAL WRITE: the report quotes the message body")
+        bad += 1
+    if phone.asked <= asked_before[0]:
+        print("  SIGNAL WRITE: no catch-up was re-run to collect it again")
+        bad += 1
+    return bad
+
+
+def history_requests_are_paced():
+    """LOTTO-0121: a first run asks for history a few threads at a time.
+
+    With an empty dump every matching thread is asked (INV-35). All at once,
+    that flooded kdeconnectd, which crashed about a minute in. --once must
+    still wait until every thread has been asked and answered.
+    """
+    count = 20
+    phone = FakePhone(threads=[conv_msg(BODIES[2], 1700000000000 + t, t)
+                               for t in range(count)])
+    per_tick, ended = [], []
+
+    def drive(tick, clock, _receivers):
+        for step in range(2000):
+            clock[0] += 2
+            before = len(phone.requests)
+            more = tick()
+            per_tick.append(len(phone.requests) - before)
+            if more is False:
+                ended.append(step)
+                return
+
+    got = _run_with_fakes(lambda: phone, drive, once=True)
+    cap = getattr(watch_sms, "PULL_PER_TICK", 4)
+    bad = 0
+    if got["died"]:
+        print(f"  PACED: the run died ({got['died']})")
+        return 1
+    if sorted(phone.requests) != list(range(count)):
+        print(f"  PACED: asked {sorted(phone.requests)}, not each of the "
+              f"{count} threads once")
+        bad += 1
+    if max(per_tick, default=0) > cap:
+        print(f"  PACED: {max(per_tick)} history requests in one tick, more "
+              f"than {cap}")
+        bad += 1
+    last = max((i for i, n in enumerate(per_tick) if n), default=-1)
+    if not ended or ended[0] - last < watch_sms.QUIET / 2:
+        print("  PACED: --once ended before the last request's quiet window")
+        bad += 1
+    return bad
+
+
+def history_replies_read_the_dump_once():
+    """LOTTO-0121: a 200-message history reply is written in one pass.
+
+    Each reply arrives as its own signal, and each used to re-read and
+    re-parse the whole dump. The dump written must be the same either way.
+    """
+    replies = [conv_msg(BODIES[0], 1700000001000 + i, 5) for i in range(200)]
+    snap = conv_msg(BODIES[2], 1700000009999, 5)
+    phone = FakePhone(threads=[snap])
+    receivers_box: list = []
+
+    def answer(_thread):
+        for msg in replies:
+            deliver(receivers_box[0], "conversationUpdated", msg,
+                    path=phone.object_path)
+
+    phone.on_request = answer
+
+    def drive(tick, clock, receivers):
+        receivers_box.append(receivers)
+        for _ in range(500):
+            clock[0] += 2
+            if tick() is False:
+                return
+
+    reads = [0]
+    real_read = tickets.read_dump
+
+    def counted(path="lotto_sms_raw.txt"):
+        reads[0] += 1
+        return real_read(path)
+
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        tickets.read_dump = counted
+        try:
+            got = _run_with_fakes(lambda: phone, drive, once=True, folder=tmp)
+        finally:
+            tickets.read_dump = real_read
+        with open(os.path.join(tmp, "dump.txt"), "rb") as fh:
+            written = fh.read()
+        ref = os.path.join(tmp, "ref.txt")
+        watch_sms.append_new([watch_sms.decode(snap)[:3]], ref)
+        watch_sms.append_new([watch_sms.decode(m)[:3] for m in replies], ref)
+        with open(ref, "rb") as fh:
+            expected = fh.read()
+    if got["died"] or phone.requests != [5]:
+        print(f"  ONE PASS: the run did not ask for the thread "
+              f"({got['died']}, {phone.requests})")
+        return 1
+    if reads[0] > 5:
+        print(f"  ONE PASS: {reads[0]} dump reads for one 200-message reply")
+        bad += 1
+    if written != expected:
+        print("  ONE PASS: the dump differs from writing the same messages "
+              "in one append")
+        bad += 1
+    return bad
+
+
+def not_ready_at_start_is_waited_for():
+    """INV-39: a daemon not ready at START is waited for, not a crash.
+
+    Seen 2026-11-06 at boot (LOTTO-0097): the device object existed but its
+    conversations plugin had not loaded, so connect() - which only builds a
+    proxy and calls nothing - succeeded, and the FIRST real call raised
+    `UnknownInterface`. That call was outside every retry guard, so the error
+    left run() and the watcher stopped for the whole session.
+
+    Drives the real run() through _run_with_fakes(). The first phone handle
+    fails its first call; every later one answers. The watcher must survive
+    that and reach for KDE Connect again.
+    """
+    handed = []
+
+    def connect():
+        handed.append(FakePhone(ready=bool(handed)))
+        return handed[-1]
+
+    def drive(tick, now, _receivers):
+        for _ in range(5):
+            now[0] += watch_sms.RETRY_EVERY + 1
+            if tick() is False:
+                break
+
+    got = _run_with_fakes(connect, drive)
 
     bad = 0
     # Anti-vacuity: the fault was actually injected and fired.
@@ -604,11 +931,11 @@ def not_ready_at_start_is_waited_for():
         print("  NOT READY: the not-ready phone was never called - the case "
               "tested nothing")
         return 1
-    if died:
-        print(f"  NOT READY: the watcher stopped at start ({died}) instead of "
-              "waiting for KDE Connect")
+    if got["died"]:
+        print(f"  NOT READY: the watcher stopped at start ({got['died']}) "
+              "instead of waiting for KDE Connect")
         bad += 1
-    if not loop_ran[0]:
+    if not got["loop_ran"]:
         print("  NOT READY: the watcher never started listening")
         bad += 1
     if not any(p.ready and p.asked for p in handed[1:]):
@@ -906,6 +1233,12 @@ CASES = (
     ("lock_never_creates_the_dump", lock_never_creates_the_dump),
     ("daemon_restart_is_read", daemon_restart_is_read),
     ("not_ready_at_start_is_waited_for", not_ready_at_start_is_waited_for),
+    ("retry_waits_a_minute_after_gone", retry_waits_a_minute_after_gone),
+    ("other_device_is_dropped", other_device_is_dropped),
+    ("torn_tail_is_not_swallowed", torn_tail_is_not_swallowed),
+    ("signal_write_failure_is_caught", signal_write_failure_is_caught),
+    ("history_requests_are_paced", history_requests_are_paced),
+    ("history_replies_read_the_dump_once", history_replies_read_the_dump_once),
     ("notice_names_a_live_action", notice_names_a_live_action),
     ("empty_list_is_not_finished", empty_list_is_not_finished),
     ("android_import", android_import),

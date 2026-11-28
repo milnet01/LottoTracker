@@ -393,7 +393,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
 
-- 📋 [LOTTO-0120] **Reconnect to KDE Connect on the one-minute rule and harden the watcher's signal path.**
+- ✅ [LOTTO-0120] **Reconnect to KDE Connect on the one-minute rule and harden the watcher's signal path.**
   Review: Codebase
   - watch_sms.py::owner_changed: the first retry after "gone" is
     RETRY_GRACE (5 s), which restarts a daemon the user stopped. User
@@ -411,11 +411,19 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   from another device path dropped; an append after a newline-less tail
   kept; a raising append caught and flagged; a U+212A keyword filtered
   the same both sides. Each red, then green.
+  Shipped 2026-11-28. RETRY_GRACE deleted: the first retry after "gone"
+  is RETRY_EVERY. handle() keeps only the chosen device's object path,
+  catches an OSError (type printed, catch-up re-run). append_new() ends
+  a newline-less tail first. wanted() folds ASCII only. verify_watch:
+  retry_waits_a_minute_after_gone, other_device_is_dropped,
+  torn_tail_is_not_swallowed, signal_write_failure_is_caught, and a
+  U+212A body in filter_matches_adb; each red before, green after.
+  LOTTO-0003 INV-34, INV-39 amended, INV-133 added.
   **Layman:** When you stop KDE Connect on purpose the app restarts it within seconds, and a few rarer cases can lose or mix up messages.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0121] **Pace the first-run history catch-up so KDE Connect is not flooded.**
+- ✅ [LOTTO-0121] **Pace the first-run history catch-up so KDE Connect is not flooded.**
   Review: Codebase
   - watch_sms.py::Watch.pull_history: with an empty dump it sends every
     requestConversation back to back with no pacing; kdeconnectd crashed
@@ -428,6 +436,14 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: a stub proxy counts requests in flight (all at once, then at
   most N per tick) and dump reads per 200-message reply (about 200, then
   1, content identical). A real first run only with the user's consent.
+  Shipped 2026-11-28. pull_history() queues; each tick sends
+  PULL_PER_TICK (3, chosen, not measured). Replies are held during the
+  catch-up and written once per tick; --once ends after the queue
+  empties and QUIET passes. verify_watch: history_requests_are_paced (20
+  at once before, at most 3 per tick after),
+  history_replies_read_the_dump_once (202 dump reads before, at most 5
+  after, dump bytes identical). LOTTO-0003 INV-134 added. A real first
+  run against the phone was not done: it needs the user's consent.
   **Layman:** On a first run the app asks the phone for every old conversation at once, and KDE Connect crashed once doing it, so this asks a few at a time.
   Kind: fix.
   Source: verify-delivery-2026-11-28, review-code-2026-11-28.
@@ -655,6 +671,12 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     refetch; measure before choosing a re-score-only route (INV-37).
   Check: `perf stat -e sched:sched_wakeup` on an idle tray and watcher,
   before and after; tray_signal_reaps_children stays green.
+  Note 2026-11-28 (LOTTO-0120, LOTTO-0121): the watcher's tick now also
+  sends the paced history requests (Watch.send_some) and writes held
+  replies (Watch.flush) while a catch-up runs, and Watch.on_failure
+  re-runs a catch-up by setting the waiting phase. Stopping the tick
+  after catch-up must re-arm it in both cases. verify_watch's
+  history_requests_are_paced and signal_write_failure_is_caught hold it.
   **Layman:** The tray and message reader wake the computer several times a second while doing nothing, and this lets them sleep.
   Kind: perf.
   Source: review-code-2026-11-28.

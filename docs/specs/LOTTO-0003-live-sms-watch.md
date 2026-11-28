@@ -128,7 +128,9 @@ So `watch_sms.wanted()` is LOTTO-0001 §4.1's adb `WHERE` clause, re-expressed:
 | `AND body NOT LIKE '%Enter tokens%'` | `EXCLUDE` carries `"enter tokens"` |
 
 Body only, never the address: adb matches `body LIKE`, and SQLite's `LIKE` is
-case-insensitive across ASCII, which is why the Python side lower-cases first.
+case-insensitive across ASCII, which is why the Python side lower-cases first —
+ASCII letters only, because `str.lower()` also folds the KELVIN SIGN (U+212A)
+to `k` and `LIKE` does not (LOTTO-0120).
 **`find_lotto_sms.py` matches a wider list and also matches addresses. Do not
 unify them** — that one prints and this one writes, and widening the printer is
 free where widening the pipeline is not.
@@ -156,7 +158,9 @@ Two hazards, both because an SMS body is data from outside:
 `append_new()` then **reads each record back through `tickets.rows()` before
 accepting it**, so what is de-duplicated is exactly what will later be scored,
 and a record the reader cannot see is dropped at the door rather than written
-and ignored forever.
+and ignored forever. A dump whose tail has no final newline — a torn write —
+gets one before the new records, or the first would be folded into the torn
+body (LOTTO-0120).
 
 `tickets.rows()` is new, and is the dump format's one reader:
 `tickets.load()` now calls it too. Two readers of one format agree today and
@@ -203,6 +207,14 @@ to nothing would make the cable mandatory again for exactly the case that has
 no other route. The bound is a steady-state economy, not a rule about the
 first run.
 
+**The requests are paced.** Sent back to back, a first run's requests
+flooded `kdeconnectd`, which crashed about a minute in (verify-delivery,
+2026-11-28). `pull_history()` queues them, and each two-second tick sends
+`PULL_PER_TICK` of them — three, a chosen rate rather than a measured safe
+one. The replies are held while the catch-up runs and written once per tick,
+so a 200-message reply costs one dump read rather than one per message
+(LOTTO-0121).
+
 **The high-water mark and the remembered set are both read BEFORE the snapshot
 is consumed** — `water = high_water(path)` and `known = set(watch.threads)`
 run before `watch.snapshot(conv)`, which appends. Read *after*, a thread that
@@ -232,7 +244,8 @@ was found by review after the code shipped.
 
 **Two forms, and `--once` is not "ask and exit".** The long-running form is
 what the tray starts and never exits on its own. `--once` does the same
-catch-up and then exits **after `QUIET` seconds with no signal** — it must
+catch-up and then exits **once every queued request is sent and `QUIET`
+seconds pass with no request or signal** — it must
 wait, because `requestConversation()`'s answers arrive asynchronously as
 `conversationUpdated` (§4.1), so a run that asked and exited immediately would
 write none of the history it just requested. §7's live figure — two records
@@ -328,7 +341,18 @@ client does, and what `find_lotto_sms.py` already does on every run. The
 watcher therefore retries `connect()` itself, **every 60 seconds**, immediately
 on a `NameOwnerChanged` saying the name has an owner again. Sixty rather than
 two because the same call on a two-second timer would resurrect a daemon the
-user stopped on purpose.
+user stopped on purpose. The minute counts from the moment it went, so the
+first retry is not sooner (LOTTO-0120).
+
+**Only the chosen device's signals are kept.** The match rule carries no
+object path, so it hears every paired device. `handle()` drops a signal whose
+path is not the device `connect()` chose, whose catch-up is the only one that
+runs (LOTTO-0120).
+
+**A write that fails on the signal path is caught.** dbus-python drops an
+exception a handler raises, with no notice. `handle()` prints its type only
+and re-runs the catch-up, which collects the message from the phone again
+(LOTTO-0120).
 
 **One state, not two.** "It went away" and "it came back" both mean *try to
 connect again*; the signal only makes the next attempt immediate. A separate
@@ -363,7 +387,8 @@ they live in the state dict for that reason.
   (LOTTO-0108).
 - **INV-34** — A message the dump already carries is never appended a second
   time, keyed on `(date_ms, body)`; a message it does not carry, and that reads
-  back through `tickets.rows()`, always is; a body the filter excludes never
+  back through `tickets.rows()`, always is, after a torn tail too
+  (LOTTO-0120); a body the filter excludes never
   is. The read-back clause is not a hedge — §4.3 drops an unparseable record at
   the door on purpose, and an invariant demanding it be written would undo
   that.
@@ -396,7 +421,8 @@ they live in the state dict for that reason.
   that created an empty dump would turn that notice into an empty results
   table — "no data" reading as "did not win" (INV-26).
 - **INV-39** — A KDE Connect that goes away is said so, and is **reached for
-  again** until it answers; the catch-up then re-runs against a mark re-read at
+  again** until it answers — not sooner than `RETRY_EVERY` after it went,
+  unless it is seen back first (LOTTO-0120); the catch-up then re-runs against a mark re-read at
   that moment, not the one the process started with. A daemon that is merely
   not ready yet never kills the watcher — only an absent `dbus-python` does
   (INV-36), and the two must not share a path.
@@ -410,6 +436,18 @@ they live in the state dict for that reason.
   *Breaks when:* "unchanged for `QUIET` seconds" is read as finished at a count
   of zero, which is what `--once` did on 2026-11-02: "0 threads ... 0 written",
   exit 0, on a phone with thousands of conversations.
+- **INV-133** — Only the device `connect()` chose writes to the dump; a signal
+  from another device's path is dropped. A write failure on the signal path
+  never escapes the handler, is reported by type only, and re-runs the
+  catch-up (LOTTO-0120).
+  *Test:* `tools/verify_watch.py::other_device_is_dropped`,
+  `::signal_write_failure_is_caught`.
+- **INV-134** — A catch-up sends at most `PULL_PER_TICK` history requests per
+  tick, and writes the replies it holds once per tick, leaving the same dump
+  one append of them would. `--once` ends only after every request is sent
+  and `QUIET` has passed (LOTTO-0121).
+  *Test:* `tools/verify_watch.py::history_requests_are_paced`,
+  `::history_replies_read_the_dump_once`.
 
 ## 6. Failure modes
 
@@ -452,7 +490,7 @@ reading as "did not win": the failure this project exists to prevent.
 
 ## 7. Tests
 
-`tools/verify_watch.py`, eleven cases, exit code is the signal. It needs no phone,
+`tools/verify_watch.py`; exit code is the signal. It needs no phone,
 no KDE Connect and no `dbus-python`, which is why it runs in `local-CI.sh`'s
 **CI lane** rather than the local-only one. It reads the real dump and writes
 only to temporary files.
@@ -542,7 +580,8 @@ twelve minutes against a cold one that must fill it first (§4.1), so five
 reads of the list warm and a few hundred cold — plus one 200-message history
 request per thread that has moved, usually zero or one (§4.5). **The exception
 is a first run against an empty dump, which asks every matching thread once —
-543 on this phone** (§4.5). Steady state is one D-Bus signal per incoming message and one 210 KB
+543 on this phone** (§4.5), sent three per tick, so about six minutes, with
+one dump read per tick for the replies (LOTTO-0121). Steady state is one D-Bus signal per incoming message and one 210 KB
 file read per accepted message. The tray's growth check is two integers every
 five seconds on a timer that already existed.
 
@@ -572,13 +611,15 @@ which is idempotent — that is the safe direction of the two.
 |---|---|
 | INV-32 | `tools/verify_watch.py::filter_matches_adb` (against SQLite) |
 | INV-33 | `tools/verify_watch.py::round_trip`, `::cr_cannot_forge_a_record` |
-| INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records), `::cr_cannot_forge_a_record` (a CRLF body) |
+| INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records), `::cr_cannot_forge_a_record` (a CRLF body), `::torn_tail_is_not_swallowed` |
 | INV-35 | `tools/verify_watch.py::thread_state`, `::catch_up_targets` |
 | INV-36 | `tools/verify_watch.py::watcher_lifecycle`, `::absent_dbus_is_named` — **watcher half only**, see below |
 | INV-37 | `tools/verify_watch.py::notice_names_a_live_action` — **wording half only**, see below |
 | INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump`, `::adb_import_keeps_the_dump` (the adb import takes the same lock) |
-| INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start) — see below |
+| INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start), `::retry_waits_a_minute_after_gone` — see below |
 | INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; the non-zero exit is unchecked |
+| INV-133 | `tools/verify_watch.py::other_device_is_dropped`, `::signal_write_failure_is_caught` |
+| INV-134 | `tools/verify_watch.py::history_requests_are_paced`, `::history_replies_read_the_dump_once` |
 
 **Three gaps, and none is a decision.**
 

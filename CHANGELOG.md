@@ -38,6 +38,17 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Stopping KDE Connect on purpose keeps it stopped for a minute** (LOTTO-0120)
+  The message reader used to start KDE Connect again five seconds after you
+  stopped it; it now waits a minute, as designed. It also ignores messages
+  from a second paired phone, keeps a new message whole after a write that
+  was cut off, and catches up again when saving a new message fails instead
+  of losing it silently.
+- **A first run no longer floods KDE Connect** (LOTTO-0121)
+  With no saved messages, the reader asked the phone for every old
+  conversation at once, and KDE Connect crashed once doing it. It now asks
+  for three at a time, about six minutes on a phone with 543 lottery
+  conversations, and saves the replies in one go.
 - **The tray's Stop/Start item works after a Start, and the tray never leaves its helpers running** (LOTTO-0118)
   After you started the server from the tray menu, the Stop item stayed
   greyed out; it is usable again. A tray that fails during start-up now
