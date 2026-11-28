@@ -85,6 +85,12 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tools/verify_appimage.py`, which copies your messages file, and the push
   gate's results cache now work under `~/.cache/LottoTracker-verify` instead
   of the system temporary folder. Both still delete what they made.
+- **The page tells the truth when a refresh fails or there are no tickets** (LOTTO-0116)
+  After a failed refresh the page said nothing had been checked, over results
+  that had been. It now says they are from an earlier fetch and names what
+  failed. When the first check fails, the page now has the Refresh results
+  button its notice tells you to press. A messages file holding no ticket now
+  shows a notice saying so, instead of R0.00 totals.
 
 ## [1.1.1] - 2026-11-21
 

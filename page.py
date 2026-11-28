@@ -267,20 +267,36 @@ def _android(model):
 
 
 def _notice(model):
-    """The three states in which the page shows no ticket data (LOTTO-0002 §6).
+    """The notice above the page, or "" (LOTTO-0002 §6).
 
-    Each is correct only because it says why. The reason is never "you have no
-    wins", so an empty page without one of these is the cardinal failure.
+    Four states show no ticket data: the first build failed, LOTTO_NO_BUILD is
+    set, the dump is missing, or it holds no ticket. Each is correct only
+    because it says why; the reason is never "you have no wins", so an empty
+    page without one of these is the cardinal failure. The fifth, a failed
+    refresh after a good build, keeps the earlier figures and says so (INV-18).
     """
     err = model.get("error")
-    if err:
+    built = model.get("built")
+    empty = model.get("no_dump") or model.get("no_tickets")
+    if model.get("stale") and built and not empty:
+        # Before the error arm: fail() sets both, and here something WAS
+        # checked, so "no ticket could be checked" would be false. An earlier
+        # empty build keeps its own notice below, since it showed no figures.
+        what = f" ({_e(err['what'])})" if err else ""
+        return (
+            '<div class="notice"><strong>These figures are from an earlier '
+            f"fetch.</strong> The last refresh failed{what}, so the previous "
+            "results are still shown rather than being replaced by nothing."
+            "</div>"
+        )
+    if err and not built:
         pools = ", ".join(err.get("pools") or []) or "all pools"
         return (
             '<div class="notice bad"><strong>Results unavailable.</strong> '
             f"The results source could not be reached ({_e(err['what'])}), so "
             f"<strong>no ticket could be checked</strong> — {_e(pools)}. "
             "This is not a statement that you have won nothing: nothing was "
-            "checked at all. Press Refresh to try again.</div>"
+            "checked at all. Press <strong>Refresh results</strong> to try again.</div>"
         )
     if model.get("no_build"):
         return (
@@ -310,11 +326,19 @@ def _notice(model):
             "messages arrive by themselves; or copy an existing "
             "<code>lotto_sms_raw.txt</code> into that folder.</div>"
         )
-    if model.get("stale"):
+    if model.get("no_tickets") and _android(model):
         return (
-            '<div class="notice"><strong>These figures are from an earlier '
-            "fetch.</strong> The last refresh failed, so the previous results "
-            "are still shown rather than being replaced by nothing.</div>"
+            '<div class="notice bad"><strong>No tickets found.</strong> '
+            "The lottery messages the app has read hold no ticket purchase, so "
+            "there are no tickets to check — this is not zero wins.</div>"
+        )
+    if model.get("no_tickets"):
+        where = model.get("data_dir") or "the data folder"
+        return (
+            '<div class="notice bad"><strong>No tickets found.</strong> '
+            f"<code>lotto_sms_raw.txt</code> in <code>{_e(where)}</code> holds "
+            "no ticket purchase message, so there are no tickets to check — "
+            "this is not zero wins.</div>"
         )
     return ""
 
@@ -1975,6 +1999,15 @@ def _switch_wiring(model):
     return WIRE_CHOICE if _android(model) else WIRE_SWITCHES
 
 
+# The bar's status line and Refresh button: on every built page, and on a
+# failed first build, whose notice tells the reader to press it.
+REFRESH_ACTIONS = (
+    '<div class="baractions">'
+    '<span id="top-msg" role="status" aria-live="polite"></span>'
+    '<button type="button" id="refresh">Refresh results</button></div>'
+)
+
+
 def render(model, token):
     """The model dict plus the run token -> one HTML string.
 
@@ -2018,9 +2051,9 @@ def render(model, token):
             f'<span id="progress" role="status" aria-live="polite">{n} '
             f'{"lookup" if n == 1 else "lookups"} so far.</span></div>'
         )
-    elif model.get("no_dump") or model.get("no_build") or (
-            model.get("error") and not built):
-        # The three states in which NOTHING was checked and there is no
+    elif model.get("no_dump") or model.get("no_tickets") or model.get(
+            "no_build") or (model.get("error") and not built):
+        # The four states in which NOTHING was checked and there is no
         # earlier model to fall back on. §6 forbids each of the three things
         # the full body would render here by name - a ticket table, a zero
         # total, and an empty wins list - because all three read as "you have
@@ -2034,7 +2067,9 @@ def render(model, token):
         # `and not built` on the error arm is load-bearing: a refresh that
         # fails AFTER a good build must keep showing the previous figures and
         # say they are stale, which is INV-18 and is a different state.
-        bar = ""
+        # The first-build failure is the one of these a retry can fix, and
+        # its notice says to press Refresh, so it alone draws the button.
+        bar = REFRESH_ACTIONS if model.get("error") and not built else ""
         body = _notice(model) + _settings_section(model)
     else:
         # The notices stay above the tabs: "no data is not a loss" and "this ticket
@@ -2059,9 +2094,7 @@ def render(model, token):
                 f"{label}</button>"
                 for i, (key, label, _html) in enumerate(tabs)
             )
-            + '</nav><div class="baractions">'
-            '<span id="top-msg" role="status" aria-live="polite"></span>'
-            '<button type="button" id="refresh">Refresh results</button></div>'
+            + "</nav>" + REFRESH_ACTIONS
         )
         body = (
             _notice(model)

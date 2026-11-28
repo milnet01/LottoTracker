@@ -870,8 +870,8 @@ def spend_over_checkable():
 
     What it does NOT hold, despite the invariant's name: that `compared_cents`
     is the apportioned cost of the checkable entries of RESOLVED tickets. That
-    derivation lives in serve.py::build_model(), which this file never invokes
-    for an assertion - `expected_cmp` below is accumulated BY THIS CASE and
+    derivation lives in serve.py::build_model(), which this file invokes only
+    over a dump with no ticket - `expected_cmp` below is accumulated BY THIS CASE and
     then written into the model it renders, so the final check compares the
     case's arithmetic against the case's own fixture. The `spend_is_lifetime`
     break confirms it by mutating the FIXTURE, not any production code: no
@@ -1035,7 +1035,12 @@ def failed_refresh_keeps_model():
                 "the previous model's wins are gone after a failed refresh",
             )
             need(b"R50.00" in after, "the previous model's amounts are gone")
-            need(b"earlier fetch" in after, "the page does not say the figures are stale")
+            # The page's script holds "earlier fetch" too, so read the body
+            # without it, or the notice could be missing and this still pass.
+            shown = re.sub(rb"<script>.*?</script>", b"", after, flags=re.S)
+            need(b"earlier fetch" in shown, "the page does not say the figures are stale")
+            need(b"no ticket could be checked" not in shown,
+                 "the page says nothing was checked over figures that were")
             del before
         finally:
             if broken("clear_model_on_failure"):
@@ -1183,6 +1188,45 @@ def no_orphan_server():
         if sup.child is not None and sup.child.poll() is None:
             sup.child.kill()
             sup.child.wait(timeout=5)
+
+
+
+def first_failure_offers_refresh():
+    """LOTTO-0002 §6 — a failed first build draws the Refresh its notice names."""
+    temp_home()
+    html = render_pure({"error": {"what": "unreachable", "pools": []},
+                        "settings": {"autostart": False, "open_on_start": True}})
+    shown = re.sub(r"<script>.*?</script>", "", html, flags=re.S)
+    need("Results unavailable" in shown, "the first-failure notice is missing")
+    need("Refresh results</strong> to try again" in shown,
+         "the notice does not name the button to press")
+    need('<button type="button" id="refresh">' in shown,
+         "the notice says to press Refresh on a page with no Refresh button")
+
+
+def empty_dump_names_why():
+    """LOTTO-0002 §6 — a dump holding no ticket shows a notice naming why, alone.
+
+    The one case here that calls build_model(): over an empty throwaway dump it
+    returns before reading any result, so it needs no data and no network.
+    """
+    home = temp_home()
+    dump = os.path.join(home, "lotto_sms_raw.txt")
+    with open(dump, "w", encoding="utf-8"):
+        pass
+    real_dump = serve.DUMP
+    serve.DUMP = dump
+    try:
+        model = serve.build_model()
+    finally:
+        serve.DUMP = real_dump
+    need(model.get("no_tickets") is True, "an empty dump built a full model")
+    html = render_pure(dict(model, built="2026-07-02T10:00:00"))
+    body = re.sub(r"<script>.*?</script>", "", html, flags=re.S)
+    need("No tickets found" in body, "no notice says the dump holds no ticket")
+    need("not zero wins" in body, "the notice does not say this is not zero wins")
+    for bad in ("<table ", "<table>", "R0.00", "No unexpired winning"):
+        need(bad not in body, f"{bad!r} renders beneath the no-tickets notice")
 
 
 def refresh_reports_the_build():
@@ -2742,7 +2786,7 @@ def tabs_never_hide_a_warning():
     need('id="top-msg"' in html and 'note("That refresh failed' in html,
          "a failed refresh is reported inside a hidden tab")
     for state in ({"building": True, "built": None, "requests": 0},
-                  {"no_dump": True}, {"no_build": True}):
+                  {"no_dump": True}, {"no_tickets": True}, {"no_build": True}):
         need('class="tab"' not in render_pure(state),
              "a page with no tickets offers tabs of nothing")
 
@@ -3529,6 +3573,8 @@ def android_page_wording():
         "built": fixture_model(),
         "building": fixture_model(building=True, built=None),
         "no_dump": {"no_dump": True, "data_dir": FIXTURE_DATA_DIR, "settings": settings},
+        "no_tickets": {"no_tickets": True, "data_dir": FIXTURE_DATA_DIR,
+                       "settings": settings},
         "no_build": {"no_build": True, "settings": settings},
         "error": {"error": {"what": "unreachable", "pools": ["lotto"]},
                   "settings": settings},
@@ -3743,6 +3789,8 @@ CASES = [
     ("evening_check_when_due", "INV-102", evening_check_when_due),
     ("evening_check_reports_only_wins", "INV-103", evening_check_reports_only_wins),
     ("no_dump_names_folder", "INV-110", no_dump_names_folder),
+    ("first_failure_offers_refresh", "0116", first_failure_offers_refresh),
+    ("empty_dump_names_why", "0116", empty_dump_names_why),
     ("no_archive_points_at_menu", "INV-111", no_archive_points_at_menu),
     ("android_page_wording", "INV-127", android_page_wording),
     ("fetch_older_reports_outcome", "INV-112", fetch_older_reports_outcome),
@@ -3807,6 +3855,9 @@ BREAKS = {
     "spend_is_lifetime": "spend_over_checkable",
     "clear_after_build": "refresh_refetches",
     "clear_model_on_failure": "failed_refresh_keeps_model",
+    "stale_says_nothing_checked": "failed_refresh_keeps_model",
+    "first_failure_no_button": "first_failure_offers_refresh",
+    "no_tickets_notice_dropped": "empty_dump_names_why",
     "qt_import": "serve_is_headless",
     "pyqt_import": "serve_is_headless",
     "terminate_only": "no_orphan_server",
@@ -4086,6 +4137,13 @@ def apply_render_breaks():
     if broken("no_dump_inspect_advice"):
         page._notice = lambda m: real_notice(m) + (
             "Run <code>python3 find_lotto_sms.py</code>." if m.get("no_dump") else "")
+    if broken("stale_says_nothing_checked"):
+        # The order before LOTTO-0116: the error arm first, whatever was built.
+        page._notice = lambda m: real_notice(dict(m, built=None) if m.get("error") else m)
+    if broken("first_failure_no_button"):
+        page.REFRESH_ACTIONS = ""
+    if broken("no_tickets_notice_dropped"):
+        page._notice = lambda m: real_notice({k: v for k, v in m.items() if k != "no_tickets"})
     if broken("archive_notice_always"):
         page._archive_section = lambda m: real_archive(dict(m, no_archive=True))
     if broken("archive_notice_hides_tickets"):

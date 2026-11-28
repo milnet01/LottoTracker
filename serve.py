@@ -433,6 +433,11 @@ def build_model():
                 "settings": _settings_snapshot()}
 
     all_tickets = tickets.load(DUMP)
+    if not all_tickets:
+        # A dump with no ticket in it would build R0.00 totals and an empty
+        # wins list, which read as "you won nothing" (LOTTO-0002 s6).
+        return {"no_tickets": True, "data_dir": paths.DATA,
+                "settings": _settings_snapshot()}
 
     # LOTTO-0002 s4.1: `ref` joins tickets[] <-> entries[] <-> wins[]. A ticket
     # whose SMS carried no `Ref:` falls back to "?", and two of those collapse

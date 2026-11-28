@@ -143,8 +143,8 @@ the change adds a file, `git add` it first, then run the check.
   where a draw was scored, so `R0.00` there always means *checked, won
   nothing*. Do not add a `None` branch there, and do not emit a bucket for a
   period nothing scored. An empty page is correct only with a notice naming
-  *why* (the dump is missing, the first build failed, or `LOTTO_NO_BUILD` is
-  set) — **and never a ticket table, a zero total or an empty wins list
+  *why* (the dump is missing or holds no ticket, the first build failed, or
+  `LOTTO_NO_BUILD` is set) — **and never a ticket table, a zero total or an empty wins list
   beneath it**. `LOTTO-0002` §6 owns the prohibition;
   `tools/verify_page.py::uncheckable_not_a_loss` catches a breach.
 - **Every `review-code` sweep leaves a record file in `docs/reviews/`** —

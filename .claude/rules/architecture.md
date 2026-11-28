@@ -124,7 +124,9 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
 - **`serve.py::period_buckets()`** owns the per-period figures (LOTTO-0036).
   It is a **pure function taking its two data sources as arguments**, which is
   the only reason INV-57 to INV-60 are checkable at all: **no case in
-  `tools/verify_page.py` invokes `build_model()` for an assertion** — its model
+  `tools/verify_page.py` invokes `build_model()` for an assertion** but
+  `empty_dump_names_why`, over a dump with no ticket, which returns before
+  any result is read. The others' model
   is `fixture_model()`, a hand-authored dict, and `render_pure()` installs an
   `all_draws` double that *raises*. The cases that spawn `serve.py` set
   `LOTTO_NO_BUILD` and drive `/status` or `/settings`, never `/refresh` —

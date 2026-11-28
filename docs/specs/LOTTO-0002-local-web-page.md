@@ -239,6 +239,9 @@ happen in `serve.py`'s builder, not in the renderer.
 # renders the notice, so a renderer expecting the full shape must not be handed
 # this one and vice versa.
 {"no_dump": True, "data_dir": paths.DATA, "settings": {...}}
+
+# The same shape, keyed no_tickets, when the dump exists and holds no ticket.
+{"no_tickets": True, "data_dir": paths.DATA, "settings": {...}}
 ```
 
 The full model also carries `no_archive`: true when the dump exists and
@@ -1196,7 +1199,9 @@ them unqualified.
   fixture model, refreshes with a **stub builder that raises**, and asserts the
   original wins still render, that the page itself says the figures are from an
   **earlier fetch** — the "and says so" half of the invariant, which `stale` in
-  a JSON route does not deliver to the person reading the page — that
+  a JSON route does not deliver to the person reading the page — read with the
+  page's script removed, since the script holds the same words, and that it
+  does not say no ticket could be checked, that
   `GET /status` reports `stale: true`, and that `built` is unchanged from before
   the failed attempt.
   *Breaks when:* the model is cleared before the rebuild, or an exception on
@@ -1515,7 +1520,8 @@ them unqualified.
     could not reach. It says explicitly that no ticket could be checked, and it
     does **not** render a ticket table, a zero total, or an empty wins list —
     all three read as "you have won nothing", which is this project's cardinal
-    failure arriving through the network layer.
+    failure arriving through the network layer. It draws the **Refresh
+    results** button its notice tells the reader to press.
 - **The resolved port is already in use** (4322 unless a variable said
   otherwise). `serve.py` exits with the port in the message rather
   than tracebacking. `$PORT`, else `$LOTTO_PORT`, overrides it (§4.1's
@@ -1558,6 +1564,9 @@ them unqualified.
   reads as "you have never won". The notice names the data folder by its full
   path and only ways in that write the file: the tray's watcher with KDE
   Connect paired, or copying a dump in (LOTTO-0015 INV-110).
+- **`lotto_sms_raw.txt` holds no ticket.** `build_model()` returns the
+  `no_tickets` shape, and the page says the file holds no ticket purchase
+  message and that this is not zero wins, with nothing beneath the notice.
 - **`archive_results.json` is absent, the dump present.** The page renders in
   full, with a notice above the tabs that older results have not been fetched
   and that the tray's **Fetch older results** fetches them (LOTTO-0015 INV-111).
@@ -1567,9 +1576,9 @@ them unqualified.
   exception to INV-18: nothing was ever built, so there is no previous model to
   lose.
 
-**There are exactly three states in which the page shows no ticket data, and
-each is correct only because it says why**: the dump is missing, the first build
-failed, or `LOTTO_NO_BUILD` was set. That is one rule rather than three
+**There are exactly four states in which the page shows no ticket data, and
+each is correct only because it says why**: the dump is missing, it holds no
+ticket, the first build failed, or `LOTTO_NO_BUILD` was set. That is one rule rather than three
 exceptions — **an empty page is correct only when it carries a notice naming the
 reason**, and the reason is never "you have no wins". A page rendering zero
 tickets, a zero total or an empty wins list without that notice is the cardinal
@@ -1618,6 +1627,8 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `spend_over_checkable` | INV-16 |
 | `refresh_refetches` | INV-17 |
 | `failed_refresh_keeps_model` | INV-18 |
+| `first_failure_offers_refresh` | §6, a failed first build |
+| `empty_dump_names_why` | §6, a dump with no ticket |
 | `port_from_environment` | INV-24 |
 | `deadline_only_when_unpaid` | INV-70 |
 | `disclaimer_on_every_state` | INV-78 |
@@ -1785,7 +1796,9 @@ LOTTO-0014 §8.)
 | INV-15 uncheckable never a loss | `tools/verify_page.py::uncheckable_not_a_loss` |
 | INV-16 spend over checkable only | `tools/verify_page.py::spend_over_checkable` — also closes LOTTO-0009 §11's `nothing` row for its §4.7 |
 | INV-17 refresh re-fetches | `tools/verify_page.py::refresh_refetches` |
-| INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` |
+| INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` — red-tested by `--break clear_model_on_failure` and `--break stale_says_nothing_checked` |
+| §6 a failed first build draws the Refresh button its notice names | `tools/verify_page.py::first_failure_offers_refresh` — red-tested by `--break first_failure_no_button` |
+| §6 a dump with no ticket shows only a notice naming why | `tools/verify_page.py::empty_dump_names_why`, the one `verify_page.py` case that calls `build_model()`, over an empty throwaway dump — red-tested by `--break no_tickets_notice_dropped` |
 | INV-24 the port comes from `$PORT`, then `$LOTTO_PORT`, then 4322, and a bad non-empty value exits | `tools/verify_page.py::port_from_environment` — which also covers `supervise.py`'s matching precedence and its opposite policy on a bad value (LOTTO-0013 §4.5) |
 | INV-24's `$LOTTO_PORT` and bare-4322 legs reaching the **bind** | **nothing** — both are asserted at `resolve_port()` level only; the three children cover the `$PORT` leg, the rejected leg and the supervised one. A `main()` that resolved correctly and then bound `DEFAULT_PORT` on the `$LOTTO_PORT` path alone would pass |
 | INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour` and `--break theme_unreadable_palette` |

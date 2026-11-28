@@ -276,7 +276,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: review-tests-2026-11-28.
 
-- 📋 [LOTTO-0116] **Tell the truth on the page when a refresh fails or the dump holds no tickets.**
+- ✅ [LOTTO-0116] **Tell the truth on the page when a refresh fails or the dump holds no tickets.**
   Review: Codebase
   - page.py::_notice: serve.State.fail() sets stale and error together and
     _notice tests error first, so a failed refresh after a good build
@@ -292,6 +292,14 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   fetch, not "nothing was checked"; the not-built error page has a Refresh
   button or does not say "Press Refresh"; an empty-dump model shows only
   a notice naming why. Each red, then green.
+  Done 2026-11-28. _notice shows the earlier-fetch notice, naming what
+  failed, whenever a build exists; a failed first build draws the
+  Refresh results button; build_model returns a no_tickets shape for a
+  dump with no ticket, rendered as a notice alone. verify_page:
+  failed_refresh_keeps_model now reads the body without the script; new
+  first_failure_offers_refresh and empty_dump_names_why; breaks
+  stale_says_nothing_checked, first_failure_no_button,
+  no_tickets_notice_dropped. All three red on a HEAD copy, green after.
   **Layman:** After a failed refresh the page says nothing was checked even though your earlier results are still shown, and an empty message file shows zero totals with no explanation.
   Kind: fix.
   Source: review-code-2026-11-28.
