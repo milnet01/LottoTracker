@@ -20,7 +20,8 @@ payout lookup needs, which is why archive-era wins cannot price themselves.
 import json
 import os
 
-from backfill import ARCHIVE
+import clock
+from backfill import ARCHIVE, SHAPE, SLUGS
 from results import draws as api_draws
 from tickets import HANDOVER
 
@@ -49,9 +50,47 @@ ARCHIVE_ONLY = {("daily", 1)}
 FEED_FROM = HANDOVER.date().isoformat()
 
 
+# The feed is read a page at a time, newest first, until a page reaches back
+# past the handover or runs short (LOTTO-0112). One page of 400 once held
+# every feed-era draw, but the rows grow every week, and a single page would
+# silently lose the oldest ones. The cap is a refusal, not a truncation: a
+# feed that never reaches the handover is not one this code understands.
+FEED_PAGE = 400
+FEED_PAGES_MAX = 50
+
+# Numbers per feed row, from the archive's own SHAPE: the mains, then the
+# special ball where the game has one (§4.3, the special ball is last).
+FEED_BALLS = {pool: SHAPE[slug][0] + int(SHAPE[slug][1])
+              for slug, pool in SLUGS.items()}
+
+
+def feed_date(row):
+    """A feed record's draw date in SAST, "YYYY-MM-DD", or None where its
+    drawTime is not a UTC timestamp. The feed reports UTC (measured
+    2026-11-28: "2026-11-27T19:00:00Z" for a 21:00 draw)."""
+    try:
+        return clock.from_utc_iso(row.get("drawTime")).date().isoformat()
+    except ValueError:
+        return None
+
+
 def in_feed_era(row):
     """True for a feed record dated on or after the handover."""
-    return str(row.get("drawTime"))[:10] >= FEED_FROM
+    date = feed_date(row)
+    return date is not None and date >= FEED_FROM
+
+
+def feed_rows(game):
+    """Every feed record for `game` back to the handover, newest first."""
+    rows = []
+    for page in range(1, FEED_PAGES_MAX + 1):
+        got = api_draws(game, FEED_PAGE, page=page)
+        rows += got
+        if len(got) < FEED_PAGE or any(not in_feed_era(r) and feed_date(r) for r in got):
+            return rows
+    raise RuntimeError(
+        f"the {game} feed did not reach back to {FEED_FROM} in {FEED_PAGES_MAX} "
+        f"pages of {FEED_PAGE}; refusing a draw list with its oldest draws missing")
 
 _cache: dict = {}
 
@@ -77,8 +116,16 @@ def all_draws(game, plus_flag):
             }
 
     want = POOL_NAMES[key]
-    for r in api_draws(game, 400):
-        if r["winPoolName"].upper() != want.upper() or not in_feed_era(r):
+    for r in feed_rows(game):
+        if r["winPoolName"].upper() != want.upper():
+            continue
+        date = feed_date(r)
+        if date is None:
+            # Never let it reach a cache file name, a URL or strptime.
+            print(f"  SKIPPED {want}: drawTime {r.get('drawTime')!r} is not a "
+                  "UTC timestamp")
+            continue
+        if date < FEED_FROM:
             continue
         # A draw the feed lists before it happens carries no numbers, and a
         # malformed one carries numbers that will not parse. Neither is a draw,
@@ -87,18 +134,20 @@ def all_draws(game, plus_flag):
         try:
             nums = [int(n) for n in r.get("winNumList") or []]
         except (TypeError, ValueError):
-            print(f"  SKIPPED {want} {str(r.get('drawTime'))[:10]}: winNumList "
+            print(f"  SKIPPED {want} {date}: winNumList "
                   f"{r.get('winNumList')!r} is not a list of numbers")
             continue
         if not nums:
             continue  # listed, not yet drawn
+        if len(nums) != FEED_BALLS[key]:
+            # backfill.parse_page() drops a wrong-shaped archive row for the
+            # same reason: a wrong record is worse than no record. Too few
+            # numbers would move the special ball into the mains.
+            print(f"  SKIPPED {want} {date}: {len(nums)} numbers, expected "
+                  f"{FEED_BALLS[key]}")
+            continue
         special = nums[-1] if game in ("lotto", "powerball") else None
         main = nums[:-1] if special is not None else nums
-        if not main:
-            # One number for a game that has a special leaves no mains.
-            # backfill.parse_page() drops the same shape for the same reason.
-            continue
-        date = r["drawTime"][:10]
         by_date[date] = {  # official wins on overlap
             "date": date,
             "main": main,

@@ -92,15 +92,15 @@ correction (LOTTO-0001 INV-90's estimates) does not orphan an acceptance.
 
 - **One writer**: `serve.py`, behind `POST /accept`, under a lock held across
   the read, the change and the write, for LOTTO-0014 §4.1's reason for
-  `POST /settings`. Written through `supervise.write_atomic()`, a temporary
-  file renamed over the old one, so a crash leaves the old file or the new,
-  never half of either.
+  `POST /settings`. Written through `paths.write_atomic()`, an owner-only
+  temporary file fsynced and renamed over the old one, so a crash leaves the
+  old file or the new, never half of either (LOTTO-0113).
 - **One reader**: `serve.py`, on every `GET /`. An acceptance takes effect at
   the next page load, with no rebuild, as `serve.running_view()` does.
 - **It holds ticket references**, so it is personal data. In a source
   checkout `paths.DATA` is the repository root, so **`.gitignore` names
   `accepted.json*`**, beside `lotto_sms_raw.txt`. The `*` covers the
-  temporary file `write_atomic()` leaves beside the store when a write fails.
+  temporary file a crash mid-write leaves beside the store.
 - **`serve.py` reads it through a module alias, `ACCEPTED = paths.ACCEPTED`**,
   looked up at each call, as `serve.DUMP` is. `verify_page.py`'s
   `temp_home()` gains a line pointing that alias into its temporary
@@ -111,6 +111,8 @@ correction (LOTTO-0001 INV-90's estimates) does not orphan an acceptance.
   build and come back; dropping its acceptance on the way would flag it again.
 - **Unreadable or malformed means empty**, and the page says so (§6). That is
   the safe direction: a lost store flags wins again, it never hides one.
+  **It is never written over** (LOTTO-0111): a write would replace every
+  earlier acceptance with the one just pressed.
 
 ### 4.3 The route
 
@@ -124,7 +126,8 @@ object holding exactly §4.1's six fields, the shape of a store entry.
   *Not yet paid* with the store applied, so a win already accepted is 409
   and the store holds each key once. `accepted: false` is allowed only for a win in the store.
   Anything else is **409**, and nothing is written. A body that is not that
-  shape is **400**.
+  shape is **400**. A store that exists but cannot be read is **500**, checked
+  first, and nothing is written (§6).
 - The entry written is the matched model win's own six fields, never the
   posted values, and Undo removes the store's own entry. So no
   request-derived string is written (LOTTO-0014 INV-14).
@@ -207,7 +210,9 @@ only those two keys:
   *Test:* case `accept_route_guards` reads the file after the 200s and asserts
   its keys are exactly `version` and `accepted`, and each entry's exactly the
   six of §4.1; it then writes `{` into the file and asserts the next
-  `GET /` lists the win under *Not yet paid* and carries the sentence.
+  `GET /` lists the win under *Not yet paid* and carries the sentence. With
+  the store malformed, at version 2, and unopenable, an accept and an undo
+  each get 500 and the file's bytes are unchanged (LOTTO-0111).
   INV-120's grep holds the one writer to `serve.py`.
   `tools/verify_paths.py` asserts `paths.ACCEPTED` resolves under `paths.DATA`,
   and `git check-ignore -q` exits 0 for `accepted.json` and for
@@ -226,10 +231,11 @@ only those two keys:
 ## 6. Failure modes
 
 - **The store is unreadable** — malformed JSON, a wrong shape, a permission
-  error. It reads as empty, every win is flagged again, and *Not yet paid*
-  says: "Your accepted wins could not be read, so they show here again." The
-  file is not rewritten until the next accept, so a hand-repaired file is not
-  overwritten by a stale page.
+  error, or a version this code does not know. It reads as empty, every win
+  is flagged again, and *Not yet paid* says: "Your accepted wins could not be
+  read, so they show here again." An accept or an undo is refused with 500
+  and the bar says "Could not save that.", so the file keeps its bytes until
+  it can be read again (LOTTO-0111).
 - **Two pages accept at once.** The lock serialises them; each sees the
   other's write.
 - **A write fails after validation.** 500, the store is unchanged (the

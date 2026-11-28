@@ -25,7 +25,9 @@ and no `dbus-python` either, and reads the dump only if it is there;
 archive:
 
 ```bash
-python3 tools/verify_sources.py   # INV-3: the two results sources agree on overlap
+python3 tools/verify_sources.py   # INV-3: the two results sources agree on overlap.
+                                  # LOTTO-0112: an archive year or feed page that
+                                  # would leave a hole is refused
 python3 tools/verify_coverage.py  # INV-6: each entry scored over exactly its draws
 python3 tools/verify_privacy.py   # INV-4: no real SMS content is tracked by git
 python3 tools/verify_pools.py     # INV-7/11/22/26/31/121: prices resolve; partly-checkable
@@ -90,7 +92,9 @@ python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its d
                                   # folder, names the .AppImage in autostart, and
                                   # hands a browser the host's environment.
                                   # INV-128: on Android the data lies under
-                                  # $XDG_DATA_HOME. Each
+                                  # $XDG_DATA_HOME. LOTTO-0113: every state
+                                  # file is written owner-only and fsynced,
+                                  # and a failed write leaves no temp file. Each
                                   # set-up runs in a fresh interpreter; needs no
                                   # data, so both lanes; --break/--list like
                                   # verify_page

@@ -48,15 +48,14 @@ def parse_page_reads_months():
 def build_asks_only_for_years_a_game_ran():
     """LOTTO-0085: a closed game's other years are 404s, and build() refuses on one.
 
-    Pure, like the case above: fetch() is replaced, so nothing touches the site.
+    Pure, like the case above: fetch() is replaced and the cache is a temp
+    folder, so nothing touches the site or the real cache.
     """
-    asked = []
-    real_fetch, backfill.fetch = backfill.fetch, lambda slug, y: asked.append((slug, y)) or ""
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
+    with stub_archive({}, "2026-11-28") as asked:
+        try:
             backfill.build(range(2022, 2028))
-    finally:
-        backfill.fetch = real_fetch
+        except RuntimeError:
+            pass  # every page is empty here; only the years asked are read
     got = sorted(y for slug, y in asked if slug == "daily-lotto-plus")
     full = sorted(y for slug, y in asked if slug == "daily-lotto")
     if got != [2025, 2026] or full != list(range(2022, 2028)):
@@ -87,8 +86,8 @@ def feed_before_handover_is_ignored():
          "winNumList": ["5", "6", "7", "8", "9"], "wagerIssue": "2637"},
     ]
 
-    def fake_feed(_game, _count=10):
-        return feed
+    def fake_feed(_game, _count=10, page=1):
+        return feed if page == 1 else []
 
     saved = (history.ARCHIVE, history.api_draws, dict(history._cache))
     with tempfile.TemporaryDirectory() as tmp:
@@ -116,12 +115,164 @@ def feed_before_handover_is_ignored():
     return ok
 
 
+def listing(slug, dates):
+    """A stand-in archive page: one row per date, the shape SHAPE wants."""
+    n_main, special = backfill.SHAPE[slug]
+    cls = "powerball" if slug.startswith("powerball") else "bonus-ball"
+    months = {v: k for k, v in backfill.MONTHS.items()}
+    out = []
+    for date in dates:
+        y, m, d = date.split("-")
+        balls = "".join(f'<li class="ball">{n}</li>' for n in range(1, n_main + 1))
+        if special:
+            balls += f'<li class="ball {cls}">9</li>'
+        out.append(f'<tr><a href="/{slug}/results/{int(d)}-{months[int(m)]}-{y}">x</a>'
+                   f'<ul class="balls">{balls}</ul></tr>')
+    return "".join(out)
+
+
+@contextlib.contextmanager
+def stub_archive(pages, today):
+    """backfill with its cache in a temp folder, `today` fixed, and fetch()
+    answering from `pages` ({(slug, year): html}). Yields the asks."""
+    import datetime
+    import tempfile
+    asked = []
+    saved = (backfill.CACHE, backfill.fetch, backfill.clock.today)
+    with tempfile.TemporaryDirectory() as tmp:
+        backfill.CACHE = tmp
+        backfill.fetch = lambda slug, y: asked.append((slug, y)) or pages.get((slug, y), "")
+        backfill.clock.today = lambda: datetime.date.fromisoformat(today)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                yield asked
+        finally:
+            backfill.CACHE, backfill.fetch, backfill.clock.today = saved
+
+
+def archive_refuses_holes():
+    """LOTTO-0112: a year whose page lists no draws is a hole, refused unless
+    nothing has been drawn that year yet; a past year's page saved while that
+    year was still running is fetched again. Pure: nothing touches the site."""
+    ok = True
+
+    def full(year):
+        return {(s, year): listing(s, [f"{year}-03-04"]) for s in backfill.SLUGS}
+
+    def outcome(pages, years, today):
+        with stub_archive(pages, today) as asked:
+            try:
+                backfill.build(years)
+            except RuntimeError as e:
+                return str(e), asked
+        return None, asked
+
+    # A past year that answers with no draws.
+    pages = full(2024)
+    pages[("lotto", 2024)] = "<html>no rows</html>"
+    err, _ = outcome(pages, range(2024, 2025), "2026-11-28")
+    if not (err and "lotto 2024" in err):
+        print(f"  HOLES: an empty lotto 2024 page was accepted ({err!r})")
+        ok = False
+    # The current year before any draw: nothing to list, nothing missing.
+    err, _ = outcome({}, range(2027, 2028), "2027-01-01")
+    if err:
+        print(f"  HOLES: 1 January, before any draw, was refused: {err}")
+        ok = False
+    # The current year once draws have happened.
+    err, _ = outcome({}, range(2027, 2028), "2027-01-20")
+    if not err:
+        print("  HOLES: an empty page for a year with draws behind it was accepted")
+        ok = False
+
+    # A past year's page cached while that year was running is asked again;
+    # one cached after the year closed is not.
+    import time
+    for when, want in (("2024-06-01", True), ("2025-01-02", False)):
+        with stub_archive(full(2024), "2026-11-28") as asked:
+            os.makedirs(backfill.CACHE, exist_ok=True)
+            path = os.path.join(backfill.CACHE, "lotto-2024.html")
+            with open(path, "w") as fh:
+                fh.write(listing("lotto", ["2024-01-03"]))
+            stamp = time.mktime(time.strptime(when + " 12", "%Y-%m-%d %H"))
+            os.utime(path, (stamp, stamp))
+            backfill.build(range(2024, 2025))
+        if (("lotto", 2024) in asked) != want:
+            print(f"  STALE CACHE: a 2024 page saved {when} was "
+                  f"{'not ' if want else ''}fetched again")
+            ok = False
+    return ok
+
+
+def feed_rows_checked():
+    """LOTTO-0112: a feed row with the wrong ball count or a drawTime that is
+    not a UTC timestamp is skipped, and the feed is read past one page until
+    it reaches the handover. Pure: the feed is a stand-in."""
+    import datetime
+
+    import history
+
+    newest = datetime.date(2027, 12, 31)
+    page_one = [{"winPoolName": "DAILY LOTTO",  # 400 days, all after the handover
+                 "drawTime": f"{newest - datetime.timedelta(n)}T19:00:00Z",
+                 "winNumList": ["1", "2", "3", "4", "5"], "wagerIssue": str(3000 - n)}
+                for n in range(400)]
+    page_one[0] = dict(page_one[0], winNumList=["1", "2", "3", "4"])      # one short
+    page_one[1] = dict(page_one[1], drawTime="2027-13-45T19:00:00Z")      # no such day
+    page_one[2] = dict(page_one[2], drawTime="2027-12-2/../../x")         # a path
+    page_two = [{"winPoolName": "DAILY LOTTO", "drawTime": "2026-06-02T19:00:00Z",
+                 "winNumList": ["5", "6", "7", "8", "9"], "wagerIssue": "2637"},
+                {"winPoolName": "DAILY LOTTO", "drawTime": "2026-05-30T19:00:00Z",
+                 "winNumList": ["5", "6", "7", "8", "9"], "wagerIssue": "2634"}]
+
+    def fake_feed(_game, count=10, page=1):
+        rows = {1: page_one, 2: page_two}.get(page, [])
+        return rows[:count]
+
+    saved = (history.ARCHIVE, history.api_draws, dict(history._cache))
+    history.ARCHIVE = os.path.join(os.path.dirname(ARCHIVE), "no-such-archive.json")
+    history.api_draws = fake_feed
+    history._cache.clear()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            got = {d["date"]: d for d in history.all_draws("daily", 0)}
+    finally:
+        history.ARCHIVE, history.api_draws = saved[0], saved[1]
+        history._cache.clear()
+        history._cache.update(saved[2])
+    ok = True
+    if "2027-12-31" in got:
+        print("  FEED SHAPE: a Daily Lotto row with four numbers was kept")
+        ok = False
+    def real_day(text):
+        try:
+            return datetime.date.fromisoformat(text).isoformat() == text
+        except ValueError:
+            return False
+
+    bad = sorted(k for k in got if not real_day(k))
+    if bad:
+        print(f"  FEED TIME: a drawTime that is not a timestamp became a date: {bad}")
+        ok = False
+    if "2026-06-02" not in got:
+        print("  FEED PAGES: a feed-era draw on the second page was lost")
+        ok = False
+    if "2026-05-30" in got:
+        print("  FEED PAGES: a pre-handover row on the second page was kept")
+        ok = False
+    return ok
+
+
 def main():
     if not parse_page_reads_months():
         return 1
     if not build_asks_only_for_years_a_game_ran():
         return 1
     if not feed_before_handover_is_ignored():
+        return 1
+    if not archive_refuses_holes():
+        return 1
+    if not feed_rows_checked():
         return 1
     if not os.path.exists(ARCHIVE):
         sys.exit(f"{ARCHIVE} missing - run `python3 backfill.py` first")

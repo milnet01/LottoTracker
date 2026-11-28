@@ -128,11 +128,12 @@ def _post_live(path, body):
     return payload["data"]
 
 
-def draws(game, count=10):
-    """Recent draws for a game. One record per pool (e.g. LOTTO, LOTTO PLUS 1)."""
+def draws(game, count=10, page=1):
+    """Recent draws for a game, newest first, `count` to a page; `page` 1 is
+    the newest. One record per pool (e.g. LOTTO, LOTTO PLUS 1)."""
     return _post(
         "/engine/draw/issueWinPoolInfoPageQuery",
-        {"gameId": GAMES[game], "pageNum": 1, "pageSize": count},
+        {"gameId": GAMES[game], "pageNum": page, "pageSize": count},
     )["list"]
 
 

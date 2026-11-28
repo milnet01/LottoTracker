@@ -296,6 +296,19 @@ shape above:
   from a 2026-06 draw and stay silent about it.
 - **Money units differ by source.** The API reports cents; archive payout
   pages report rands. Every amount leaving `check.py::amount()` is rands.
+- **The API's `drawTime` is UTC** (`2026-11-27T19:00:00Z` for a 21:00 draw,
+  measured 2026-11-28). `history.py::feed_date()` turns it into a SAST date
+  through `clock.from_utc_iso()`, and a value that is not a UTC timestamp is
+  skipped and said out loud, so it never reaches a cache file name, a URL or
+  `strptime` (LOTTO-0112).
+
+`history.py::feed_rows()` reads the feed in pages of 400, newest first, until a
+page reaches back before 2026-06-01 or runs short; one page held every feed-era
+draw when this was measured on 2026-11-28, but the rows grow weekly. A feed
+that never reaches the handover in `FEED_PAGES_MAX` pages raises rather than
+lose its oldest draws. Each feed row must carry the ball count
+`backfill.SHAPE` names for its pool; a row that does not is skipped and said
+out loud, as the archive's are (LOTTO-0112).
 
 **The API names its pools in prose, and the mapping is load-bearing in exactly
 the way §4.2's SMS table is.** One `issueWinPoolInfoPageQuery` response carries
@@ -937,9 +950,16 @@ in the project, not the next free number in this file.
   failure, so raising is intended, not an oversight.
 - **The archive site changes markup, and there are two modes.** In the first,
   a row stops parsing at all: `backfill.py::parse_page()` returns an empty
-  dict, which surfaces as a game with 0 draws. That one has already happened
-  — the site renamed Lotto Plus 2 to Lotto 5 Max and the hardcoded slug
-  silently matched nothing.
+  dict. That one has already happened — the site renamed Lotto Plus 2 to
+  Lotto 5 Max and the hardcoded slug silently matched nothing. A year whose
+  page lists no draws is now a hole like a 404: `build()` refuses to write,
+  names the year, and caches nothing for it. The one exemption is the
+  current year before any of its game's draw days has passed, from
+  `expiry.DRAW_DAYS` (LOTTO-0112).
+- **A past year's page was cached while that year was running.** It stops at
+  the day it was saved. `backfill.py::cached()` trusts a past year's page only
+  if it was saved after that year ended, and asks for it again otherwise
+  (LOTTO-0112).
 - **The archive site changes a ball's ROLE**, which is the more dangerous of
   the two because the record it produces is well-formed. Roles are read off
   the CSS class, so one appended class stops `endswith()` matching, the
@@ -1212,6 +1232,8 @@ the figure is a lower bound until it is re-measured.
 | INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page` and `tools/verify_page.py::estimate_is_said` |
 | archive payout scrape | `tools/verify_pools.py` (INV-22) — an unscrapable payout page now raises instead of pricing an archive win at R0.00. What remains unchecked is narrower: a page that parses into a **wrong** table, which is well-formed and not detectably wrong from inside |
 | `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line instead of raising `KeyError` and losing the page (LOTTO-0007 (b), fixed 2026-09-28) |
+| §6 archive holes (LOTTO-0112) | `tools/verify_sources.py::archive_refuses_holes` — a past year with no draws is refused, 1 January before a draw is not, and a past year's page saved while it ran is fetched again |
+| §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
 | INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored` and `::odd_board_counted_first`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
 | INV-69 payment answer per win | `tools/verify_payouts.py::payment_follows_record` |
 | INV-77 an unknown sender's payout never pays a win | **Partial:** `tools/verify_senders.py::unknown_sender_never_pays` checks `trusted_payouts()` and the records built from it. That `check.py`'s `__main__` and LOTTO-0002's builder pass `trusted_payouts()` rather than every payout is checked by nothing — no verifier runs either |

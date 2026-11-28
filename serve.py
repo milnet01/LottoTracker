@@ -98,7 +98,6 @@ from supervise import (  # noqa: E402
     read_settings,
     settings_path,
     sms_is_quiet,
-    write_atomic,
 )
 
 DESKTOP_ENTRY = """[Desktop Entry]
@@ -149,7 +148,7 @@ def write_settings(changes):
         if "autostart" in changes:
             path = autostart_path()
             if changes["autostart"]:
-                write_atomic(
+                paths.write_atomic(
                     path,
                     DESKTOP_ENTRY.format(exec=autostart_exec()),
                 )
@@ -166,7 +165,7 @@ def write_settings(changes):
         kept = {k: changes[k] for k in SETTINGS_FILE_KEYS if k in changes}
         if kept:
             stored = read_settings()
-            write_atomic(
+            paths.write_atomic(
                 settings_path(),
                 json.dumps({k: kept.get(k, stored[k]) for k in SETTINGS_FILE_KEYS}),
             )
@@ -210,7 +209,8 @@ def _accept_body_ok(obj):
 def read_accepted():
     """-> (entries, unreadable). An absent file is an empty store. Anything
     else that cannot be read, or has the wrong shape, is empty AND unreadable:
-    a lost store flags its wins again, never hides one (LOTTO-0104 §6)."""
+    a lost store flags its wins again, never hides one (LOTTO-0104 §6), and
+    write_accepted() refuses to write over it."""
     try:
         with open(ACCEPTED, encoding="utf-8") as fh:
             data = json.load(fh)
@@ -248,15 +248,22 @@ def accept_target(wins, key):
 
 
 def write_accepted(key, accepted, wins):
-    """-> (status, entries now stored). 409 writes nothing.
+    """-> (status, entries now stored). 409 and 500 write nothing.
 
     Under one lock across the read, the change and the write, for the reason
     write_settings() holds one. The entry written is the matched model win's
     own fields, and Undo removes the store's own entry, so no request-derived
     string is ever written (LOTTO-0014 INV-14).
+
+    A store that exists but cannot be read is 500, never rewritten
+    (LOTTO-0111): it reads as empty, so a write would replace every earlier
+    acceptance with this one, and a moment's read failure or a newer version's
+    file would lose them all.
     """
     with _accepted_lock:
-        entries, _unreadable = read_accepted()
+        entries, unreadable = read_accepted()
+        if unreadable:
+            return 500, None
         if accepted:
             target = accept_target(_flag(wins, entries), key)
             if target is None:
@@ -267,7 +274,7 @@ def write_accepted(key, accepted, wins):
             if len(kept) == len(entries):
                 return 409, None
             entries = kept
-        write_atomic(ACCEPTED, json.dumps({"version": 1, "accepted": entries}, indent=1) + "\n")
+        paths.write_atomic(ACCEPTED, json.dumps({"version": 1, "accepted": entries}, indent=1) + "\n")
         return 200, len(entries)
 
 

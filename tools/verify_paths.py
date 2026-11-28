@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """LOTTO-0015 INV-105 to INV-109: where a frozen build keeps things, and how it
 starts its helpers. LOTTO-0106 INV-128: where the Android app keeps them.
+LOTTO-0113: how every state file is written (paths.write_atomic()).
 
     python3 tools/verify_paths.py            # every case
     python3 tools/verify_paths.py --list
@@ -186,6 +187,78 @@ def host_env():
          "open_browser() handed the browser the bundle's library path")
 
 
+def state_writes():
+    import json
+    import stat
+    import backfill, serve, supervise, watch_sms  # noqa: E401
+    import paths
+    os.makedirs(paths.DATA, exist_ok=True)
+    os.umask(0o022)  # the common default, under which open() makes 0644
+    key = {"ref": "VAS00000000000", "game": "lotto", "plus_flag": 0,
+           "pool_id": 0, "line": "A", "date": "2026-07-01"}
+    store = json.dumps({"version": 1, "accepted": [key]})
+    backfill.build = lambda years=None: {}
+    # (name, the file it replaces, what that file held, the write)
+    writers = [
+        ("supervise._write_warned", supervise.expiry_state_path(), "{}",
+         lambda: supervise._write_warned(supervise.expiry_state_path(), [])),
+        ("watch_sms.write_threads", watch_sms.THREADS, "[]",
+         lambda: watch_sms.write_threads({1}, watch_sms.THREADS)),
+        ("serve.write_accepted", serve.ACCEPTED, store,
+         lambda: serve.write_accepted(key, False, [])),
+        ("serve.write_settings", supervise.settings_path(), "{}",
+         lambda: serve.write_settings({"open_on_start": True})),
+        ("backfill.write_archive", backfill.ARCHIVE, "{}", backfill.write_archive),
+    ]
+    real_fsync = os.fsync
+    for name, path, old, write in writers:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(old)
+        modes = []
+
+        def fsync(fd):
+            modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+            if BREAK != "write_no_fsync":
+                real_fsync(fd)
+
+        os.fsync = fsync
+        try:
+            write()
+        finally:
+            os.fsync = real_fsync
+        if BREAK == "write_no_fsync":
+            modes = []
+        need(modes, f"{name}: nothing was fsynced before the rename")
+        need(modes[0] == 0o600, f"{name}: the new file was {oct(modes[0])} "
+             "when its bytes reached the disk, not 0600")
+        got = stat.S_IMODE(os.stat(path).st_mode)
+        need(got == 0o600, f"{name}: the file is {oct(got)}, not 0600")
+
+        # A write that fails leaves the old file and nothing beside it.
+        with open(path, "w") as fh:
+            fh.write(old)
+        before = sorted(os.listdir(os.path.dirname(path)))
+
+        def failing(fd):
+            raise OSError(28, "No space left on device")
+
+        os.fsync = failing
+        try:
+            write()
+        except OSError:
+            pass
+        else:
+            need(False, f"{name}: a failed fsync was not reported")
+        finally:
+            os.fsync = real_fsync
+        with open(path) as fh:
+            need(fh.read() == old, f"{name}: a failed write changed the file")
+        after = sorted(os.listdir(os.path.dirname(path)))
+        need(after == before, f"{name}: a failed write left "
+             f"{sorted(set(after) - set(before))} beside the file")
+
+
 globals()[CASE]()
 '''
 
@@ -296,8 +369,16 @@ def host_env():
     run("host_env", "source", ROOT)
 
 
+def state_writes():
+    """LOTTO-0113 — every state file is private from creation, fsynced before
+    its rename, and a failed write leaves the old file and no temp file."""
+    extra, want = frozen_xdg()
+    run("state_writes", "frozen", want, extra)
+
+
 CASES = [
     ("data_paths", "INV-105", data_paths),
+    ("state_writes", "LOTTO-0113", state_writes),
     ("resources_from_bundle", "INV-106", resources_from_bundle),
     ("child_commands", "INV-107", child_commands),
     ("autostart_exec", "INV-108", autostart_exec),
@@ -315,6 +396,7 @@ BREAKS = {
     "browser_bundle_env": "host_env",
     "bundle_paths_kept": "host_env",
     "android_data_is_code": "android_form",
+    "write_no_fsync": "state_writes",
 }
 
 

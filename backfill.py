@@ -15,6 +15,7 @@ Ball roles come from the CSS class, not position:
     class="... powerball"   PowerBall
 """
 
+import datetime
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import urllib.error
 import urllib.request
 
 import clock
+import expiry
 import paths
 
 BASE = "https://za.national-lottery.com"
@@ -94,43 +96,85 @@ SHAPE = {
 }
 
 
-def _write_atomic(path, text):
-    """Write via a temp file in the same directory, then rename.
+# Every page and the archive are written through paths.write_atomic(), never
+# open(path, "w"), which truncates BEFORE the write. Every reader here treats
+# any file at the cache path as authoritative, with no length or provenance
+# check, so an interrupted write would leave a short page indistinguishable
+# from a good one: a truncated LISTING page yields fewer draws, which
+# history.covered() then scores an entry over (INV-6 breached with no count
+# going wrong), and a truncated PAYOUT page yields a partial table, which
+# sends amount() down its plain-tier fallback and prices a win from the wrong
+# division rather than raising under INV-22.
 
-    open(path, "w") truncates BEFORE the write, and every reader here treats
-    any file at the cache path as authoritative for all time - there is no
-    length, provenance or freshness check anywhere. So an interrupted write
-    leaves a short page that is permanently indistinguishable from a good one:
-    a truncated LISTING page yields fewer draws, which history.covered() then
-    scores an entry over (INV-6 breached with no count going wrong), and a
-    truncated PAYOUT page yields a partial table, which sends amount() down
-    its plain-tier fallback and prices a win from the wrong division rather
-    than raising under INV-22. The pid keeps two concurrent runs apart.
+
+def listing_path(slug, year):
+    return f"{CACHE}/{slug}-{year}.html"
+
+
+def cached(slug, year):
+    """The year's listing page from the cache, or None where it must be asked for.
+
+    Only a CLOSED year's page is trusted, and only one saved after that year
+    ended (LOTTO-0112). The current year's page is still growing, and a past
+    year's saved while it was current stops at the day it was saved; every
+    reader here treats a cached page as authoritative for all time, so either
+    would freeze the archive at that day with nothing saying so.
     """
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
+    path = listing_path(slug, year)
+    if year >= clock.today().year or not os.path.exists(path):
+        return None
+    if clock.from_ms(os.path.getmtime(path) * 1000).year <= year:
+        return None
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return fh.read()
 
 
 def fetch(slug, year):
-    os.makedirs(CACHE, exist_ok=True)
-    path = f"{CACHE}/{slug}-{year}.html"
-    # A past year's listing is closed, so a cached copy is good for ever. The
-    # CURRENT year's is still growing, and every reader here treats a cached
-    # page as authoritative for all time - so caching it freezes the archive at
-    # whatever day it was first fetched, with nothing saying so.
-    if os.path.exists(path) and year < clock.today().year:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            return fh.read()
+    """The year's listing page from the site. Writes nothing: build() caches
+    a page once it has parsed draws from it."""
     req = urllib.request.Request(
         f"{BASE}/{slug}/results/{year}-archive", headers={"User-Agent": UA}
     )
     with urllib.request.urlopen(req, timeout=30) as r:
         html = r.read().decode("utf-8", "replace")
-    _write_atomic(path, html)
     time.sleep(1)  # be polite to a free source
     return html
+
+
+def nothing_drawn_yet(slug, year):
+    """True when `year` is the current one and no draw of the game has fallen
+    before today, so a page listing no draws is the truth rather than a hole.
+    Today's own draw may not be published yet, so it does not count."""
+    today = clock.today()
+    if year != today.year:
+        return False
+    days = expiry.DRAW_DAYS[SLUGS[slug][0]]
+    first = datetime.date(year, 1, 1)
+    return not any((first + datetime.timedelta(n)).weekday() in days
+                   for n in range((today - first).days))
+
+
+def year_rows(slug, year):
+    """-> (draws, None), or (None, why) for a year that would be a hole.
+
+    A cached page that lists nothing is asked for again. A fresh page is
+    cached only when it lists draws: a 200 carrying none (a changed layout,
+    an error page) cached for a closed year would be a hole for ever
+    (LOTTO-0112).
+    """
+    html = cached(slug, year)
+    rows = parse_page(html, slug) if html is not None else {}
+    if rows:
+        return rows, None
+    html = fetch(slug, year)
+    rows = parse_page(html, slug)
+    if rows:
+        os.makedirs(CACHE, exist_ok=True)
+        paths.write_atomic(listing_path(slug, year), html)
+        return rows, None
+    if nothing_drawn_yet(slug, year):
+        return {}, None
+    return None, "the page lists no draws"
 
 
 def parse_page(html, slug=None):
@@ -197,7 +241,7 @@ def build(years=None):
         first, last = YEARS_RAN.get(slug, (min(years), max(years)))
         for y in (y for y in years if first <= y <= last):
             try:
-                rows.update(parse_page(fetch(slug, y), slug))
+                got, why = year_rows(slug, y)
             except urllib.error.HTTPError as e:
                 # Collected rather than raised on the spot, so one 404 does not
                 # hide the state of the other five pools. NOT skipped either: a
@@ -207,6 +251,12 @@ def build(years=None):
                 # draws that are the wrong ones (INV-6). Hence the refusal
                 # below rather than a partial write.
                 failed.append(f"{slug} {y}: HTTP {e.code}")
+                continue
+            if got is None:
+                # A 200 with no draws is the same hole as a 404.
+                failed.append(f"{slug} {y}: {why}")
+                continue
+            rows.update(got)
         archive[f"{game}:{plus}"] = rows
         print(f"  {slug:15} {len(rows):4} draws")
     if failed:
@@ -256,7 +306,7 @@ def payouts(game, plus_flag, date):
     out = _prize_rows(html)
     if out:
         os.makedirs(CACHE, exist_ok=True)
-        _write_atomic(path, html)
+        paths.write_atomic(path, html)
     return out
 
 
@@ -284,7 +334,7 @@ def write_archive():
     """build(), then write ARCHIVE whole. Returns the draw count.
 
     The one writer: this file's __main__ and the tray's "Fetch older results"
-    (LOTTO-0015 §4.6) both call it. Atomic for _write_atomic()'s reason, with
+    (LOTTO-0015 §4.6) both call it. Atomic for the reason above fetch(), with
     more force: this replaces the ONLY copy, and a failure inside json.dump
     would leave unparseable JSON that makes history.py raise on every later run.
     build() raises rather than return a partial archive, so a failure leaves
@@ -292,7 +342,7 @@ def write_archive():
     """
     paths.ensure_data()
     data = build()
-    _write_atomic(ARCHIVE, json.dumps(data, indent=1, sort_keys=True))
+    paths.write_atomic(ARCHIVE, json.dumps(data, indent=1, sort_keys=True))
     return sum(len(v) for v in data.values())
 
 

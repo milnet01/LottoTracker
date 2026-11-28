@@ -18,6 +18,7 @@ before importing anything of the project's (INV-105).
 
 import os
 import sys
+import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -53,3 +54,47 @@ def resource(*parts):
 def ensure_data():
     """Create the data folder if it is missing. Never called at import."""
     os.makedirs(DATA, exist_ok=True)
+
+
+def write_atomic(path, text):
+    """Replace `path` with `text` whole: every state file's one writer (LOTTO-0113).
+
+    open(path, "w") empties the file BEFORE the write, so a failure part-way
+    leaves a short file every reader here takes as complete. So: a temp file
+    beside it, created owner-only and never through a planted link (mkstemp
+    opens with O_EXCL and mode 0600, so no reader sees the bytes while they
+    are written), fsynced, then renamed over the old one. A power cut leaves
+    the old file or the new, never half of either; a failure removes the temp
+    file and leaves the old file as it was. Several of these files carry VAS
+    references, which CLAUDE.md's privacy rule treats as identifying on their
+    own, hence owner-only for all of them.
+    """
+    directory = os.path.dirname(os.path.abspath(path))
+    # 0700, as XDG asks of a directory this code creates; an existing one is
+    # left as it is.
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=os.path.basename(path) + ".",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+    # The rename itself is durable only once the folder is on disk too.
+    try:
+        dfd = os.open(directory, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dfd)
+    except OSError:
+        pass
+    finally:
+        os.close(dfd)

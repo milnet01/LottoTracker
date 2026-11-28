@@ -445,36 +445,12 @@ def _read_warned(path):
     return [r for r in data["warned"] if usable(r)]
 
 
-def write_atomic(path, text, mode=None):
-    """Write text via a temp file in the same directory, then rename.
-
-    open(path, "w") truncates BEFORE the write, so an interrupted write leaves
-    a short file that reads as a complete one. serve.py writes the autostart
-    .desktop entry through this, where the stakes are highest: presence IS the
-    state, so a truncated entry reads as "autostart on" and autostarts nothing.
-
-    _write_warned() below stays separate rather than calling this. It also
-    fsyncs and chmods, and LOTTO-0034 s4.5 chose its crash direction on
-    purpose; folding the two would put that argument in a helper shared with
-    callers that do not make it.
-    """
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    if mode is not None:
-        os.chmod(tmp, mode)
-    os.replace(tmp, path)
-
-
 def _write_warned(path, records):
     """The state file's one writer (LOTTO-0034 §4.5).
 
-    Temp file then rename, and 0600. open(path, "w") empties the file BEFORE
-    json.dump runs, so a failure between the two destroyed every record rather
-    than one - which inverts the crash direction §4.5 chose on purpose. That
+    Through paths.write_atomic(): temp file then rename, 0600. open(path, "w")
+    empties the file BEFORE json.dump runs, so a failure between the two
+    destroyed every record rather than one - which inverts the crash direction §4.5 chose on purpose. That
     section accepts a crash costing a MISSED notice; losing the history costs
     the opposite, re-warning every live ticket and breaching §3.2's "say it
     once", which is a user decision rather than an implementation detail. It
@@ -482,19 +458,9 @@ def _write_warned(path, records):
     what has already been said survives.
 
     Owner-only, because the records carry VAS references and CLAUDE.md's
-    privacy rule treats a reference as identifying on its own; XDG asks for
-    0700 on a directory this code creates.
+    privacy rule treats a reference as identifying on its own.
     """
-    directory = os.path.dirname(path)
-    if directory:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"warned": records}, fh)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+    paths.write_atomic(path, json.dumps({"warned": records}))
 
 
 def _save_or_pause(path, records):

@@ -142,7 +142,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: review-tests-2026-11-28, review-code-2026-11-28.
 
-- 📋 [LOTTO-0111] **Never overwrite the accepted-wins file when it cannot be read.**
+- ✅ [LOTTO-0111] **Never overwrite the accepted-wins file when it cannot be read.**
   Review: Codebase
   - serve.py::read_accepted / write_accepted: any OSError (transient
     included), a malformed file or an unknown version reads as empty, and
@@ -156,11 +156,18 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: verify_page accept_route_guards with an unreadable store and
   with a version-2 store — POST /accept leaves the bytes unchanged (red,
   then green); the written file's mode is 0600.
+  Fixed 2026-11-28. write_accepted() returns 500 and writes nothing
+  when the store exists but cannot be read (malformed, an unknown
+  version, or unopenable); the page's bar says "Could not save that."
+  The store is written through paths.write_atomic() (LOTTO-0113): 0600,
+  fsynced. Red then green: verify_page::accept_route_guards - on HEAD an
+  accept against a malformed store got 200 and rewrote it. LOTTO-0104
+  section 4.2, 4.3, 6 and INV-119 amended.
   **Layman:** If the file of wins you have accepted cannot be read for a moment, the next accept wipes all the earlier ones, and this stops that.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0112] **Refuse an archive year or feed page that would leave a hole in the record.**
+- ✅ [LOTTO-0112] **Refuse an archive year or feed page that would leave a hole in the record.**
   Review: Codebase
   - backfill.py::build: a 200 answer that parses to zero rows is written
     and, for a past year, cached forever; write_archive replaces the only
@@ -179,11 +186,24 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: verify_sources stub probes — zero-row year, wrong ball count,
   bad drawTime, exactly 400 rows newer than FEED_FROM — each red, then
   green; a write that raises leaves no temp file.
+  Fixed 2026-11-28. backfill.build() refuses a year whose page lists
+  no draws (exempt: the current year before any draw day has passed)
+  and caches a page only once it parsed draws; a past year's page is
+  trusted only if saved after that year ended. history.feed_rows()
+  pages the feed until it reaches the handover (raises after
+  FEED_PAGES_MAX pages); a feed row with the wrong ball count, or a
+  drawTime that is not a UTC timestamp, is skipped and said aloud.
+  Live 2026-11-28: pageSize 400 is honoured and pages; drawTime is UTC
+  (19:00Z for a 21:00 SAST draw); still one request per game; every
+  pool's draw list is identical to HEAD's; all 25 cached past-year
+  pages stay trusted. Red then green:
+  verify_sources::archive_refuses_holes and ::feed_rows_checked.
+  LOTTO-0001 sections 4.3 and 6 amended.
   **Layman:** A results page that comes back blank or odd can leave a permanent gap in the draw history that the app then scores across, and this refuses it.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0113] **Make every state-file write durable and private from the moment it is created.**
+- ✅ [LOTTO-0113] **Make every state-file write durable and private from the moment it is created.**
   Review: Codebase
   - supervise.py::write_atomic: no fsync before os.replace, against its
     own docstring.
@@ -197,6 +217,14 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: a verifier patches os.fsync and the open mode — fsync called and
   mode 0600 at creation; a raising write leaves no temp file. Red, then
   green.
+  Fixed 2026-11-28. paths.write_atomic() is the one writer: mkstemp
+  (O_EXCL, 0600) beside the target, fsync, rename, folder fsync; the
+  temp file is removed on failure. supervise.write_atomic and
+  backfill._write_atomic are gone; _write_warned, write_threads, the
+  settings and autostart writes, the accepted-wins store, the archive
+  and its cached pages all use it. Red then green:
+  verify_paths::state_writes - on HEAD all five writers failed (0644
+  at fsync, or no fsync at all). Break: write_no_fsync.
   **Layman:** Some of the app's small record files are written in a way a power cut can spoil, or that leaves them briefly readable by others, and this fixes that.
   Kind: security.
   Source: review-code-2026-11-28.

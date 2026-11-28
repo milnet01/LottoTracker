@@ -3113,6 +3113,31 @@ def accept_route_guards():
         need(not fold_of(html, "accepted"), "an unreadable store still shows wins as accepted")
         need("Your accepted wins could not be read" in fold_of(html, "wins"),
              "the page does not say the store could not be read")
+
+        # LOTTO-0111: an accept against a store that cannot be read is refused
+        # and leaves its bytes as they were - malformed, a version this code
+        # does not know, or a file it cannot open. Writing would replace every
+        # earlier acceptance with the one just pressed.
+        v2 = json.dumps({"version": 2, "accepted": [], "more": {}})
+        for content, mode, label in (("{", None, "a malformed store"),
+                                     (v2, None, "a version-2 store"),
+                                     (json.dumps({"version": 1, "accepted": []}),
+                                      0, "a store it cannot open")):
+            with open(store, "w") as fh:
+                fh.write(content)
+            if mode is not None:
+                os.chmod(store, mode)
+            try:
+                if mode is not None and os.access(store, os.R_OK):
+                    print("  (skipped the unopenable store: this user reads a 000 file)")
+                    continue
+                for body in ({"win": key_a, "accepted": True},
+                             {"win": key_a, "accepted": False}):
+                    st, _ = post(body)
+                    need(st == 500, f"{label}: an accept or undo got {st}, not 500")
+            finally:
+                os.chmod(store, 0o600)
+            need(stored() == content.encode(), f"{label}: POST /accept rewrote it")
     finally:
         srv.shutdown()
 
@@ -3584,7 +3609,7 @@ def wifi_choice_stored():
     if broken("settings_write_one_key"):
         # The writer before this change: only the key it was handed.
         def write(changes):
-            supervise.write_atomic(supervise.settings_path(), json.dumps(
+            supervise.paths.write_atomic(supervise.settings_path(), json.dumps(
                 {k: v for k, v in changes.items() if k != "autostart"}))
             return supervise.read_settings()
     need(supervise.read_settings()["wifi_refresh"] == "always",

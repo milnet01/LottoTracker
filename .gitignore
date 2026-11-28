@@ -4,7 +4,7 @@
 lotto_sms_raw.txt
 *_sms_raw.txt
 # The wins accepted on the page (LOTTO-0104) name real tickets. The `*` covers
-# the temporary file a failed write leaves beside it.
+# the temporary file a crash mid-write leaves beside it.
 accepted.json*
 
 # Regenerable: scraped HTML pages and the parsed archive built from them.
@@ -16,7 +16,7 @@ archive_results.json
 # `watch_sms.py` can ask for their history after the PC has been off
 # (LOTTO-0003). Thread ids, not content - ignored anyway, because it is a
 # by-product of one phone and means nothing on another.
-# The trailing * matters: write_threads() lands a temp file beside it, and
+# The trailing * matters: a write lands a temp file beside it first, and
 # CLAUDE.md tells you to `git add -A` before the privacy check - which compares
 # tracked files against the DUMP's content and would not recognise a file of
 # phone-derived thread ids as personal data.

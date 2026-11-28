@@ -189,6 +189,9 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
   the bundle. Every module's data path is an alias of a `paths` name — never a
   fresh `os.path.dirname(__file__)` — and nothing in it touches a file at
   import; `ensure_data()` creates the folder from each `main()`.
+  It also holds `write_atomic()`, the one way a state file, a cached page or
+  the archive is written: owner-only from creation, fsynced, renamed whole
+  (LOTTO-0113).
   **`lottotracker.py`** is the frozen build's entry point and nothing imports
   it: it dispatches `serve` and `watch` to their modules, imports each inside
   its branch so those children never load Qt, and exits on any other argument.

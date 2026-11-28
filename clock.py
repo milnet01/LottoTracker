@@ -18,6 +18,9 @@ Imports nothing of the project's, so any module may import it.
 """
 
 import datetime
+import re
+
+_UTC_ISO = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
 
 SAST = datetime.timezone(datetime.timedelta(hours=2), "SAST")
 
@@ -29,6 +32,19 @@ def from_ms(ms):
     (ValueError, OverflowError, OSError); callers already skip on those.
     """
     return datetime.datetime.fromtimestamp(ms / 1000, SAST).replace(tzinfo=None)
+
+
+def from_utc_iso(text):
+    """The feed's drawTime ("2026-11-27T19:00:00Z", UTC) as naive SAST.
+
+    Raises ValueError on anything else, a non-string included, so a malformed
+    value never reaches a file name, a URL or a date comparison.
+    """
+    if not isinstance(text, str) or not _UTC_ISO.fullmatch(text):
+        raise ValueError(f"not a UTC timestamp: {text!r}")
+    utc = datetime.datetime.strptime(text[:19], "%Y-%m-%dT%H:%M:%S")
+    return (utc.replace(tzinfo=datetime.timezone.utc)
+            .astimezone(SAST).replace(tzinfo=None))
 
 
 def now():

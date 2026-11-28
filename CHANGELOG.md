@@ -60,6 +60,22 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   message when read back, and one with Windows-style line breaks was saved
   again on every catch-up. Both are fixed, for the wireless path and the cable
   import.
+- **A moment's read failure no longer wipes the wins you accepted** (LOTTO-0111)
+  If the accepted-wins file could not be read, the next Accept replaced every
+  earlier acceptance with that one. Now Accept and Undo say "Could not save
+  that." and leave the file as it was.
+- **The app's small record files survive a power cut and are private from the
+  start** (LOTTO-0113)
+  Every state file, cached results page and the results archive is now written
+  readable by you alone, flushed to disk before it replaces the old one, and a
+  failed write leaves no half-written file behind.
+- **A blank or odd results page can no longer leave a gap in the draw history**
+  (LOTTO-0112)
+  Fetching older results now refuses a year whose page lists no draws, and
+  fetches again a year that was saved before it ended. Results from the
+  official feed are checked for the right count of numbers and a real date,
+  and are read past their first page, so the oldest draws are not lost as the
+  list grows.
 
 ## [1.1.1] - 2026-11-21
 

@@ -25,7 +25,6 @@ autostarted session is the desktop's log.
 
 import fcntl
 import json
-import os
 import sys
 import time
 
@@ -179,20 +178,16 @@ def read_threads(path=THREADS):
 
 
 def write_threads(ids, path=THREADS):
-    """Replace the remembered thread set. Temp file then rename.
+    """Replace the remembered thread set, through paths.write_atomic().
 
-    The temp path carries the pid, as every other atomic write in this project
-    does. A FIXED one is shared by two watchers - a case INV-38 calls reachable
+    Its temp name is unique per write. A FIXED one is shared by two watchers - a case INV-38 calls reachable
     rather than theoretical - and they truncate each other's partial JSON.
     read_threads() then swallows the ValueError and returns an empty set, and
     s4.5 says that loss does NOT heal: a ticket under a newer non-matching
     message is neither asked for nor visible in the snapshot until its thread
     matches again.
     """
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(sorted(int(i) for i in ids), fh)
-    os.replace(tmp, path)
+    paths.write_atomic(path, json.dumps(sorted(int(i) for i in ids)))
 
 
 # --------------------------------------------------------------------- the phone

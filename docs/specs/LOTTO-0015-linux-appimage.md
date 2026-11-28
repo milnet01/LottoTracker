@@ -232,7 +232,7 @@ it, because the tickets it describes are still correct.
 ```python
 # backfill.py
 def write_archive() -> int:
-    # build(), then _write_atomic(ARCHIVE, ...). Returns the draw count.
+    # build(), then paths.write_atomic(ARCHIVE, ...). Returns the draw count.
     # backfill.py's __main__ calls it, so there is one writer.
 
 # supervise.py (Qt-free, so the wording is checkable headless)
@@ -250,7 +250,7 @@ shows that outcome's `FETCH_MESSAGE` sentence. A sentence carries no figure,
 date or game: the notification rule in `CLAUDE.md` § Privacy applies, and this
 is not its exception.
 
-`backfill.build()` refuses to write a partial archive, and `_write_atomic()`
+`backfill.build()` refuses to write a partial archive, and `paths.write_atomic()`
 writes whole files, so a failure leaves the previous archive as it was.
 
 ### 4.7 The build
@@ -406,7 +406,7 @@ project's modules, because every path is fixed at import.
 - **"Fetch older results" fails part-way.** `build()` raises before writing, the
   previous archive (or none) stays, and the notification says it failed. Pages
   already fetched are cached, so a retry is cheaper.
-- **The page is being built while the archive is replaced.** `_write_atomic()`
+- **The page is being built while the archive is replaced.** `paths.write_atomic()`
   renames a whole file, so a reader sees the old archive or the new one.
 
 ## 7. Tests
