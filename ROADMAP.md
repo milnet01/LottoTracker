@@ -27,6 +27,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
 16. Code comments: LOTTO-0143, LOTTO-0144, LOTTO-0145, LOTTO-0146.
 17. Documents: LOTTO-0147, LOTTO-0148, LOTTO-0149, LOTTO-0150.
 18. Run ./local-CI.sh --force, run close-findings' sweep over the whole batch, then make the one push.
+19. Rewrite the public history to remove old real SMS content: LOTTO-0154 (user ruling 2026-11-28).
 Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 wait on LOTTO-0106.
 
 - 📋 [LOTTO-0107] **Stop the adb import from emptying the SMS dump.**
@@ -892,6 +893,10 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   verify_payouts.py. The tree was scrubbed later (e6ff02f, f97e128); the
   history was not. Fixing it means rewriting history and force-pushing,
   which is the user's call. Not scheduled until they decide.
+  User ruling 2026-11-28: rewrite the history, in its own session after
+  the review-fix sessions (after session 18's push). Back up first; the
+  rewrite replaces the remote history, including the
+  claude/eloquent-allen-4dhhz5 branch.
   **Layman:** Old versions of a few files on GitHub still hold copies of real lottery messages, even though today's files are clean.
   Kind: security.
   Source: LOTTO-0109-history-scan-2026-11-28.
