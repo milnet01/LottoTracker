@@ -65,6 +65,26 @@ def data_paths():
         need(not os.path.exists(EXPECT), "importing the modules created the data folder")
 
 
+def data_override():
+    # Each break puts its defect into the source and imports that, since paths
+    # are fixed at import (as android_form does).
+    anchor = {"override_ignored": ('_absolute_env("LOTTO_DATA_DIR")', "None"),
+              "relative_xdg_kept": ('_absolute_env("XDG_DATA_HOME")',
+                                    'os.environ.get("XDG_DATA_HOME")')}.get(BREAK)
+    if anchor:
+        import types
+        src = open(os.path.join(ROOT, "paths.py")).read()
+        need(anchor[0] in src, "BREAK ANCHOR GONE: paths.py changed")
+        mod = types.ModuleType("paths")
+        mod.__file__ = os.path.join(ROOT, "paths.py")
+        exec(compile(src.replace(anchor[0], anchor[1]), mod.__file__, "exec"),
+             mod.__dict__)
+        sys.modules["paths"] = mod
+    import paths
+    need(paths.DATA == EXPECT, f"paths.DATA is {paths.DATA}, want {EXPECT}")
+    need(os.path.dirname(paths.DUMP) == EXPECT, f"paths.DUMP is {paths.DUMP}")
+
+
 def resources_from_bundle():
     import paths
     if BREAK == "icon_from_data":
@@ -301,7 +321,7 @@ def run(case, mode, expect, extra=None):
     user site-packages under it, and resources_from_bundle imports tray.
     """
     env = {k: v for k, v in os.environ.items()
-           if k not in ("XDG_DATA_HOME", "APPIMAGE", "LD_LIBRARY_PATH",
+           if k not in ("XDG_DATA_HOME", "LOTTO_DATA_DIR", "APPIMAGE", "LD_LIBRARY_PATH",
                         "LD_LIBRARY_PATH_ORIG")}
     env["XDG_CONFIG_HOME"] = os.path.join(scratch(), ".config")
     env["EXPECT_DATA"] = expect
@@ -327,6 +347,19 @@ def data_paths():
     run("data_paths", "frozen", os.path.join(home, ".local", "share", "LottoTracker"),
         {"HOME": home})
     run("data_paths", "source", ROOT)
+
+
+def data_override():
+    """INV-105 — $LOTTO_DATA_DIR moves the data folder in every form; a relative
+    $LOTTO_DATA_DIR or $XDG_DATA_HOME is ignored, as the XDG spec asks."""
+    over = scratch()
+    run("data_override", "source", over, {"LOTTO_DATA_DIR": over})
+    extra, _ = frozen_xdg()
+    run("data_override", "frozen", over, dict(extra, LOTTO_DATA_DIR=over))
+    run("data_override", "source", ROOT, {"LOTTO_DATA_DIR": "relative/data"})
+    home = scratch()
+    run("data_override", "frozen", os.path.join(home, ".local", "share", "LottoTracker"),
+        {"HOME": home, "XDG_DATA_HOME": "relative/share"})
 
 
 def resources_from_bundle():
@@ -378,6 +411,7 @@ def state_writes():
 
 CASES = [
     ("data_paths", "INV-105", data_paths),
+    ("data_override", "INV-105", data_override),
     ("state_writes", "LOTTO-0113", state_writes),
     ("resources_from_bundle", "INV-106", resources_from_bundle),
     ("child_commands", "INV-107", child_commands),
@@ -389,6 +423,8 @@ CASES = [
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
 BREAKS = {
     "own_dump_path": "data_paths",
+    "override_ignored": "data_override",
+    "relative_xdg_kept": "data_override",
     "icon_from_data": "resources_from_bundle",
     "frozen_spawns_script": "child_commands",
     "cwd_is_code": "child_commands",

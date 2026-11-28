@@ -76,6 +76,15 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   official feed are checked for the right count of numbers and a real date,
   and are read past their first page, so the oldest draws are not lost as the
   list grows.
+- **The one check that runs the real message reader now gives it a throwaway
+  folder** (LOTTO-0114)
+  It could only have reached your real messages file by accident, and now it
+  cannot. A new setting, `LOTTO_DATA_DIR`, moves the data folder; a relative
+  `XDG_DATA_HOME` is now ignored, as the standard asks.
+- **Two checks keep their working files on disk, not in memory** (LOTTO-0115)
+  `tools/verify_appimage.py`, which copies your messages file, and the push
+  gate's results cache now work under `~/.cache/LottoTracker-verify` instead
+  of the system temporary folder. Both still delete what they made.
 
 ## [1.1.1] - 2026-11-21
 

@@ -308,16 +308,13 @@ def absent_dbus_is_named():
         open(os.path.join(tmp, "dbus.py"), "w").write(
             "raise ImportError('no dbus in this environment')"
         )
-        env = {**os.environ, "PYTHONPATH": tmp}
-        # This is the ONLY case that runs the real watch_sms.py, whose dump
-        # path is the LIVE personal-data file and cannot be redirected from
-        # the command line. The sibling case states the prohibition outright.
-        # What stops it writing today is the shadowing dbus.py above being
-        # reached first - true because `import dbus` is the first statement of
-        # run(), and asserted by nothing. If that shadow ever fails to take, a
-        # live collector runs against a paired phone and appends real messages
-        # here, and the timeout kills it only AFTER the writes. So the dump is
-        # measured either side.
+        # This is the ONLY case that runs the real watch_sms.py. Its data
+        # folder is moved into `tmp` (paths.py's $LOTTO_DATA_DIR, LOTTO-0114),
+        # so even if the dbus shadow above failed to take and a live collector
+        # reached a paired phone, it would write a throwaway dump, never the
+        # real one. The real dump is still measured either side, which is
+        # what proves the move held.
+        env = {**os.environ, "PYTHONPATH": tmp, "LOTTO_DATA_DIR": tmp}
         live = os.path.join(os.path.dirname(__file__), "..",
                             "lotto_sms_raw.txt")
         before = ((os.path.getsize(live), os.path.getmtime(live))

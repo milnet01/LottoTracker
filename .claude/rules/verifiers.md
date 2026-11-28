@@ -92,7 +92,10 @@ python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its d
                                   # folder, names the .AppImage in autostart, and
                                   # hands a browser the host's environment.
                                   # INV-128: on Android the data lies under
-                                  # $XDG_DATA_HOME. LOTTO-0113: every state
+                                  # $XDG_DATA_HOME. LOTTO-0114: an absolute
+                                  # $LOTTO_DATA_DIR moves the data folder; a
+                                  # relative $XDG_DATA_HOME is ignored.
+                                  # LOTTO-0113: every state
                                   # file is written owner-only and fsynced,
                                   # and a failed write leaves no temp file. Each
                                   # set-up runs in a fresh interpreter; needs no

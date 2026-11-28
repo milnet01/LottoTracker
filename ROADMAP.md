@@ -229,7 +229,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: security.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0114] **Give the verifiers their own data folder, and ignore a relative XDG_DATA_HOME.**
+- ✅ [LOTTO-0114] **Give the verifiers their own data folder, and ignore a relative XDG_DATA_HOME.**
   Review: Test
   - tools/verify_watch.py::absent_dbus_is_named: runs the real watcher
     against paths.DUMP; only a shadow dbus module stops a real
@@ -242,11 +242,20 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   child with it pointed at its temp folder; only absolute XDG paths used.
   Check: verify_paths cases — override honoured, relative value ignored
   (red, then green); verify_watch's child never opens the real dump.
+  Fixed 2026-11-28. paths.py takes an absolute $LOTTO_DATA_DIR as the data
+  folder in every form, and ignores a relative $XDG_DATA_HOME or
+  $LOTTO_DATA_DIR. verify_watch::absent_dbus_is_named runs its child with
+  $LOTTO_DATA_DIR in its temp folder (before: the child's paths.DUMP was the
+  real dump; after: the temp one). Red then green: verify_paths::data_override,
+  --break override_ignored and --break relative_xdg_kept (the relative value
+  gave paths.DATA relative/share/LottoTracker). LOTTO-0015 section 4.1 and
+  INV-105 updated. Not fixed here: supervise.config_home() still accepts a
+  relative $XDG_CONFIG_HOME.
   **Layman:** One automatic test runs the real message reader next to your real message file, and this points it at a throwaway folder instead.
   Kind: review-fix.
   Source: review-tests-2026-11-28, review-code-2026-11-28.
 
-- 📋 [LOTTO-0115] **Keep large and private scratch off the RAM-backed /tmp.**
+- ✅ [LOTTO-0115] **Keep large and private scratch off the RAM-backed /tmp.**
   Review: Test
   - tools/verify_appimage.py: the scratch folder defaults to the system
     temp folder and receives the AppImage, a copy of the dump and
@@ -257,6 +266,12 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   existing scratch-parent argument and the clean-up on exit.
   Check: run each with TMPDIR unset and confirm the folder it creates is
   not under /tmp; it is removed on exit.
+  Fixed 2026-11-28. verify_appimage.py's default scratch and local-CI.sh's
+  fetch cache both sit under $XDG_CACHE_HOME (absolute only) or ~/.cache, in
+  LottoTracker-verify. Before, with TMPDIR unset: /tmp/lotto-appimage-*,
+  /tmp/lotto-gate-fetch.*; after: ~/.cache/LottoTracker-verify/...; both
+  removed on exit. Seen in a real ./local-CI.sh --force run: cache under
+  ~/.cache, none in /tmp, nothing left after.
   **Layman:** Two test steps put their working files in memory, one of them a copy of your private messages, and this moves them to disk.
   Kind: fix.
   Source: review-tests-2026-11-28.

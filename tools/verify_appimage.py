@@ -17,9 +17,11 @@ SmsWatch.died_early()'s wait; and SIGTERM to it leaves neither child running.
 Run 2 (INV-114): started with a data folder that does not exist, it creates
 it and serves the no-messages notice naming it, with no ticket table.
 
-DIR (default: the system temporary folder) receives about the AppImage's size
-plus the archive cache, and is removed at the end. Nothing here prints a
-message body: the comparison is a count of rows.
+DIR (default: $XDG_CACHE_HOME/LottoTracker-verify, or ~/.cache when that is
+unset or relative) receives about the AppImage's size plus copies of the dump
+and the archive cache, and is removed at the end. Never the system temporary
+folder: that is often RAM, and the copy of the dump is private. Nothing here
+prints a message body: the comparison is a count of rows.
 """
 
 import json
@@ -306,6 +308,12 @@ def main(argv):
     except Fail as exc:
         print(f"cannot run: {exc}")
         return 2
+    if scratch_parent is None:
+        cache = os.environ.get("XDG_CACHE_HOME") or ""
+        if not os.path.isabs(cache):
+            cache = os.path.join(os.path.expanduser("~"), ".cache")
+        scratch_parent = os.path.join(cache, "LottoTracker-verify")
+        os.makedirs(scratch_parent, mode=0o700, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix="lotto-appimage-", dir=scratch_parent)
     failures = 0
     try:

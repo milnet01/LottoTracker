@@ -7,7 +7,9 @@ read-only folder, so its data goes to $XDG_DATA_HOME/LottoTracker, or
 fonts are read from the bundle (sys._MEIPASS). On Android (LOTTO-0106 §4.3)
 the data goes to $XDG_DATA_HOME/LottoTracker too, which the app points into
 its private storage before Python starts; the icons and fonts stay beside
-the code, where Chaquopy installs them.
+the code, where Chaquopy installs them. In every form an absolute
+$LOTTO_DATA_DIR replaces the data folder (LOTTO-0114), and a relative
+$XDG_DATA_HOME is ignored.
 
 Stdlib only and Qt-free. Importing this touches no file: the data folder is
 created by ensure_data(), which tray.main() and each child's main() call, so
@@ -28,15 +30,28 @@ RESOURCES = getattr(sys, "_MEIPASS", _HERE) if FROZEN else _HERE
 ANDROID = sys.platform == "android"
 
 
+def _absolute_env(name):
+    """$name when it is an absolute path, else None.
+
+    Unset and empty mean "no preference"; a relative value is ignored too, as
+    the XDG Base Directory spec asks, since it would move with the working
+    folder.
+    """
+    value = os.environ.get(name) or ""
+    return value if os.path.isabs(value) else None
+
+
 def _data_home():
-    # Unset and empty both mean "no preference", as for $XDG_CONFIG_HOME in
-    # supervise.config_home().
-    base = os.environ.get("XDG_DATA_HOME") or os.path.join(
+    base = _absolute_env("XDG_DATA_HOME") or os.path.join(
         os.path.expanduser("~"), ".local", "share")
     return os.path.join(base, "LottoTracker")
 
 
-DATA = _data_home() if FROZEN or ANDROID else _HERE
+# $LOTTO_DATA_DIR moves the data folder in every form (LOTTO-0114), so a
+# verifier that starts a real module points it at a folder of its own rather
+# than at the real dump beside the code.
+DATA = (_absolute_env("LOTTO_DATA_DIR")
+        or (_data_home() if FROZEN or ANDROID else _HERE))
 DUMP = os.path.join(DATA, "lotto_sms_raw.txt")
 THREADS = os.path.join(DATA, "sms_threads.json")
 ARCHIVE = os.path.join(DATA, "archive_results.json")

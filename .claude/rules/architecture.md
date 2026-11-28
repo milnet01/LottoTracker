@@ -186,7 +186,9 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
 - **`paths.py`** is the one answer to "where" (LOTTO-0015 §4.1). A source
   checkout keeps its data in the repository; a frozen build (the AppImage)
   keeps it in `$XDG_DATA_HOME/LottoTracker` and reads its icons and font from
-  the bundle. Every module's data path is an alias of a `paths` name — never a
+  the bundle. An absolute `$LOTTO_DATA_DIR` replaces the data folder in
+  every form, so a verifier that starts a real module points it at a
+  throwaway folder (LOTTO-0114). Every module's data path is an alias of a `paths` name — never a
   fresh `os.path.dirname(__file__)` — and nothing in it touches a file at
   import; `ensure_data()` creates the folder from each `main()`.
   It also holds `write_atomic()`, the one way a state file, a cached page or

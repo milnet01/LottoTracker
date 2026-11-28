@@ -71,8 +71,12 @@ different notice anyway, so this item corrects both.
 
 Decided here, not by the user, each following from §2:
 
-- `$XDG_DATA_HOME` is honoured, defaulting to `~/.local/share`, because
-  `supervise.config_home()` already honours `$XDG_CONFIG_HOME` the same way.
+- `$XDG_DATA_HOME` is honoured, defaulting to `~/.local/share`, as
+  `supervise.config_home()` honours `$XDG_CONFIG_HOME`. A relative value is
+  ignored, as the XDG Base Directory spec asks (LOTTO-0114).
+- `$LOTTO_DATA_DIR`, when it is an absolute path, is the data folder in every
+  form (LOTTO-0114). It exists so a verifier that starts a real module can
+  point it away from the real dump.
 - **Settings stay shared.** Both forms read `~/.config/lotto-tracker`, and both
   write the one autostart file. Running both trays at once already fails on the
   shared port, so a second settings folder would buy nothing.
@@ -89,8 +93,9 @@ A new Qt-free, stdlib-only module. Every other module takes its paths from it.
 FROZEN: bool              # getattr(sys, "frozen", False): True under PyInstaller
 ANDROID: bool             # sys.platform == "android" (LOTTO-0106 §4.3)
 RESOURCES: str            # FROZEN: sys._MEIPASS; else this file's folder
-DATA: str                 # FROZEN or ANDROID: $XDG_DATA_HOME or ~/.local/share,
-                          #   + "/LottoTracker"
+DATA: str                 # $LOTTO_DATA_DIR when absolute; else
+                          # FROZEN or ANDROID: $XDG_DATA_HOME when absolute,
+                          #   or ~/.local/share, + "/LottoTracker"
                           # else: this file's folder (the repository)
 DUMP: str                 # DATA + "/lotto_sms_raw.txt"
 THREADS: str              # DATA + "/sms_threads.json"
@@ -290,13 +295,18 @@ project's modules, because every path is fixed at import.
 - **INV-105** — In a frozen run every data path (`DUMP`, `THREADS`, `ARCHIVE`,
   `CACHE`, and each module's alias of them) lies under
   `$XDG_DATA_HOME/LottoTracker`, or `~/.local/share/LottoTracker` when that is
-  unset. In a source run each lies in the repository folder.
+  unset or relative. In a source run each lies in the repository folder. In
+  either, an absolute `$LOTTO_DATA_DIR` replaces the folder.
   *Test:* `tools/verify_paths.py`, case `data_paths`. It imports `backfill`,
   `watch_sms`, `serve`, `supervise` and `history` under three set-ups —
   frozen with `XDG_DATA_HOME` set, frozen with it unset and a redirected
-  `$HOME`, and source — and checks each alias.
+  `$HOME`, and source — and checks each alias. Case `data_override` sets
+  `$LOTTO_DATA_DIR` in a source and a frozen run, and a relative
+  `$LOTTO_DATA_DIR` and a relative `$XDG_DATA_HOME`, which are ignored.
   *Breaks when:* a module keeps its own `os.path.dirname(__file__)` path, or
-  computes one fresh instead of taking `paths`' (`--break own_dump_path`).
+  computes one fresh instead of taking `paths`' (`--break own_dump_path`);
+  `paths` ignores `$LOTTO_DATA_DIR` (`--break override_ignored`) or takes a
+  relative `$XDG_DATA_HOME` (`--break relative_xdg_kept`).
 
 - **INV-106** — In a frozen run the icon and font resolve under
   `sys._MEIPASS`, never under the data folder.

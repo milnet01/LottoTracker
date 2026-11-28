@@ -304,7 +304,14 @@ if [ "$CI_ONLY" -eq 0 ]; then
     # network and counts requests, and must never be answered from disk.
     # Run in sequence on purpose: in parallel they would all miss the cold
     # cache together, and the timing-sensitive cases would share the CPU.
-    FETCH_CACHE=$(mktemp -d "${TMPDIR:-/tmp}/lotto-gate-fetch.XXXXXX") || exit 2
+    # On disk, never the system temporary folder, which is often RAM:
+    # $XDG_CACHE_HOME when it is absolute, else ~/.cache (LOTTO-0115).
+    case "${XDG_CACHE_HOME:-}" in
+        /*) FETCH_PARENT="$XDG_CACHE_HOME/LottoTracker-verify" ;;
+        *)  FETCH_PARENT="$HOME/.cache/LottoTracker-verify" ;;
+    esac
+    mkdir -p "$FETCH_PARENT" && chmod 700 "$FETCH_PARENT" || exit 2
+    FETCH_CACHE=$(mktemp -d "$FETCH_PARENT/lotto-gate-fetch.XXXXXX") || exit 2
     trap 'rm -rf "$FETCH_CACHE"' EXIT
     cached() { LOTTO_GATE_FETCH_CACHE="$FETCH_CACHE" "$@"; }
     run "verify_sources.py"  cached python3 tools/verify_sources.py
