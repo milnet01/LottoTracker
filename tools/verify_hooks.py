@@ -129,9 +129,210 @@ def hook_refuses_commit():
     return "leak refused, clean commit recorded"
 
 
+# --- the push gate (LOTTO-0109, LOTTO-0110) ---------------------------------
+# These copy local-CI.sh and .githooks/pre-push into the scratch repository and
+# ask local-CI.sh --scope what the gate would do. --scope stops before any
+# verifier runs, so no case here runs ruff or a verifier against scratch.
+
+ZERO = "0" * 40
+UNKNOWN = "1" * 40      # a remote sha this clone has never seen
+
+
+def gate_repo(tmp):
+    """A repository with the gate's scripts, one commit, and a remote-tracking
+    ref at that commit, so `--not --remotes` has something to stop at."""
+    scratch_repo(tmp)
+    shutil.copy2(os.path.join(REPO, "local-CI.sh"), os.path.join(tmp, "local-CI.sh"))
+    shutil.copy2(os.path.join(REPO, ".githooks", "pre-push"),
+                 os.path.join(tmp, ".githooks", "pre-push"))
+    write(tmp, "README.md", "readme\n")
+    git(tmp, "add", "-A")
+    need(git(tmp, "commit", "-q", "-m", "base").returncode == 0, "base commit failed")
+    base = git(tmp, "rev-parse", "HEAD").stdout.strip()
+    git(tmp, "update-ref", "refs/remotes/origin/master", base)
+    return base
+
+
+def commit(tmp, name, text, msg="change", hooks=True):
+    write(tmp, name, text)
+    git(tmp, "add", name)
+    done = git(tmp, "commit", "-q", "-m", msg, *([] if hooks else ["--no-verify"]))
+    need(done.returncode == 0, f"commit failed: {(done.stdout + done.stderr)[-200:]}")
+    return git(tmp, "rev-parse", "HEAD").stdout.strip()
+
+
+def scope(tmp, ranges, tips=None):
+    env = _clean_env()
+    env["GATE_RANGES"] = ranges
+    if tips is not None:
+        env["GATE_TIPS"] = tips
+    out = subprocess.run(["bash", "local-CI.sh", "--scope"], cwd=tmp,
+                         capture_output=True, text=True, env=env)
+    return out.stdout + out.stderr
+
+
+def new_ref_reads_its_commits():
+    """A new ref is classified by what its commits carry, not by a diff
+    against the working tree, where a dirty .md hid the code commit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        gate_repo(tmp)
+        tip = commit(tmp, "code.py", "x = 1\n")
+        write(tmp, "README.md", "dirty, not committed\n")
+        out = scope(tmp, tip, tip)
+    need("scope: full" in out, f"a new ref carrying code.py was not gated in full: {out.strip()!r}")
+    return "new ref with code.py and a dirty README.md -> full gate"
+
+
+def unknown_remote_sha_runs_all():
+    """A range whose remote end this clone cannot resolve runs everything;
+    its failed listing used to add no files at all."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        docs = commit(tmp, "notes.md", "notes\n")
+        code = commit(tmp, "code.py", "x = 1\n")
+        out = scope(tmp, f"{base}..{docs} {UNKNOWN}..{code}", code)
+        control = scope(tmp, f"{base}..{docs}", docs)
+    need("scope: full" in out, f"an unresolvable range read as docs only: {out.strip()!r}")
+    need("scope: docs" in control,
+         f"a docs-only range was not read as docs only - the gate says full for everything: {control.strip()!r}")
+    return "unknown remote sha -> full gate; docs-only range -> docs"
+
+
+def deletion_only_runs_scan_only():
+    """A push that only deletes a ref runs the secret scan and no gate; it
+    used to fall back to upstream..HEAD and gate unrelated work."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        marker = os.path.join(tmp, "gate-ran")
+        write(tmp, "local-CI.sh", f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+        env = _clean_env()
+        env["ANTS_GLOBAL_HOOKS"] = os.path.join(tmp, "no-shared-hooks")
+        hook = subprocess.run(
+            ["bash", os.path.join(".githooks", "pre-push"), "origin", "x"],
+            cwd=tmp, input=f"(delete) {ZERO} refs/heads/gone {base}\n",
+            capture_output=True, text=True, env=env)
+        ran = os.path.exists(marker)
+    need(not ran, "a deletion-only push started the gate")
+    need(hook.returncode == 0, f"a deletion-only push was refused: {hook.stderr.strip()[-200:]!r}")
+    return "deletion-only push: gate not started, push allowed"
+
+
+def pushed_commits_are_read():
+    """A leak committed and removed by a later commit in the same push is
+    refused: each pushed commit is read, not only the tree at the tip."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        # Past the commit hook: the case is a leak that reached history anyway.
+        commit(tmp, "notes.md", f"sample {FAKE_REF}\n", hooks=False)
+        commit(tmp, "notes.md", "sample clean\n")
+        saved = verify_privacy.ROOT, verify_privacy.DUMP
+        verify_privacy.ROOT = tmp
+        verify_privacy.DUMP = os.path.join(tmp, "no-dump-here.txt")
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                tree = verify_privacy.main([])
+                commits = verify_privacy.main(["--commits", f"{base}..HEAD"])
+        finally:
+            verify_privacy.ROOT, verify_privacy.DUMP = saved
+        out = scope(tmp, f"{base}..HEAD")
+    need(tree == 0, "the tip's tree is clean, yet the plain run failed - wrong scenario")
+    need(commits == 1, "a leak in a pushed commit, removed later, passed --commits")
+    need(f"commits: {base}..HEAD" in out,
+         f"the gate does not hand the pushed range to the privacy check: {out.strip()!r}")
+    return "leak added then removed: tree clean (0), pushed commits refused (1)"
+
+
+def tip_not_head_refused():
+    """The verifiers read the checked-out tree, so a push whose tip is not
+    HEAD is refused rather than gated against the wrong code."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        git(tmp, "checkout", "-q", "-b", "other")
+        other = commit(tmp, "code.py", "x = 1\n")
+        git(tmp, "checkout", "-q", "-")
+        head = commit(tmp, "lib.py", "y = 2\n")
+        away = scope(tmp, f"{base}..{other}", other)
+        here = scope(tmp, f"{base}..{head}", head)
+    need("refuse" in away, f"a tip that is not HEAD was gated: {away.strip()!r}")
+    need("refuse" not in here, f"a tip that IS HEAD was refused: {here.strip()!r}")
+    return "tip not HEAD refused; tip at HEAD gated"
+
+
+def message_with_reference_refused():
+    """A commit MESSAGE carrying a reference is refused by commit-msg."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch_repo(tmp)
+        hook = os.path.join(REPO, ".githooks", "commit-msg")
+        if os.path.exists(hook):
+            shutil.copy2(hook, os.path.join(tmp, ".githooks", "commit-msg"))
+        write(tmp, "notes.md", "clean\n")
+        git(tmp, "add", "notes.md")
+        refused = git(tmp, "commit", "-q", "-m", f"see {FAKE_REF}")
+        need(refused.returncode != 0, "a commit message carrying a reference went through")
+        clean = git(tmp, "commit", "-q", "-m", "clean message")
+        need(clean.returncode == 0,
+             "a clean message was refused: " + (clean.stdout + clean.stderr).strip()[-200:])
+    return "reference in message refused, clean message recorded"
+
+
+# --- the content match (LOTTO-0131) ----------------------------------------
+# A synthetic dump holding every IDENTIFYING shape, with values no real SMS can
+# carry (R99.00, 1970, the ball 99), as verify_watch.py's fixtures do.
+
+SYNTH_DUMP = ("Played R99.00 Lotto for 1 draw(s)\nDate 01/01/1970 to 01/01/1970\n"
+              "A: 99 99 99 99 99 99\nB: 99 99 99 99 99 99\n"
+              "Played R99.00 Powerball\nDate 01 Jan 1970\n")
+
+
+def pasted_line_with_extra_words_found():
+    """A real header pasted with words after it is still found: the dump's
+    match is searched for in the file, not only the file's in the dump."""
+    with tempfile.TemporaryDirectory() as tmp:
+        need(git(tmp, "init", "-q").returncode == 0, "git init failed")
+        write(tmp, "dump.txt", SYNTH_DUMP)
+        write(tmp, "notes.md", "Played R99.00 Lotto for 1 draw today\n")
+        write(tmp, "clean.md", "nothing from the dump\n")
+        git(tmp, "add", "notes.md", "clean.md")
+        saved = verify_privacy.ROOT, verify_privacy.DUMP
+        verify_privacy.ROOT = tmp
+        verify_privacy.DUMP = os.path.join(tmp, "dump.txt")
+        try:
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = verify_privacy.main([])
+        finally:
+            verify_privacy.ROOT, verify_privacy.DUMP = saved
+    out = buf.getvalue()
+    need("DEAD PATTERN" not in out, f"the synthetic dump misses a pattern: {out.strip()!r}")
+    need(rc == 1 and "notes.md" in out,
+         f"a dump header with a word after it was not found: {out.strip()!r}")
+    need("clean.md" not in out, f"a clean file was reported: {out.strip()!r}")
+    return "header plus ' today' found; clean file not reported"
+
+
+def privacy_label_is_one_constant():
+    """local-CI.sh withholds verify_privacy's output on the CI lane by
+    comparing its label. Typed by hand in several places, a rename of one
+    copy silently turned the withholding off; it must be one constant."""
+    with open(os.path.join(REPO, "local-CI.sh"), encoding="utf-8") as fh:
+        text = fh.read()
+    count = text.count('"verify_privacy.py"')
+    need(count == 1, f'the label "verify_privacy.py" is typed {count} times in local-CI.sh, not once')
+    need("PRIVACY_LABEL=" in text, "local-CI.sh defines no PRIVACY_LABEL")
+    return "label typed once, as PRIVACY_LABEL"
+
+
 CASES = [
     ("staged_copy_is_read", "LOTTO-0004", staged_copy_is_read),
     ("hook_refuses_commit", "LOTTO-0004", hook_refuses_commit),
+    ("new_ref_reads_its_commits", "LOTTO-0110", new_ref_reads_its_commits),
+    ("unknown_remote_sha_runs_all", "LOTTO-0110", unknown_remote_sha_runs_all),
+    ("deletion_only_runs_scan_only", "LOTTO-0110", deletion_only_runs_scan_only),
+    ("pushed_commits_are_read", "LOTTO-0109", pushed_commits_are_read),
+    ("tip_not_head_refused", "LOTTO-0109", tip_not_head_refused),
+    ("message_with_reference_refused", "LOTTO-0109", message_with_reference_refused),
+    ("pasted_line_with_extra_words_found", "LOTTO-0131", pasted_line_with_extra_words_found),
+    ("privacy_label_is_one_constant", "LOTTO-0131", privacy_label_is_one_constant),
 ]
 
 # Each break must make exactly the named case fail.
@@ -181,10 +382,10 @@ def main(argv):
         ACTIVE_CASE = name
         try:
             detail = fn()
-            print(f"  {inv}  {name:24} PASS  {detail}")
+            print(f"  {inv}  {name:34} PASS  {detail}")
         except AssertionError as e:
             failed.append(name)
-            print(f"  {inv}  {name:24} FAIL  {e}")
+            print(f"  {inv}  {name:34} FAIL  {e}")
 
     print()
     if BROKEN:

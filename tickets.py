@@ -5,7 +5,7 @@ Two SMS eras exist, because the bank changed its wording when Sizekhaya took
 over the licence on 2026-06-01:
 
   old  Played R99.00 Lotto Plus 2 for 1 draw(s)      new  Played R99.00 Powerball
-       Date 01/01/2020 to 01/01/2020                      Date 01 Jan 2020 (for 10 draws)
+       Date 01/01/1970 to 01/01/1970                      Date 01 Jan 1970 (for 10 draws)
        A: 07 11 19 23 31 44                               A: 08 14 27 33 41 -07
 
 The trap: in the OLD format a PowerBall ticket's final number is the PowerBall

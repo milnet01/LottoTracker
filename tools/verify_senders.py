@@ -39,8 +39,12 @@ LEGACY = tickets.LEGACY_PREFIX + "0" * (tickets.LEGACY_DIGITS - len(tickets.LEGA
 BEFORE = datetime(2025, 2, 28)
 AT_CUTOFF = datetime(2025, 3, 1)
 
-PURCHASE = ("Standard Bank: Played R30.00 Lotto Plus 2 for 3 draw(s)\n"
-            "Date 01/01/2020 to 01/01/2020\nA: 07 11 19 23 31 44\n"
+# Price, date and board are impossible, never merely invented: verify_privacy.py
+# reports any fixture shape a real SMS carries, so a realistic value here could
+# block every push the day a matching ticket arrives (verify_watch.py's BODIES
+# say the same).
+PURCHASE = ("Standard Bank: Played R99.00 Lotto Plus 2 for 3 draw(s)\n"
+            "Date 01/01/1970 to 01/01/1970\nA: 99 99 99 99 99 99\n"
             f"Ref:{SENTINEL}.")
 PAYOUT = f"You received winnings of R50.00 for ticket ref: {SENTINEL}"
 

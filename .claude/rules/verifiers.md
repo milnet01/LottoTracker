@@ -77,7 +77,11 @@ python3 tools/verify_boards.py    # INV-67, INV-68, INV-7's oversized half: a
                                   # --break/--list like verify_page
 python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # commit carrying a reference, reading the
-                                  # STAGED copy; --break/--list like verify_page
+                                  # STAGED copy; commit-msg refuses one in the
+                                  # message. LOTTO-0109/0110: the push gate
+                                  # reads the pushed commits. LOTTO-0131: a
+                                  # pasted real line is found with words after
+                                  # it; --break/--list like verify_page
 python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its data
                                   # in the user's data folder and its icons in the
                                   # bundle, starts its helpers by name in that
@@ -125,7 +129,14 @@ the whole CI lane runs on a docs push too.
 It classifies the push from the refs being pushed (`$GATE_RANGES`, which
 `.githooks/pre-push` passes in), falling back to `upstream..HEAD` on a hand
 run. Either way the unit is COMMITTED changes, so it is a push gate and not a
-pre-commit check.
+pre-commit check. It lists each range's files from its commits, a new ref's
+as what no remote has; a range it cannot list runs everything (LOTTO-0110).
+Each range also goes to `verify_privacy.py --commits`, which reads every
+pushed commit's files and message (LOTTO-0109). A push whose tip
+(`$GATE_TIPS`) is not HEAD is refused unless it is documentation only,
+because the verifiers test the checked-out tree. A deletion-only push runs
+the secret scan and no gate. `./local-CI.sh --scope` prints the
+classification and runs nothing.
 
 `verify_page.py`'s `--break <name>` flag applies one deliberate defect and
 asserts the named case goes red; `--list` shows the breaks. It is not a

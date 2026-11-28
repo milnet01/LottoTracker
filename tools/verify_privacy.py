@@ -29,6 +29,12 @@ maintainer would look to learn whether a green tick means anything.
 (LOTTO-0004). Without it, a leak staged and then edited out of the working
 copy is committed past a clean run.
 
+`--commits SPEC` (repeatable) also reads every commit SPEC selects - its
+message and each file as it wrote it - because a leak one pushed commit adds
+and a later one removes is not in the tree at all (LOTTO-0109). local-CI.sh
+passes the pushed ranges. `--message FILE` reads one commit message and no
+tracked file; .githooks/commit-msg passes it.
+
 Three things here exist because a run that checks NOTHING must not look like a
 clean one -- the failure this file is least able to afford:
 
@@ -125,9 +131,107 @@ def read_text(rel, staged):
     return out.stdout.decode("utf-8", errors="replace")
 
 
+def dump_hits(dump):
+    """For each IDENTIFYING pattern, the set of its matches in the dump.
+
+    The other direction from the file's own matches (LOTTO-0131). A pattern
+    is greedy, so a real line pasted with words after it ("... draw today")
+    matches as a longer string the dump does not hold. A real line is caught
+    when one of the DUMP's matches starts where the file's match starts.
+    """
+    return [{h for h in (m.strip() for m in p.findall(dump)) if h}
+            for p in IDENTIFYING]
+
+
+def scan(where, text, dump, hits):
+    """Print each leak in `text` under the name `where`; return how many.
+
+    `hits` is dump_hits(dump). Both directions run: a file match held in the
+    dump catches a truncated paste, a dump match at the start of a file match
+    catches a paste with words after it.
+    """
+    leaks = 0
+    for ref in set(REFERENCE.findall(text)):
+        if ref.upper() != SENTINEL:
+            print(f"  LEAK {where}: ticket reference {ref}")
+            leaks += 1
+    if dump is None:
+        return leaks
+    found = set()
+    for pattern, real in zip(IDENTIFYING, hits):
+        lengths = {len(h) for h in real}
+        for hit in set(pattern.findall(text)):
+            hit = hit.strip()
+            if not hit:
+                continue
+            if hit in dump:
+                found.add(hit)
+            found.update(hit[:n] for n in lengths if hit[:n] in real)
+    for hit in sorted(found):
+        print(f"  LEAK {where}: verbatim from the SMS dump: {hit!r}")
+        leaks += 1
+    return leaks
+
+
+def git_out(*args):
+    """stdout of a git command in ROOT, as bytes; raises OSError on failure,
+    so a caller names and counts it rather than reading nothing as clean."""
+    out = subprocess.run(["git", "-C", ROOT, *args], capture_output=True)
+    if out.returncode != 0:
+        raise OSError(f"git {' '.join(args[:2])} failed (rc={out.returncode}): "
+                      f"{out.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return out.stdout
+
+
+def pushed_texts(spec):
+    """(name, text) for every commit `spec` selects: its message, and each
+    file as that commit wrote it (LOTTO-0109).
+
+    `spec` is git rev-list arguments, whitespace-separated ("a..b", or
+    "b --not --remotes"). The tree at the tip is not enough: a leak one commit
+    adds and a later one removes is absent from the tip and present in what
+    is pushed. A file a commit deletes carries nothing; a gitlink is skipped.
+    """
+    for commit in git_out("rev-list", *spec.split()).decode().split():
+        short = commit[:12]
+        yield (f"commit {short} message",
+               git_out("log", "-1", "--format=%B", commit).decode("utf-8", "replace"))
+        raw = git_out("diff-tree", "-r", "--root", "--no-commit-id", "-m",
+                      "--diff-filter=d", commit).decode("utf-8", "replace")
+        seen = set()
+        for line in raw.splitlines():
+            meta, _, path = line.partition("\t")
+            fields = meta.split()
+            if len(fields) < 4 or fields[1] == "160000" or (path, fields[3]) in seen:
+                continue
+            seen.add((path, fields[3]))
+            yield (f"commit {short} {path}",
+                   git_out("cat-file", "blob", fields[3]).decode("utf-8", "replace"))
+
+
+def message_text(path):
+    """A commit message as git will record it: comment lines dropped, and
+    nothing below the scissors line `git commit -v` adds."""
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    kept = []
+    for line in text.splitlines():
+        if line.startswith("# ") and ">8" in line:
+            break
+        if not line.startswith("#"):
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def main(argv=()):
+    argv = list(argv)
     require_content = "--require-content" in argv
     staged = "--staged" in argv
+    # --commits SPEC, repeatable: also read every commit SPEC selects.
+    specs = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--commits"]
+    # --message FILE: read one commit message and nothing else (commit-msg).
+    message = next((argv[i + 1] for i, a in enumerate(argv[:-1])
+                    if a == "--message"), None)
 
     dump = None
     if os.path.exists(DUMP):
@@ -137,16 +241,23 @@ def main(argv=()):
         print("  NO DUMP: lotto_sms_raw.txt is absent, so the content "
               "comparison cannot run and --require-content was asked for.")
         return 1
+    hits = dump_hits(dump) if dump is not None else None
+    mode = "content+pattern" if dump is not None else "pattern only (no dump present)"
 
-    files = tracked()
     problems = 0
-
     if dump is not None:
         for pattern in dead_patterns(dump):
             print(f"  DEAD PATTERN {pattern!r} matches nothing in the dump - "
                   f"the content check it carries is inert")
             problems += 1
 
+    if message is not None:
+        leaks = scan("commit message", message_text(message), dump, hits)
+        print(f"commit message, {leaks} leak(s) [{mode}]"
+              + (f", {problems} problem(s)" if problems else ""))
+        return 0 if leaks == 0 and problems == 0 else 1
+
+    files = tracked()
     leaks = 0
     unreadable = []
     for rel in files:
@@ -161,26 +272,24 @@ def main(argv=()):
             # while the summary still counted it as checked.
             unreadable.append(f"{rel} ({type(exc).__name__})")
             continue
+        leaks += scan(rel, text, dump, hits)
 
-        for ref in set(REFERENCE.findall(text)):
-            if ref.upper() != SENTINEL:
-                print(f"  LEAK {rel}: ticket reference {ref}")
-                leaks += 1
-
-        if dump is None:
-            continue
-        for pattern in IDENTIFYING:
-            for hit in set(pattern.findall(text)):
-                if hit.strip() and hit.strip() in dump:
-                    print(f"  LEAK {rel}: verbatim from the SMS dump: {hit.strip()!r}")
-                    leaks += 1
+    pushed = 0
+    for spec in specs:
+        try:
+            for where, text in pushed_texts(spec):
+                pushed += 1
+                leaks += scan(where, text, dump, hits)
+        except OSError as exc:
+            # A range that cannot be listed is a check that did not run.
+            unreadable.append(f"--commits {spec} ({exc})")
 
     for u in unreadable:
         print(f"  UNREADABLE {u}")
     problems += len(unreadable)
 
-    mode = "content+pattern" if dump is not None else "pattern only (no dump present)"
     print(f"{len(files)} tracked files, {leaks} leak(s) [{mode}]"
+          + (f", {pushed} pushed text(s) read" if specs else "")
           + (f", {problems} problem(s)" if problems else "")
           + (" - staged copies" if staged else ""))
     return 0 if leaks == 0 and problems == 0 else 1

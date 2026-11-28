@@ -10,6 +10,7 @@
 #                            and this machine execute the same lines rather
 #                            than two lists that agree today and drift later.
 #   ./local-CI.sh --force    run even when the push is documentation only.
+#   ./local-CI.sh --scope    print what would be gated, and run nothing.
 #
 # WHY THERE ARE TWO LANES, AND WHY THEY CANNOT BE ONE
 #
@@ -51,18 +52,20 @@ cd "$(dirname "$0")" || exit 2
 
 CI_ONLY=0
 FORCE=0
+SCOPE_ONLY=0
 for a in "$@"; do
     case "$a" in
         --ci)    CI_ONLY=1 ;;
         --force) FORCE=1 ;;
+        --scope) SCOPE_ONLY=1 ;;
         -h|--help)
-            sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
             exit 0 ;;
         *) echo "local-CI.sh: unknown option: $a" >&2; exit 2 ;;
     esac
 done
 
-# --- documentation-only pushes run the privacy check and skip the rest -----
+# --- what is being pushed --------------------------------------------------
 # The unit is the commits that are about to be pushed, not the working tree.
 # $GATE_RANGES is set by .githooks/pre-push from git's own stdin protocol and
 # names exactly the refs being pushed; without it (a hand run) we fall back to
@@ -70,45 +73,104 @@ done
 # the hook passes the ranges in. No upstream and no ranges means we cannot
 # tell, so we run everything.
 #
+# Files are listed from the COMMITS (git log), never by `git diff <sha>`, which
+# compares a commit with the working tree: a dirty .md then made a code push
+# read as documentation only (LOTTO-0110). A bare sha is a new ref, and what
+# it carries is what no remote has yet. A range git cannot list (a remote sha
+# this clone never fetched) means we cannot tell, so everything runs, and the
+# privacy check reads what no remote has instead.
+#
+# Each listed range also goes to verify_privacy.py as --commits, which reads
+# every pushed commit's files and message: a leak one commit adds and a later
+# one removes is in no tree, only in what is pushed (LOTTO-0109).
+#
+# The verifiers test the CHECKED-OUT tree, so a push whose tip ($GATE_TIPS) is
+# not HEAD is refused rather than passed on the strength of other code. A
+# documentation-only push is exempt: its one check reads the commits.
+PRIVACY_LABEL="verify_privacy.py"   # run() withholds this check's output on CI
+SPECS=()
+SCOPE=full
+TIP_OK=1
+if [ "$CI_ONLY" -eq 0 ]; then
+    ranges="${GATE_RANGES:-}"
+    if [ -z "$ranges" ] && upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); then
+        ranges="$upstream..HEAD"
+    fi
+    changed=""
+    unknown=0
+    for range in $ranges; do
+        case "$range" in
+            *..*) spec="$range" ;;
+            *)    spec="$range --not --remotes" ;;
+        esac
+        # shellcheck disable=SC2086  # spec is several rev-list words
+        if files=$(git log --name-only --format= --diff-merges=first-parent $spec 2>/dev/null); then
+            SPECS+=("$spec")
+            changed="$changed"$'\n'"$files"
+        else
+            unknown=1
+            SPECS+=("${range##*..} --not --remotes")
+        fi
+    done
+    changed=$(printf '%s\n' "$changed" | grep -v '^$' | sort -u)
+    if [ "$unknown" -eq 0 ] && [ -n "$changed" ] \
+            && ! printf '%s\n' "$changed" | grep -qv '\.md$'; then
+        SCOPE=docs
+    fi
+    head=$(git rev-parse HEAD 2>/dev/null)
+    for tip in ${GATE_TIPS:-}; do
+        [ "$tip" = "$head" ] || TIP_OK=0
+    done
+fi
+PRIVACY_ARGS=()
+for spec in "${SPECS[@]}"; do
+    PRIVACY_ARGS+=(--commits "$spec")
+done
+
+# --scope: say what the gate would do, and stop. tools/verify_hooks.py reads it.
+if [ "$SCOPE_ONLY" -eq 1 ]; then
+    echo "scope: $SCOPE"
+    for spec in "${SPECS[@]}"; do echo "commits: $spec"; done
+    [ "$TIP_OK" -eq 1 ] && echo "tip: ok" || echo "tip: refuse (not HEAD)"
+    exit 0
+fi
+
+# --- documentation-only pushes run the privacy check and skip the rest -----
 # A documentation-only push is NOT unchecked. verify_privacy.py's subject is
 # prose - CLAUDE.md says never paste real message content into code, DOCS or
 # commit messages, and records two leaks that got past weaker checks, one per
 # review loop. Skipping it on exactly the push class it was written for left
 # INV-4 unenforced, and ci.yml's paths-ignore closed the same hole on the
 # runner, so a docs-only push ran no privacy check anywhere. It needs only the
-# dump and git ls-files, and is the cheapest of the nine.
-if [ "$CI_ONLY" -eq 0 ] && [ "$FORCE" -eq 0 ]; then
-    changed=""
-    if [ -n "${GATE_RANGES:-}" ]; then
-        for range in $GATE_RANGES; do
-            changed="$changed"$'\n'"$(git diff --name-only "$range" 2>/dev/null)"
-        done
-        changed=$(printf '%s\n' "$changed" | grep -v '^$' | sort -u)
-    elif upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); then
-        changed=$(git diff --name-only "$upstream"..HEAD 2>/dev/null)
+# dump and git, and is the cheapest of the nine.
+if [ "$FORCE" -eq 0 ] && [ "$SCOPE" = docs ]; then
+    echo "local-CI: documentation only ($(printf '%s\n' "$changed" | wc -l) file(s), all .md)."
+    echo "          Running the privacy check anyway - prose is its subject."
+    out=$(python3 tools/verify_privacy.py --require-content "${PRIVACY_ARGS[@]}" 2>&1); rc=$?
+    printf '  %-32s %s\n' "$PRIVACY_LABEL" \
+        "$([ "$rc" -eq 0 ] && echo PASS || echo "FAIL (rc=$rc)")"
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' "$out" | tail -20 | sed 's/^/       | /'
+        echo "local-CI: FAIL"
+        exit 1
     fi
-    if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qv '\.md$'; then
-        echo "local-CI: documentation only ($(printf '%s\n' "$changed" | wc -l) file(s), all .md)."
-        echo "          Running the privacy check anyway - prose is its subject."
-        out=$(python3 tools/verify_privacy.py --require-content 2>&1); rc=$?
-        printf '  %-32s %s\n' "verify_privacy.py" \
-            "$([ "$rc" -eq 0 ] && echo PASS || echo "FAIL (rc=$rc)")"
-        if [ "$rc" -ne 0 ]; then
-            printf '%s\n' "$out" | tail -20 | sed 's/^/       | /'
-            echo "local-CI: FAIL"
-            exit 1
-        fi
-        if ! printf '%s' "$out" | grep -q 'content+pattern'; then
-            printf '  %-32s FAIL\n' "privacy ran at full strength"
-            printf '       | %s\n' "verify_privacy.py degraded to pattern-only - lotto_sms_raw.txt is missing, so the content comparison never ran."
-            echo "local-CI: FAIL"
-            exit 1
-        fi
-        printf '  %-32s PASS\n' "privacy ran at full strength"
-        echo "local-CI: documentation only - rest of the gate skipped."
-        echo "          Run with --force to gate anyway."
-        exit 0
+    if ! printf '%s' "$out" | grep -q 'content+pattern'; then
+        printf '  %-32s FAIL\n' "privacy ran at full strength"
+        printf '       | %s\n' "verify_privacy.py degraded to pattern-only - lotto_sms_raw.txt is missing, so the content comparison never ran."
+        echo "local-CI: FAIL"
+        exit 1
     fi
+    printf '  %-32s PASS\n' "privacy ran at full strength"
+    echo "local-CI: documentation only - rest of the gate skipped."
+    echo "          Run with --force to gate anyway."
+    exit 0
+fi
+
+if [ "$TIP_OK" -eq 0 ]; then
+    echo "local-CI: REFUSED - a ref being pushed is not HEAD ($GATE_TIPS vs $head)."
+    echo "          The verifiers test the checked-out tree, so they would pass"
+    echo "          or fail other code. Check out the branch and push from it."
+    exit 1
 fi
 
 FAILED=()
@@ -126,7 +188,7 @@ run() {  # run <label> <command...>
         echo "PASS"
     else
         echo "FAIL (rc=$rc)"
-        if [ "$CI_ONLY" -eq 1 ] && [ "$label" = "verify_privacy.py" ]; then
+        if [ "$CI_ONLY" -eq 1 ] && [ "$label" = "$PRIVACY_LABEL" ]; then
             # NEVER on a public runner. This check reports WHAT it matched,
             # and what it matches is real SMS content - so printing its output
             # into a public Actions log publishes the leak it has just caught.
@@ -181,9 +243,9 @@ run "verify_paths.py"   python3 tools/verify_paths.py
 # second, independent one, and lane 2 of the 2026-09-02 test audit showed a
 # single failure could defeat the grep alone.
 if [ "$CI_ONLY" -eq 0 ]; then
-    run "verify_privacy.py" python3 tools/verify_privacy.py --require-content
+    run "$PRIVACY_LABEL" python3 tools/verify_privacy.py --require-content "${PRIVACY_ARGS[@]}"
 else
-    run "verify_privacy.py" python3 tools/verify_privacy.py
+    run "$PRIVACY_LABEL" python3 tools/verify_privacy.py
 fi
 PRIVACY_OUT="$LAST_OUT"
 # LAST_OUT belongs to whichever run() ran last, so this capture depended on
@@ -191,7 +253,7 @@ PRIVACY_OUT="$LAST_OUT"
 # full-strength assertion below silently grades the wrong command. The
 # adjacency is still what makes it right - this is what SAYS SO when it stops
 # being true.
-if [ "$LAST_LABEL" != "verify_privacy.py" ]; then
+if [ "$LAST_LABEL" != "$PRIVACY_LABEL" ]; then
     fail "privacy output captured" \
          "PRIVACY_OUT holds the output of '$LAST_LABEL', not verify_privacy.py - a check was inserted between the run and the capture."
 fi

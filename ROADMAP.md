@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=153 -->
+<!-- ants-roadmap-id-high-water: LOTTO=154 -->
 
 # ROADMAP — LottoTracker
 
@@ -69,7 +69,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: security.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0109] **Make the push gate check the commits being pushed, not the working copy.**
+- ✅ [LOTTO-0109] **Make the push gate check the commits being pushed, not the working copy.**
   Review: Codebase
   - local-CI.sh privacy step and tools/verify_privacy.py::read_text: run
     without --staged or a range, so a leak in one pushed commit that a
@@ -84,11 +84,18 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: verify_hooks scratch-repo cases — a leak committed then removed
   goes red at the pre-push path, then green after; tip not HEAD refuses;
   a message with a reference-shaped string is refused.
+  Done 2026-11-28. verify_privacy.py --commits reads every pushed
+  commit's files and message, and local-CI.sh passes each pushed range.
+  A push whose tip is not HEAD is refused unless it is documentation
+  only. .githooks/commit-msg runs --message. No spec: one subsystem,
+  cheap to redo (spec-format.md section 1). Proved red then green:
+  verify_hooks pushed_commits_are_read, tip_not_head_refused,
+  message_with_reference_refused.
   **Layman:** The safety check before publishing looks at your current files instead of what is actually sent, so a private detail added and later removed could slip out.
   Kind: security.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0110] **Classify a pushed range by what its commits carry.**
+- ✅ [LOTTO-0110] **Classify a pushed range by what its commits carry.**
   Review: Codebase
   - .githooks/pre-push and local-CI.sh range diff: a new ref passes a
     bare sha, and `git diff --name-only <sha>` diffs it against the
@@ -104,6 +111,13 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   push runs only the secret scan.
   Check: verify_hooks cases for a new ref with a dirty .md, an unknown
   remote sha, and a deletion-only push — each red, then green.
+  Done 2026-11-28. local-CI.sh lists files with git log over each range
+  (a new ref: what no remote has). A range it cannot list runs
+  everything. pre-push exits after the secret scan on a deletion-only
+  push and passes GATE_TIPS. local-CI.sh --scope prints the
+  classification. Proved red then green: verify_hooks
+  new_ref_reads_its_commits, unknown_remote_sha_runs_all (with a
+  docs-only control), deletion_only_runs_scan_only.
   **Layman:** A new branch can be mistaken for a documentation-only change and skip most checks, and this makes the check look at the right files.
   Kind: fix.
   Source: review-tests-2026-11-28, review-code-2026-11-28.
@@ -452,7 +466,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: review-fix.
   Source: review-tests-2026-11-28.
 
-- 📋 [LOTTO-0131] **Make the privacy check find a pasted real line, and stop fixtures colliding with real messages.**
+- ✅ [LOTTO-0131] **Make the privacy check find a pasted real line, and stop fixtures colliding with real messages.**
   Review: Test
   - tools/verify_privacy.py IDENTIFYING loop: greedy matches are taken
     from the tracked file and looked up in the dump, so a real header with
@@ -466,6 +480,16 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     withholding. Use one constant.
   Check: a fixture holding a real-shaped header plus " today" goes red,
   then green; renaming the label in a scratch copy trips a guard.
+  Done 2026-11-28. verify_privacy.py also checks whether a dump match
+  starts where a file match starts, as well as the file match held in
+  the dump. verify_senders PURCHASE now uses R99.00, 1970 and ball 99;
+  the verify_boards and tickets.py sample dates use 1970. PRIVACY_LABEL
+  is one constant in local-CI.sh. Proved red then green: verify_hooks
+  pasted_line_with_extra_words_found, privacy_label_is_one_constant (a
+  static count, in place of renaming a scratch copy). Left alone on
+  purpose: spec examples with real prices (they show price-to-tier
+  pricing), past dates absent from the dump, and 5-6 number sample
+  boards (collision odds negligible).
   **Layman:** The check that stops your messages reaching the public copy can miss a pasted line with extra words, and two test samples could be mistaken for a real message.
   Kind: review-fix.
   Source: review-tests-2026-11-28, review-readability-2026-11-28.
@@ -857,6 +881,20 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: doc-fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
   Blocked-by: LOTTO-0106.
+
+- 📋 [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
+  Found 2026-11-28 by running the new per-commit privacy scan over all
+  history: python3 tools/verify_privacy.py --require-content --commits HEAD
+  reports matches in five commits from 2026-08-01 to 2026-08-19, every one
+  already on origin (a public repository). Four hold dump lines (board,
+  date, header) in tickets.py, the LOTTO-0001 spec and verify_watch.py,
+  plus one commit message; one holds three reference-shaped strings in
+  verify_payouts.py. The tree was scrubbed later (e6ff02f, f97e128); the
+  history was not. Fixing it means rewriting history and force-pushing,
+  which is the user's call. Not scheduled until they decide.
+  **Layman:** Old versions of a few files on GitHub still hold copies of real lottery messages, even though today's files are clean.
+  Kind: security.
+  Source: LOTTO-0109-history-scan-2026-11-28.
 
 ## Core
 

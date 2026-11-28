@@ -60,7 +60,8 @@ track hooks:
 
 ```bash
 git config core.hooksPath .githooks   # pre-push runs the gate; pre-commit runs
-                                      # the privacy check on the STAGED files
+                                      # the privacy check on the STAGED files;
+                                      # commit-msg runs it on the message
 ```
 
 The two lanes are **not** equal and must not be made so: most verifiers need

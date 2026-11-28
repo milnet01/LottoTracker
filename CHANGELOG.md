@@ -36,6 +36,22 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   free app installer, it installs and asks for SMS directly. The README's
   phone steps say how.
 
+### Fixed
+
+- **The check before publishing now reads every commit being sent** (LOTTO-0109)
+  A private detail added in one commit and removed in the next used to pass,
+  because only the latest files were read. Commit messages are now checked
+  too, as you write them and again before publishing. Publishing a branch
+  other than the one you have open is refused, since the checks test the
+  open one.
+- **A new branch is no longer mistaken for a documentation-only change** (LOTTO-0110)
+  An unsaved edit to a `.md` file could make a code change skip most checks.
+  The check now reads what the commits hold. A push that only deletes a
+  branch runs just the secret scan.
+- **The privacy check finds a pasted real line with words after it** (LOTTO-0131)
+  The test samples that looked like real messages now use values no real
+  message can have, so they cannot block a push by chance.
+
 ## [1.1.1] - 2026-11-21
 
 **Theme:** The Linux download runs on older systems: Ubuntu 22.04, Mint 21, Debian 12 and newer.

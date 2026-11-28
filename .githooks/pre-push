@@ -39,12 +39,14 @@ fi
 
 ZERO=0000000000000000000000000000000000000000
 ranges=""
+tips=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     [ -z "$local_sha" ] && continue
     # A deletion pushes nothing to gate.
     [ "$local_sha" = "$ZERO" ] && continue
+    tips="$tips $local_sha"
     if [ "$remote_sha" = "$ZERO" ]; then
-        ranges="$ranges $local_sha"          # new ref: everything it carries
+        ranges="$ranges $local_sha"          # new ref: local-CI.sh reads what no remote has
     else
         ranges="$ranges $remote_sha..$local_sha"
     fi
@@ -52,5 +54,13 @@ done <<EOF_REFS
 $refs
 EOF_REFS
 
+# Only deletions: the secret scan above was the whole check. Handing local-CI.sh
+# no ranges would make it gate upstream..HEAD, work this push does not carry.
+if [ -z "$tips" ]; then
+    echo "pre-push: deletion only - nothing to gate."
+    exit 0
+fi
+
 export GATE_RANGES="${ranges# }"
+export GATE_TIPS="${tips# }"
 exec ./local-CI.sh

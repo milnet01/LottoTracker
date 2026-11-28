@@ -41,7 +41,10 @@ import tickets  # noqa: E402
 import verify_pools  # noqa: E402
 
 SENTINEL = "VAS00000000000"
-START = "2020-01-01"
+# The SMS's printed date is impossible (1970, before the lottery), because
+# verify_privacy.py reports a fixture date a real SMS carries; BOUGHT, which
+# no pattern reads, keeps the real era that prices the boards.
+START = "1970-01-01"
 BOUGHT = datetime(2020, 1, 1)   # the Ithuba era: R5.00 a PowerBall line
 
 # One draw per pool on the fixtures' start date, every pool the fixtures enter.
@@ -58,7 +61,7 @@ BANNER = "on a ticket whose board holds more numbers than one line of its game"
 
 def _sms(price, name, board):
     return (f"Standard Bank: Played R{price} {name} for 1 draw(s)\n"
-            f"Date 01/01/2020 to 01/01/2020\nA: {board}\nRef:{SENTINEL}.")
+            f"Date 01/01/1970 to 01/01/1970\nA: {board}\nRef:{SENTINEL}.")
 
 
 def _parse(price, name, board):

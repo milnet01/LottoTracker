@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# commit-msg - refuse a commit whose MESSAGE carries SMS content (LOTTO-0109).
+#
+# Enabled by the same once-per-clone setting as pre-commit. pre-commit reads
+# the staged files; this reads the message git is about to record, which no
+# file check sees. pre-push reads every pushed message again.
+exec python3 tools/verify_privacy.py --message "$1"
