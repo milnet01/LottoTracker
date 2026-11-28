@@ -51,6 +51,15 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The privacy check finds a pasted real line with words after it** (LOTTO-0131)
   The test samples that looked like real messages now use values no real
   message can have, so they cannot block a push by chance.
+- **Copying messages off the phone by cable can no longer wipe the saved ones** (LOTTO-0107)
+  The import now takes the file's name instead of a `>` redirect, and replaces
+  the file only when the phone sent a usable list. It waits while the wireless
+  watcher is writing.
+- **A message cannot pretend to be two messages** (LOTTO-0108)
+  A message holding a carriage return could split into a second, made-up
+  message when read back, and one with Windows-style line breaks was saved
+  again on every catch-up. Both are fixed, for the wireless path and the cable
+  import.
 
 ## [1.1.1] - 2026-11-21
 

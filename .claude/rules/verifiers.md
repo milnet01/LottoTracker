@@ -65,7 +65,9 @@ python3 tools/verify_watch.py     # INV-32..INV-39: the cable-free SMS path writ
                                   # appending at once collide never; and a KDE
                                   # Connect restart is read as one. INV-129: the
                                   # Android app imports through the same writer;
-                                  # its red test is LOTTO_BREAK=import_own_writer
+                                  # its red test is LOTTO_BREAK=import_own_writer.
+                                  # LOTTO-0107/0108: the adb import never empties
+                                  # the dump, and a CR in a message forges nothing
 python3 tools/verify_senders.py   # INV-72..INV-75: a lottery SMS from a sender
                                   # the bank is not known to use is KEPT and
                                   # flagged on the page and in check.py, never

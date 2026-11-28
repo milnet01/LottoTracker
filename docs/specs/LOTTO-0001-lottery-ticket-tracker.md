@@ -107,7 +107,7 @@ adb shell "content query --uri content://sms \
              OR body LIKE '%VAS00%') \
             AND body NOT LIKE '%kWh%' \
             AND body NOT LIKE '%Enter tokens%'\"" \
-  | python3 tools/import_adb.py
+  | python3 tools/import_adb.py lotto_sms_raw.txt
 ```
 
 **The pipe carries the record-boundary guard, and is part of the command.**
@@ -117,7 +117,8 @@ real one afterwards — the guard has to sit on the writing side.
 `watch_sms.py::format_row` has had one since LOTTO-0003; this path had none
 until LOTTO-0061. `tools/import_adb.py` decides by the record INDEX, which adb
 numbers from 0 with no gaps, and gives a header carrying any other number the
-same leading space `format_row` gives it.
+same leading space `format_row` gives it. A stream that does not start at 0,
+repeats an index, or holds no record leaves the dump untouched (LOTTO-0107).
 
 **The `VAS00` clause is the one that is not obvious, and it was missing until
 2026-08-12 (LOTTO-0030).** Filtering on game names alone silently excludes

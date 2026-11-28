@@ -26,11 +26,11 @@ autostarted session is the desktop's log.
 import fcntl
 import json
 import os
-import re
 import sys
 import time
 
 import paths
+import tickets
 
 # From paths.py (LOTTO-0015 INV-105): the repository in a source checkout, the
 # user's data folder in the AppImage, whose code folder is read-only.
@@ -57,7 +57,7 @@ EXCLUDE = ("kwh", "enter tokens")
 # records on 2026-08-13) - the guard is here because an SMS body is outside
 # data, the cost is one substitution, and the failure it prevents is a wrong
 # ticket rather than a crash.
-_HEADER = re.compile(r"^(Row: \d+ address=)", re.M)
+_HEADER = tickets.BOUNDARY
 
 
 def wanted(body):
@@ -69,12 +69,20 @@ def wanted(body):
 def format_row(index, address, date_ms, body):
     """One record in adb's `content query` format. INV-33.
 
-    The address is stripped of commas and newlines because `tickets.rows()`
+    The address is stripped of commas and line breaks because `tickets.rows()`
     reads the address as everything up to the first comma: one comma there
     would swallow the `date=` field and the record would be dropped whole.
+
+    The body's CRs become newlines BEFORE the header guard, so a header behind
+    a lone CR is guarded like any other and the dump holds no CR at all: what
+    a text-mode reader sees is then what rows() sees (LOTTO-0108).
     """
-    address = str(address).replace(",", " ").replace("\n", " ").strip()
-    body = _HEADER.sub(r" \1", str(body).strip())
+    address = str(address)
+    for ch in ",\r\n":
+        address = address.replace(ch, " ")
+    address = address.strip()
+    body = str(body).replace("\r\n", "\n").replace("\r", "\n").strip()
+    body = _HEADER.sub(lambda m: " " + m.group(0), body)
     return f"Row: {index} address={address}, date={int(date_ms)}, body={body}\n"
 
 
@@ -113,16 +121,13 @@ def append_new(messages, path=DUMP):
     with open(lock_path(path), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                raw = fh.read()
+            raw = tickets.read_dump(path)
         except FileNotFoundError:
             raw = ""
-        import tickets  # here, not at module scope: a missing dump must not
-        # stop this module being imported by a verifier with no project state.
 
         seen = {(date_ms, body) for _a, date_ms, body in tickets.rows(raw)}
-        index = max((int(m.group(1)) for m in re.finditer(
-            r"^Row: (\d+) address=", raw, flags=re.M)), default=-1) + 1
+        index = max((int(m.group(1)) for m in tickets.BOUNDARY.finditer(raw)),
+                    default=-1) + 1
 
         out = []
         for address, date_ms, body in messages:
@@ -150,7 +155,7 @@ def append_new(messages, path=DUMP):
             # mutilated body, and that record is then scored like any other.
             # Keeping the write to a single call is what makes it unlikely;
             # nothing downstream would notice if it happened.
-            with open(path, "a", encoding="utf-8") as fh:
+            with open(path, "a", encoding="utf-8", newline="") as fh:
                 fh.write("".join(out))
     return len(out)
 
@@ -306,11 +311,8 @@ def high_water(path=DUMP):
     "catch-up: N threads, 0 asked, 0 written", which s4.5 calls the NORMAL
     case: total failure and perfect health read identically.
     """
-    import tickets
-
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            raw = fh.read()
+        raw = tickets.read_dump(path)
     except FileNotFoundError:
         return 0
     now_ms = int(time.time() * 1000)

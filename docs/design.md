@@ -81,7 +81,9 @@ Within that order:
 - **`tickets.py::rows()` is the dump's one reader.** `watch_sms.py` depends on
   it to avoid appending a record twice (LOTTO-0003 INV-34).
   `tools/import_adb.py` rewrites the whole dump from adb's output and never
-  reads it.
+  reads it. It keeps its own copy of `tickets.BOUNDARY` and of the lock path,
+  because it imports nothing of the project; `tools/verify_watch.py` holds
+  both copies to the originals.
 - **`tray.py` is the only file that imports PySide6, and it never imports
   `serve.py`.** What the tray needs from the server's side — the settings
   reader, the notice wording — lives in `supervise.py`, which is Qt-free so a

@@ -18,13 +18,29 @@ So a header carrying any other number is body text, and is given the same
 leading space `watch_sms.py` gives it. One guard, in two writers, producing the
 same bytes.
 
-Usage — the README's import command pipes through this:
+Usage — the README's import command pipes into this, naming the dump:
 
-    adb shell "content query ..." | python3 tools/import_adb.py > lotto_sms_raw.txt
+    adb shell "content query ..." | python3 tools/import_adb.py lotto_sms_raw.txt
 
-Exit 0 clean, 2 if anything was neutralised (the output is still safe to use),
-3 if the stream does not start at record 0 — which means the assumption above
-no longer holds and nothing in the output should be trusted.
+It takes the path, never a `> lotto_sms_raw.txt` redirect: the shell empties
+a redirect's target before a byte is read, so a phone that sent nothing left
+an empty dump, and an empty dump that exists hides the page's "no messages
+imported" notice (LOTTO-0107). The output goes to a temporary file beside the
+dump and replaces it only when the stream is usable, under the same sidecar
+lock as `watch_sms.append_new`, so a running watcher waits rather than
+appending to a file about to be replaced.
+
+Exit 0 clean, 2 if anything was neutralised (the dump is still written and
+safe to use), 3 if the stream does not start at record 0 or repeats an index
+— the assumption above no longer holds, so nothing is written — 4 if the
+input holds no record (nothing is written), 1 on a usage error.
+
+Lines are split on newline alone, after every CR is read as a newline, so the
+header guard sees exactly the boundaries `tickets.rows()` will split on: a
+header behind a lone CR, or behind a separator rows() ignores, would
+otherwise be judged on the wrong line (LOTTO-0108). And a header is accepted
+only in its whole shape — index, address, date and body — so a body line
+reading `Row: N address=` and nothing more is neutralised whatever its number.
 
 What this does NOT do, stated because it is easy to assume otherwise. It stops
 a forged RECORD — one carrying its own address and date. It does not stop
@@ -34,67 +50,134 @@ payout of the legitimate record it sits in. That is not this tool's hole — any
 message whose body carries that wording parses the same way, however it
 arrives, because the admission filter reads the body and never the sender.
 Measured 2026-09-02 and filed separately.
+
+Nor can it catch a whole-shape header carrying the next index inside the LAST
+record's body. A forgery anywhere else is caught when the real record of that
+index follows; after the last record nothing follows, and adb's output carries
+no record count to check against.
 """
 
+import fcntl
+import os
 import re
 import sys
+import tempfile
 
-HEADER = re.compile(r"^Row: (\d+) address=")
+# tickets.BOUNDARY, copied because this file imports nothing of the project
+# (docs/design.md); tools/verify_watch.py holds the copy to the original.
+BOUNDARY = re.compile(r"^Row: (\d+) address=", re.M)
+# A whole header as tickets.rows() reads one: the address runs to the first
+# comma and may cross a line (190 real addresses held a CR on 2026-11-28),
+# but never into the next boundary.
+SHAPE = re.compile(r"Row: (\d+) address=(?:(?!\nRow: \d+ address=)[^,])*, "
+                   r"date=\d+, body=")
+
+
+def lock_path(path):
+    """watch_sms.lock_path(), copied for BOUNDARY's reason (INV-38)."""
+    return path + ".lock"
+
+
+def lines_of(text):
+    """Split on newline alone, keeping it, after reading each CR as one."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return re.findall(r"[^\n]*\n|[^\n]+\Z", text)
 
 
 def sanitise(lines):
-    """-> (output lines, count neutralised, first index seen or None).
+    """-> (output lines, count neutralised, first index seen or None, repeats).
 
-    Pure, and takes its input as a list, so tools/verify_watch.py can drive it
-    over a crafted stream with no adb and no phone.
+    `repeats` counts whole-shape headers whose index was already used: a body
+    forged the next record's header, and index order cannot say which of the
+    two is real. Pure, and takes its input as a list, so tools/verify_watch.py
+    can drive it over a crafted stream with no adb and no phone.
     """
-    out, neutralised, expect, first = [], 0, None, None
+    out, neutralised, repeats, expect, first = [], 0, 0, None, None
+    text, at = "".join(lines), 0
     for line in lines:
-        m = HEADER.match(line)
-        if not m:
+        start, at = at, at + len(line)
+        if not BOUNDARY.match(line):
             out.append(line)
             continue
-        n = int(m.group(1))
-        if expect is None:
-            first = expect = n
-        if n == expect:
-            out.append(line)
-            expect += 1
-        else:
-            # Right shape, wrong number: this line is inside a body. One
-            # leading space is exactly what watch_sms.py::format_row writes.
-            out.append(" " + line)
+        m = SHAPE.match(text, start)
+        if m is None:
             neutralised += 1
-    return out, neutralised, first
+        else:
+            n = int(m.group(1))
+            if expect is None:
+                first = expect = n
+            if n == expect:
+                out.append(line)
+                expect += 1
+                continue
+            if n < expect:
+                repeats += 1
+            else:
+                neutralised += 1
+        # Inside a body: one leading space, exactly what
+        # watch_sms.py::format_row writes.
+        out.append(" " + line)
+    return out, neutralised, first, repeats
 
 
-def main():
-    out, neutralised, first = sanitise(sys.stdin.read().splitlines(keepends=True))
-    sys.stdout.writelines(out)
+def replace_dump(path, text):
+    """Write `text` beside `path`, then rename it over `path` in one step."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)),
+                               prefix=os.path.basename(path) + ".",
+                               suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
-    if first is None:
-        print("import_adb: no records in the input.", file=sys.stderr)
-        return 0
-    if first != 0:
-        print(
-            f"import_adb: the stream starts at record {first}, not 0. The "
-            "boundary guard assumes adb numbers from 0 with no gaps, so it "
-            "cannot tell a real boundary from a forged one here. DO NOT trust "
-            "this dump.",
-            file=sys.stderr,
-        )
-        return 3
+
+def main(argv):
+    if len(argv) != 1 or argv[0].startswith("-"):
+        print("usage: adb shell \"content query ...\" | "
+              "python3 tools/import_adb.py lotto_sms_raw.txt", file=sys.stderr)
+        return 1
+    path = argv[0]
+    # Locked before stdin is read, so a message the watcher catches while adb
+    # runs is appended to the NEW dump, and de-duplicated against it.
+    with open(lock_path(path), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+        out, neutralised, first, repeats = sanitise(lines_of(text))
+
+        if first is None:
+            print("import_adb: no records in the input. The dump was not "
+                  "touched.", file=sys.stderr)
+            return 4
+        if first != 0 or repeats:
+            why = (f"the stream starts at record {first}, not 0" if first != 0
+                   else f"{repeats} record index(es) appear twice, so a "
+                   "message forged the next record's header")
+            print(
+                f"import_adb: {why}. The boundary guard assumes adb numbers "
+                "from 0 with no gaps, so it cannot tell a real boundary from a "
+                "forged one here. The dump was not touched.",
+                file=sys.stderr,
+            )
+            return 3
+        replace_dump(path, "".join(out))
     if neutralised:
         print(
             f"import_adb: {neutralised} line(s) inside a message body claimed "
-            "to be a record boundary and were neutralised. The output is safe "
-            "to use. A message tried to forge a record — worth a look.",
+            "to be a record boundary and were neutralised. The dump was "
+            "written and is safe to use. A message tried to forge a record — "
+            "worth a look.",
             file=sys.stderr,
         )
         return 2
-    print("import_adb: nothing neutralised.", file=sys.stderr)
+    print("import_adb: nothing neutralised; the dump was written.",
+          file=sys.stderr)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -293,6 +293,13 @@ def parse_payout(body, received=None):
     return Payout(m.group(2), cents, received)
 
 
+# The dump's record boundary: adb's `Row: N address=` at the start of a line.
+# Every writer guards it and every reader splits on it, so there is one copy
+# (tools/import_adb.py keeps its own, held to this one by verify_watch.py,
+# because it imports nothing of the project).
+BOUNDARY = re.compile(r"^Row: (\d+) address=", re.M)
+
+
 def rows(raw):
     """Split a dump into (address, date_ms, body) triples, unparsed.
 
@@ -313,12 +320,32 @@ def rows(raw):
     and the adb bulk import pipes through `tools/import_adb.py` (LOTTO-0061),
     which decides by the record index adb numbers from 0. Measured 2026-09-02:
     no body in the dump carries the shape.
+
+    A boundary follows a newline and nothing else, so `raw` must come from
+    read_dump(): a text-mode read turns a lone CR into a newline, and a body
+    holding CR then a header would read back as a second record (LOTTO-0108).
+    A record's own CRs are then read as newlines, which is what the text-mode
+    read did, so a message that reached the dump with CRLF or CR line breaks
+    keys exactly as the same message written with LF - otherwise append_new()
+    would re-append it on every catch-up. 190 records held on 2026-11-28
+    carry a CR in the address.
     """
     out = []
-    for row in re.split(r"^Row: \d+ address=", raw, flags=re.M)[1:]:
+    for row in BOUNDARY.split(raw)[2::2]:  # [before, index, record, ...]
+        row = row.replace("\r\n", "\n").replace("\r", "\n")
         if m := re.match(r"([^,]*), date=(\d+), body=(.*)", row, re.S):
             out.append((m.group(1), int(m.group(2)), m.group(3).strip()))
     return out
+
+
+def read_dump(path="lotto_sms_raw.txt"):
+    """-> The dump's text exactly as stored: no newline translation.
+
+    The one way to read the dump for rows(); see its docstring for why
+    newline="" matters. Raises OSError on a missing dump, as open() does.
+    """
+    with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+        return fh.read()
 
 
 # Who the bank sends from, read off the dump on 2026-10-15 (LOTTO-0062 s2). A
@@ -372,8 +399,7 @@ def terminal_safe(s):
 
 def load(path="lotto_sms_raw.txt"):
     out = []
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        raw = fh.read()
+    raw = read_dump(path)
     for address, date_ms, body in rows(raw):
         # Android's SMS timestamp, in milliseconds since the epoch. SAST on
         # both sides of the era comparison: HANDOVER is a naive SAST
@@ -407,8 +433,7 @@ def newest_record_date(today, path="lotto_sms_raw.txt"):
     silence the stale-data notice for as long as that date stays in the future.
     Raises OSError on a missing dump, as load() does.
     """
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        raw = fh.read()
+    raw = read_dump(path)
     days = []
     for _address, date_ms, _body in rows(raw):
         try:  # load()'s reason, same unbounded date field
@@ -426,8 +451,7 @@ def load_payouts(path="lotto_sms_raw.txt"):
     drifts later, and this file now has two message kinds to keep in step.
     """
     out = []
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        raw = fh.read()
+    raw = read_dump(path)
     for address, date_ms, body in rows(raw):
         try:  # load()'s reason, same unbounded date field
             paid = clock.from_ms(date_ms)

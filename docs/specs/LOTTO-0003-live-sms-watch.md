@@ -146,7 +146,7 @@ Two hazards, both because an SMS body is data from outside:
 
 - **A comma in the address** would swallow the `date=` field, because
   `tickets.rows()` reads the address as everything up to the first comma. The
-  address is stripped of commas and newlines.
+  address is stripped of commas, CRs and newlines.
 - **A body containing a line matching `^Row: N address=`** would split one
   record into two, the second carrying a date nobody sent. Such a line is
   prefixed with a space. No message has ever contained one (measured across all
@@ -359,7 +359,8 @@ they live in the state dict for that reason.
   may write to the dump what the other would have refused.
 - **INV-33** — Every record `watch_sms.format_row()` writes reads back through
   `tickets.rows()` as exactly one record, with its date intact and its body
-  unchanged but for the deliberate header guard.
+  unchanged but for the deliberate header guard and its CRs read as newlines
+  (LOTTO-0108).
 - **INV-34** — A message the dump already carries is never appended a second
   time, keyed on `(date_ms, body)`; a message it does not carry, and that reads
   back through `tickets.rows()`, always is; a body the filter excludes never
@@ -570,12 +571,12 @@ which is idempotent — that is the safe direction of the two.
 | Invariant | Checked by |
 |---|---|
 | INV-32 | `tools/verify_watch.py::filter_matches_adb` (against SQLite) |
-| INV-33 | `tools/verify_watch.py::round_trip` |
-| INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records) |
+| INV-33 | `tools/verify_watch.py::round_trip`, `::cr_cannot_forge_a_record` |
+| INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records), `::cr_cannot_forge_a_record` (a CRLF body) |
 | INV-35 | `tools/verify_watch.py::thread_state`, `::catch_up_targets` |
 | INV-36 | `tools/verify_watch.py::watcher_lifecycle`, `::absent_dbus_is_named` — **watcher half only**, see below |
 | INV-37 | `tools/verify_watch.py::notice_names_a_live_action` — **wording half only**, see below |
-| INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump` |
+| INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump`, `::adb_import_keeps_the_dump` (the adb import takes the same lock) |
 | INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start) — see below |
 | INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; the non-zero exit is unchecked |
 

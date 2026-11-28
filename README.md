@@ -278,7 +278,7 @@ adb shell "content query --uri content://sms \
              OR body LIKE '%VAS00%') \
             AND body NOT LIKE '%kWh%' \
             AND body NOT LIKE '%Enter tokens%'\"" \
-  | python3 tools/import_adb.py > lotto_sms_raw.txt
+  | python3 tools/import_adb.py lotto_sms_raw.txt
 ```
 
 The filter runs **on the phone**, so other messages never reach the computer.
@@ -290,6 +290,12 @@ contains that line would split into a second, forged record, and
 `tools/import_adb.py` neutralises the shape on the way in, which is what
 `watch_sms.py` already does on the wireless path. It prints what it found and
 exits non-zero if it neutralised anything.
+
+**Name the file; do not redirect into it.** The tool replaces
+`lotto_sms_raw.txt` only when the phone sent a usable list. If the phone sent
+nothing, or a list it cannot trust, it leaves your saved messages as they
+were, says why, and exits non-zero. A `> lotto_sms_raw.txt` redirect would
+empty the file before the tool could check anything.
 
 ### Importing over KDE Connect by hand
 

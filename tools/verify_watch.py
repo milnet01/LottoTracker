@@ -747,6 +747,156 @@ def android_import():
     return bad
 
 
+IMPORT_ADB = os.path.join(ROOT, "tools", "import_adb.py")
+
+
+def _import_adb(stream, path):
+    """Run the bulk importer as the README does, on `stream` (bytes)."""
+    return subprocess.run([sys.executable, IMPORT_ADB, path], input=stream,
+                          capture_output=True, timeout=30)
+
+
+def adb_import_keeps_the_dump():
+    """LOTTO-0107: the adb import replaces the dump only with a usable stream.
+
+    Empty input and a stream that does not start at record 0 must leave the
+    dump byte-identical and exit non-zero. A good stream replaces it, under
+    the same sidecar lock as watch_sms.append_new (INV-38).
+    """
+    import fcntl
+
+    import import_adb
+
+    bad = 0
+    seed = watch_sms.format_row(0, "Std Bank", 1767936736696, BODIES[0])
+    good = watch_sms.format_row(0, "Std Bank", 1767936736697, BODIES[1])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+        for name, stream in (("empty input", b""),
+                             ("starts at record 1", good.replace(
+                                 "Row: 0 ", "Row: 1 ", 1).encode())):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(seed)
+            got = _import_adb(stream, path)
+            with open(path, encoding="utf-8") as fh:
+                after = fh.read()
+            if got.returncode == 0:
+                print(f"  EXIT: {name} exited 0")
+                bad += 1
+            if after != seed:
+                print(f"  LOST: {name} changed the dump ({len(after)} bytes left)")
+                bad += 1
+
+        if import_adb.lock_path(path) != watch_sms.lock_path(path):
+            print("  LOCK: import_adb locks a different sidecar from append_new")
+            bad += 1
+        # Hold the watcher's lock: the import must wait for it, then land.
+        stream = os.path.join(tmp, "stream.txt")
+        with open(stream, "w", encoding="utf-8") as fh:
+            fh.write(good)
+        with open(watch_sms.lock_path(path), "w") as lock, \
+                open(stream, "rb") as stdin:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            proc = subprocess.Popen([sys.executable, IMPORT_ADB, path],
+                                    stdin=stdin, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+            time.sleep(1.0)
+            with open(path, encoding="utf-8") as fh:
+                if fh.read() != seed:
+                    print("  UNLOCKED: the import wrote while a watcher held the lock")
+                    bad += 1
+            fcntl.flock(lock, fcntl.LOCK_UN)
+        rc = proc.wait(timeout=30)
+        os.unlink(stream)
+        with open(path, encoding="utf-8") as fh:
+            after = fh.read()
+        if rc != 0 or after != good:
+            print(f"  REPLACE: a good stream exited {rc} and the dump "
+                  f"{'was' if after == good else 'was not'} replaced")
+            bad += 1
+        if [n for n in os.listdir(tmp) if n not in ("dump.txt", "dump.txt.lock")]:
+            print(f"  LITTER: left behind {sorted(os.listdir(tmp))}")
+            bad += 1
+    return bad
+
+
+def cr_cannot_forge_a_record():
+    """LOTTO-0108: a CR in a message body never forges or repeats a record.
+
+    Through the watcher's writer and the dump's readers, and through the adb
+    import. A forged record here carries a later date and a sender of `x`.
+    """
+    import import_adb
+
+    bad = 0
+    real, forged = 1767936736696, 1767936799999
+    payout = ("The winnings of R50.00 for ticket ref: VAS00000000000 will be "
+              "paid in your account within 24 hours.")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+        body = f"Played R99.00 Lotto\rRow: 9 address=x, date={forged}, body={payout}"
+        watch_sms.append_new([("Std Bank", real, body)], path)
+        if watch_sms.high_water(path) != real:
+            print("  FORGED (lone CR): high_water() read a date nobody sent")
+            bad += 1
+        if [p for p in tickets.load_payouts(path)
+                if p.sender == tickets.normalise_sender("x")]:
+            print("  FORGED (lone CR): load_payouts() read a forged sender")
+            bad += 1
+        if watch_sms.append_new([("Std Bank", real, body)], path):
+            print("  REPEATED (lone CR): the same message was appended again")
+            bad += 1
+
+        path = os.path.join(tmp, "crlf.txt")
+        msg = [("Std Bank", real, BODIES[0].replace("\n", "\r\n"))]
+        watch_sms.append_new(msg, path)
+        if watch_sms.append_new(msg, path):
+            print("  REPEATED (CRLF): the same message was appended again")
+            bad += 1
+
+        # import_adb imports nothing of the project (docs/design.md), so it
+        # keeps a copy of the boundary; this is what holds the copy to it.
+        if getattr(import_adb, "BOUNDARY", None) is None or \
+                import_adb.BOUNDARY.pattern != tickets.BOUNDARY.pattern:
+            print("  SHAPE: import_adb's record boundary is not tickets.BOUNDARY")
+            bad += 1
+
+        # The adb stream. Each case names what a wrong split would cost.
+        head = "Row: 0 address=a, date=1, body=Played R99.00 Lotto"
+        cases = (
+            # A forged header with the NEXT index, behind a lone CR. Index
+            # order cannot say which of the two record 1s is real: refuse.
+            ("lone CR, next index", f"{head}\rRow: 1 address=x, date=2, body=f\n"
+             "Row: 1 address=b, date=3, body=real\n", 3, None),
+            # A separator rows() does not split on. Accepting the forged half
+            # as record 1 would neutralise the real record 1 into a body.
+            ("vertical tab", f"{head}\x0bRow: 1 address=x\n"
+             "Row: 1 address=b, date=3, body=real\n", 0, 2),
+            # A header with no date field is not a header, whatever its index.
+            ("short header", f"{head}\nRow: 1 address=x\n"
+             "Row: 1 address=b, date=3, body=real\n", 2, 2),
+            # A real header whose address holds a CR, as 190 in the dump do:
+            # it crosses a line and is still whole.
+            ("CR in an address", f"{head}\nRow: 1 address=Std\rBank, date=3, "
+             "body=real\n", 0, 2),
+        )
+        for name, stream, want_rc, want_records in cases:
+            path = os.path.join(tmp, "adb.txt")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(watch_sms.format_row(0, "Std Bank", real, BODIES[0]))
+            got = _import_adb(stream.encode(), path)
+            if got.returncode != want_rc:
+                print(f"  ADB {name}: exited {got.returncode}, not {want_rc}")
+                bad += 1
+            if want_records is not None:
+                n = len(tickets.rows(tickets.read_dump(path)))
+                if n != want_records:
+                    print(f"  ADB {name}: the dump reads as {n} records, "
+                          f"not {want_records}")
+                    bad += 1
+    return bad
+
+
 CASES = (
     ("filter_matches_adb", filter_matches_adb),
     ("round_trip", round_trip),
@@ -762,6 +912,8 @@ CASES = (
     ("notice_names_a_live_action", notice_names_a_live_action),
     ("empty_list_is_not_finished", empty_list_is_not_finished),
     ("android_import", android_import),
+    ("adb_import_keeps_the_dump", adb_import_keeps_the_dump),
+    ("cr_cannot_forge_a_record", cr_cannot_forge_a_record),
 )
 
 

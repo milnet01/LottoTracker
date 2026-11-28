@@ -30,7 +30,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
 19. Rewrite the public history to remove old real SMS content: LOTTO-0154 (user ruling 2026-11-28).
 Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 wait on LOTTO-0106.
 
-- 📋 [LOTTO-0107] **Stop the adb import from emptying the SMS dump.**
+- ✅ [LOTTO-0107] **Stop the adb import from emptying the SMS dump.**
   Review: Codebase
   - tools/import_adb.py::main: the documented `> lotto_sms_raw.txt`
     redirect truncates the dump before a byte is read; empty input then
@@ -44,11 +44,18 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   docstring and docs/design.md change with it.
   Check: a verify_watch case feeds empty stdin against a non-empty dump —
   red (dump emptied, exit 0), then green (dump unchanged, non-zero).
+  Fixed 2026-11-28. import_adb.py takes the dump's path, holds
+  watch_sms's sidecar lock, writes a temp file beside the dump and
+  renames it only on a usable stream (exit 0, or 2 with lines
+  neutralised). Empty input exits 4, a stream not starting at 0 or
+  repeating an index exits 3; both leave the dump untouched. Red then
+  green: verify_watch::adb_import_keeps_the_dump; the old `> dump`
+  redirect emptied a 51-byte dump with exit 0.
   **Layman:** Copying messages off the phone by cable can wipe your saved messages if the phone sends nothing, and this stops that.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0108] **Make the SMS record boundary impossible to forge from a message body.**
+- ✅ [LOTTO-0108] **Make the SMS record boundary impossible to forge from a message body.**
   Review: Codebase
   - watch_sms.py::format_row and every dump reader (tickets.rows/load,
     load_payouts, newest_record_date, append_new, high_water): text-mode
@@ -66,6 +73,18 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   checks the whole header shape.
   Check: verify_watch cases — a CR-forged body and a CRLF body each go red
   (second record / duplicate), then green; same for an import_adb stream.
+  Fixed 2026-11-28. tickets.BOUNDARY is the one boundary pattern
+  (import_adb keeps a copy that verify_watch holds to it);
+  tickets.read_dump() reads with newline="" for every reader; rows()
+  reads a record's CRs as newlines; format_row turns CRs into newlines
+  before the header guard and strips CR from the address; sanitise
+  splits on newline only, accepts a header only in its whole shape, and
+  refuses a repeated index. Red then green:
+  verify_watch::cr_cannot_forge_a_record. The real dump reads
+  identically before and after (rows, tickets, payouts, newest date,
+  high water). Known limit, in import_adb's docstring: a whole-shape
+  forged header with the next index in the LAST record cannot be
+  detected.
   **Layman:** A specially written text message could pretend to be a second bank message, and this closes that gap.
   Kind: security.
   Source: review-code-2026-11-28.
