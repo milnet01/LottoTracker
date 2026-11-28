@@ -215,6 +215,9 @@ class LottoTray(QSystemTrayIcon):
             else "Lotto Tracker — server stopped"
         )
         self.act_toggle.setText("Stop server" if on else "Start server")
+        # _begin() disabled it for a Start; nothing else turns it back on, and
+        # the new-ticket notice names it while the server is stopped (LOTTO-0118).
+        self.act_toggle.setEnabled(True)
         # Disabled while stopped rather than implicitly starting the server:
         # asking to see a page is not asking to start something.
         self.act_refresh.setEnabled(on)
@@ -442,7 +445,9 @@ class LottoTray(QSystemTrayIcon):
         # immediately, the event loop ends and the process exits before wait()
         # completes - orphaning the child that holds the port, which is exactly
         # what INV-20 forbids. A freeze of up to the stop() timeout is the cost.
-        self.sup.stop()
+        # final=True because a Start may be running on a worker: the stop waits
+        # for a spawn in progress and refuses one that has not begun (LOTTO-0118).
+        self.sup.stop(final=True)
         if self.watch is not None:
             self.watch.stop()
         app = QApplication.instance()
@@ -467,7 +472,15 @@ def main():
     # Before anything is spawned: starting the server and then exiting non-zero
     # would orphan a live child holding the port.
     if not QSystemTrayIcon.isSystemTrayAvailable():
-        QMessageBox.critical(None, "Lotto Tracker", "This desktop has no system tray.")
+        # Shown inside app.exec(), not with QMessageBox.critical(): that runs
+        # the dialog's own event loop, which the queued quit from
+        # quit_on_signals() never ends, so SIGTERM left it up for good
+        # (LOTTO-0007 (y)).
+        box = QMessageBox(QMessageBox.Icon.Critical, "Lotto Tracker",
+                          "This desktop has no system tray.")
+        box.finished.connect(app.quit)
+        box.show()
+        app.exec()
         return 1
 
     sup = supervise.Supervisor()
@@ -482,26 +495,30 @@ def main():
     if sup.port_fallback:
         tray.note(sup.port_fallback)
 
+    # A session logout never clicks Quit, and that is the commonest way an
+    # orphan would be created: aboutToQuit runs the same reap.
+    app.aboutToQuit.connect(lambda: sup.stop(final=True))
+    app.aboutToQuit.connect(watch.stop)
+    # aboutToQuit fires only from a running event loop, so it cannot cover an
+    # exception between the first spawn and app.exec(). This does: the
+    # children go with the tray, and the error still ends it (LOTTO-0118).
+    try:
+        return _run(app, sup, watch, tray)
+    except BaseException:
+        sup.stop(final=True)
+        watch.stop()
+        raise
+
+
+def _run(app, sup, watch, tray):
+    """main() from the first spawn to the event loop's end."""
     sup.start()
     # Started after the tray exists so a failure can be NOTIFIED rather than
     # printed (LOTTO-0003). Without this child no new ticket ever reaches the
     # dump, and the page would go on rendering an increasingly old set of
-    # tickets with nothing anywhere saying collection had stopped.
+    # tickets with nothing anywhere saying collection had stopped. A program
+    # that will not spawn is not an exception: watcher_checked() says so.
     watch.start()
-
-    # Connected HERE, immediately after the children exist, and not further
-    # down. A session logout never clicks Quit, and that is the commonest way
-    # an orphan would be created - but it is not the only one. tray.sync()
-    # below reaches supervise.expiry_notices(), and expiry.DISPLAY_NAME[t.game]
-    # there is an unguarded subscript §4.7 records as checked by nothing. Its
-    # state-file write no longer raises (LOTTO-0034 INV-65 pauses the warnings
-    # instead), but a game missing from that table still raises BEFORE
-    # app.exec(), and with these connected later the server child
-    # spawned two lines up was orphaned holding the port - INV-20, by a route
-    # neither spec's failure-mode list predicts. Connecting first costs
-    # nothing and closes the whole window.
-    app.aboutToQuit.connect(sup.stop)
-    app.aboutToQuit.connect(watch.stop)
 
     tray.sync()
 

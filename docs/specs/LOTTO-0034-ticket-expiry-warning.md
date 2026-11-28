@@ -10,6 +10,7 @@ was amended 2026-08-31 (§4.2) when LOTTO-0006 widened the archive. Gated by
 two loops, three cold lanes each, 20 verified findings all fixed, 1 dismissed
 as immaterial. Reached the 2-loop cap for a spec, which is the normal exit —
 implementation is the third reviewer. See §12.
+**Amended 2026-11-28** for LOTTO-0119: §4.5, §4.7, §10.
 **Amended 2026-10-08** for LOTTO-0007 (p) and (q): §3.5, §3.6, §4.1, §4.5,
 §4.6, §4.7, INV-54, INV-65, INV-66, §6, §7 and §10. Gated 2026-10-15 by
 `review-contract` (genre spec): two loops, two cold lanes each, three verified
@@ -362,6 +363,12 @@ would give it a second writer that is not the server, which is the arrangement
 that rule exists to prevent. A separate file with one writer keeps both rules
 intact.
 
+**One writer is a function, not a process: two trays can run it at once.** So
+the read, the selection and the write run under an exclusive `flock` on the
+sidecar `expiry_warned.json.lock`, and a second tray reads what the first
+wrote. Without it both read before either wrote, and both warned.
+`tools/verify_expiry.py::two_trays_warn_once` checks it.
+
 Read failures follow `read_settings()`'s rule exactly: a missing, unreadable
 or malformed file yields the empty set rather than raising. The consequence is
 a repeated notice rather than a lost one, which is the right way round for a
@@ -491,15 +498,10 @@ when the wire format changes — a sentence the user reads must not. Keeping the
 display names here also keeps `expiry.py` free of project imports.
 
 **`DISPLAY_NAME` must carry an entry for every key of `DRAW_DAYS`, and the two
-tables are edited together.** `expiry_notices()` subscripts it directly, and
-that subscript sits *outside* the guard which catches an unknown game: a game
-absent from `DRAW_DAYS` is caught and skipped before reaching it, so the only
-way to hit a `KeyError` there is to add a game to `DRAW_DAYS` and not to
-`DISPLAY_NAME` — and that exception lands in the tray's timer slot, killing the
-tray. Stated 2026-08-31 because it was not: an implementer writing
-`.get(t.game, t.game)` and one writing `[...]` both conformed, and the second
-is what shipped. **Nothing checks the coupling** (§10) — INV-56 covers the
-other table only.
+tables are edited together.** A game in one table only is an unknown game: its
+`DISPLAY_NAME` lookup sits inside the same guard as the calendar's, so it gets
+INV-56's notice and no record, never a raise in the tray's timer slot.
+`tools/verify_expiry.py::tables_share_games` checks both halves.
 
 One notice per qualifying ticket, of the form:
 
@@ -829,6 +831,7 @@ for `verify_page.py`.
 | `tickets_load_from_any_directory` | INV-81 |
 | `sms_quiet_rule` | INV-82 |
 | `sms_quiet_notice_is_fixed` | INV-83 |
+| `two_trays_warn_once`, `tables_share_games` | LOTTO-0119: §4.5, §4.7 |
 | `sms_quiet_on_page` (in `tools/verify_page.py`) | INV-84 |
 
 **It goes in the data-dependent lane of `local-CI.sh`, not the CI lane.**
@@ -851,8 +854,9 @@ this one does not get a weak mode.
 **Every case that calls `expiry_notices()` passes a temporary `state_path`** —
 `expired_tickets_are_silent`, `notice_is_said_once`,
 `notice_names_nothing_else`, `state_file_is_pruned`, `unknown_game_is_loud`,
-`unsaved_state_pauses_warnings`, `malformed_ticket_is_named` and
-`tickets_load_from_any_directory`. **The isolation is the injected argument §4.7 provides,
+`unsaved_state_pauses_warnings`, `malformed_ticket_is_named`,
+`tickets_load_from_any_directory`, `two_trays_warn_once` and
+`tables_share_games`. **The isolation is the injected argument §4.7 provides,
 not an environment variable**: `_tmp_state()` returns a path under
 `tempfile.mkdtemp()`, and the verifier never sets `$XDG_CONFIG_HOME`.
 
@@ -941,7 +945,8 @@ would silently destroy the feature it exists to check, before every push.
 | §4.6's date guard firing once a day — INV-53's `sync()` half — and its `bad=` flag | **nothing** — it lives in `tray.py::sync()`, which needs a `QSystemTrayIcon`; the project has no Qt-constructing test. The wording, the selection and the state file are all checkable because §4.7 puts them in `supervise.py`; the call site is not. Same exposure LOTTO-0003 INV-37 records. |
 | A draw day changing in the real world | **nothing in production** — INV-49 catches it only when the verifier is run. Accepted, as for `TIER_PRICES`. |
 | §4.5's write-before-notice ORDERING | **nothing** — inside `expiry_notices()` both orderings look identical to two successive calls, so INV-53 catches the write being removed and not its being moved. Observing it needs the process to die between the two statements. Held by the paragraph in §4.5. |
-| `DISPLAY_NAME` covering every `DRAW_DAYS` key (§4.7) | **nothing** — INV-56 covers a game missing from `DRAW_DAYS`, which is the opposite direction. A game added to one table and not the other raises in the timer slot. |
+| `DISPLAY_NAME` covering every `DRAW_DAYS` key, and a game in one table only reading as unknown (§4.7) | `tools/verify_expiry.py::tables_share_games` |
+| Two trays saying a notice once (§4.5's lock) | `tools/verify_expiry.py::two_trays_warn_once` |
 
 ## 11. Cross-doc impact
 
@@ -990,6 +995,7 @@ would silently destroy the feature it exists to check, before every push.
 | 6 | 2026-10-15 | 2, cold, via `neutral-lane` — identical brief, packet rebuilt from disk | 0 | 1 | 1 | 0 | **Two verified, two fixed; none dismissed. Cap reached (2 for a spec); the run ships and its tail is empty.** Q2, one lane: the Status line's list of amended sections omitted §4.6, where loop 5's fix put the tray-side `bad=` flag — an implementer working from the list would never touch `tray.py`. Now listed. Q3, raised by both lanes as an open question and promoted by the orchestrator: §4.5 said defect notices recur *while paused* but not whether the failing call itself returns them beside `WARN_STATE_NOTICE`, and INV-65's case binds to that list. Now: returned in the failing call and every call after it. **Own-fix share 1 of 2** (the §4.6 omission was caused by loop 5's fix), so a middling cap, neither calm nor oscillating. Second share: the armed span was the 2026-10-08 amendment; all three of this run's verified findings bear on it (the §4.6 and §4.5 text it added, and the notices it introduced). The final loop's two fixes are read by no lane; implementation is their reader. Lane open questions resolved clean: two code comments go stale when INV-65 is built (`tray.py::main()`'s *unguarded* remark and `tools/verify_expiry.py`'s *FIVE cases* docstring) and INV-65's case needs `ALSO_RED` entries for `never_records` and `swallow_unknown_game` — code, for the build. `doc_integrity` clean. Lane spend: about 241k and 230k cache-read+write tokens, 5 turns each. |
 | amend-0086 | 2026-11-02 | none — amendment, no reviewer dispatched | — | — | — | — | **Not a review loop.** Origin: ROADMAP LOTTO-0086. Adds INV-81: the warning finds the dump whatever the working folder is. `tickets_load_from_any_directory` failed on the code before the fix and passes after it. |
 | amend-0083 | 2026-11-02 | none — amendment, no reviewer dispatched | — | — | — | — | **Not a review loop.** Origin: ROADMAP LOTTO-0083 and the user's choices of 2026-11-02. Adds §3 item 7 and INV-82 to INV-84. Each new break reddens the cases `ALSO_RED` declares for it. |
+| 0119-fix | 2026-11-28 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0119, from review-code and review-readability 2026-11-28: §4.5 adds the `flock` that makes two trays say a notice once; §4.7's `DISPLAY_NAME` lookup moved inside the unknown-game guard. Two `verify_expiry.py` cases, each seen red on the pre-fix code, then green; §10 names them, where its table-coupling row said `nothing`. |
 
 ## 13. Resource cost
 

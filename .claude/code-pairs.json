@@ -65,6 +65,15 @@
       ],
       "why": "Each verifier's BREAKS registry carries the comment 'Named in the *Test:* clauses', and that is the whole of the link. Renaming or removing a break leaves the spec citing one that does not exist; the suite still passes and nothing reports the dangling name.",
       "added": "2026-09-06 - seeded from LOTTO-0056."
+    },
+    {
+      "name": "Game tables in the draw calendar",
+      "sites": [
+        "expiry.py:DRAW_DAYS",
+        "expiry.py:DISPLAY_NAME"
+      ],
+      "why": "A game added to one and not the other is a game the re-buy warning cannot name. supervise.expiry_notices() now reports it as unknown rather than raising, and tools/verify_expiry.py::tables_share_games asserts the two key sets match.",
+      "added": "2026-11-28 - LOTTO-0119: the subscript was unguarded and nothing checked the coupling."
     }
   ]
 }

@@ -10,6 +10,7 @@ ran eleven cases and sixteen breaks then, and thirteen and twenty-two on
 2026-08-03 after the LOTTO-0024 amendment below. Both are dated records; the
 current set is that file's `CASES` table and its `--list` breaks, not a number here.)
 
+**Amended 2026-11-28** for LOTTO-0118: §4.2, §4.3, §6, §11.
 **Amended 2026-11-11** for LOTTO-0028: §4.8, INV-102, INV-103, §6, §7, §11.
 **Amended 2026-11-02** for LOTTO-0089: INV-99, §6, §7, §11.
 **Amended again 2026-08-03 for ROADMAP LOTTO-0024** (running under an external
@@ -217,10 +218,12 @@ class Supervisor:
                                     # $LOTTO_PORT or the constructor argument,
                                     # which take the same validation path (§4.5)
 
-    def start(self) -> None         # spawn the child; no-op if already running
+    def start(self) -> None         # spawn the child; no-op if already running;
+                                    # RuntimeError after stop(final=True)
     def is_running(self) -> bool    # child is not None and child.poll() is None
     def is_ready(self, timeout=10.0) -> bool   # child is ANSWERING on the port
-    def stop(self, timeout=5.0) -> None        # terminate(), kill(), then wait()
+    def stop(self, timeout=5.0, final=False) -> None  # terminate(), kill(), then
+                                    # wait(); never raises. final: no later start()
     def post(self, path, timeout=300.0) -> str # POST carrying X-Lotto-Token
     def status(self, timeout=5.0) -> dict      # GET /status, parsed. No token:
                                                # it is a GET (LOTTO-0014 §4.1)
@@ -431,6 +434,18 @@ and it is what INV-20 observes.
 **The same reap runs on `aboutToQuit`, not only on the Quit menu item**, so a
 session logout does not leave an orphan holding the port. A user who logs out
 never clicks Quit, and that is the commonest way the orphan would be created.
+**`aboutToQuit` fires only from a running event loop**, so `main()` also stops
+both children when anything raises between the first spawn and `app.exec()`,
+then lets the error end the tray.
+
+**`stop()` never raises.** A child that outlives `kill()` too is left for init
+to reap; an escaping `TimeoutExpired` skipped the watcher's stop and the quit.
+**A `stop()` that lands while a worker is inside `start()` waits for the spawn
+and reaps it**, under one lock. The tray's own stops pass `final=True`, and
+`start()` refuses after that, so a Start still queued when Quit is clicked
+spawns nothing. **`SmsWatch.start()` does not raise on a program that will not
+spawn**: it leaves no child, which `died_early()` reads as died, so the tray
+says new tickets will not arrive.
 
 ### 4.3 The tray
 
@@ -500,6 +515,7 @@ in `Ants_Projects_Hub_Website/tray/ants-stats-tray.py` on 2026-08-02:
   one is disabled and the tooltip carries the in-flight wording until it
   finishes — Refresh additionally relabels its own item to *Refreshing…* — and the
   state poll below returns early while it is set (`self.busy` in that file).
+  The poll re-enables the Stop/Start item, which nothing else does.
   Without it a second Refresh click queues a second job against a rebuild that
   is already running, which the server answers with LOTTO-0014 §4.1's 409. The
   guard is the tray's own half of that, and it stops at the tray's edge: the
@@ -1168,6 +1184,9 @@ unqualified, so the numbers do not move on a split.
 
 - **No system tray on the desktop**, *on the tray path*. `QSystemTrayIcon.isSystemTrayAvailable()`
   is false: the tray reports it and exits non-zero, as the stats tray does.
+  The message is shown inside `app.exec()`, never through
+  `QMessageBox.critical()`, whose own event loop a queued quit does not end:
+  SIGTERM must still end the tray while the message is up.
   **§4.7's `managed()` branch returns before this check ever runs** — that
   ordering is the first thing `main()` does, and it has to be, since a managed
   run is precisely a run with no system tray: read the other way round, every
@@ -1289,6 +1308,7 @@ verification block — five commands — is what a contributor actually runs.
 | `refresh_reports_the_build` | INV-23 |
 | `tray_headless_when_managed` | INV-25 |
 | `tray_signal_reaps_children` | INV-99 |
+| `tray_toggle_stays_usable`, `tray_startup_failures_reap`, `stop_never_raises_or_misses`, `no_tray_ends_on_signal` | LOTTO-0118: §4.2, §4.3, §6 |
 | `evening_check_when_due` | INV-102 |
 | `evening_check_reports_only_wins` | INV-103 |
 
@@ -1483,7 +1503,10 @@ without shipping a second `serve.py`.
 | §4.1 the tray *gating* every browser open on `is_ready()` | **nothing** — the function is checked above, but that `tray.py` waits on it before opening a browser needs a display, like every other `tray.py` rule here |
 | §4.1 the blocking calls running off the GUI thread | **nothing** — a frozen menu needs a running tray to observe; it is the most visible failure in this document and the least checkable |
 | §4.1 a new token per `start()` | **nothing** — a supervisor that reused one token across restarts would pass every case here; the stale-tab 403 it would suppress is a browser-side behaviour no exit-code script observes |
-| §4.2 the reap also running on `aboutToQuit` | **nothing** — INV-20 drives `Supervisor.stop()` directly, because reaching the Qt shutdown signal needs a `QApplication` and a display, which is what §4.1 split the module to avoid. Code review only |
+| §4.2 the reap also running on `aboutToQuit` | `tools/verify_page.py::tray_signal_reaps_children` (INV-99) reaches it through a signal on Qt's offscreen platform; a logout itself is not driven |
+| §4.2 the reap when `main()` raises before `app.exec()`, and a watcher that will not spawn not ending the tray | `tools/verify_page.py::tray_startup_failures_reap` |
+| §4.2 `stop()` never raising, and reaping a child `start()` is still spawning | `tools/verify_page.py::stop_never_raises_or_misses` |
+| §4.3 the Stop/Start item enabled again after a Start, whether it worked or not | `tools/verify_page.py::tray_toggle_stays_usable` |
 | §4.3 four of the six copied Qt details — live wrapper set, quit-on-close, wording agreement, Open-page disabled while stopped (the thread pool and the busy guard have their own rows) | **nothing** — each is a Qt runtime behaviour needing a display; the wrapper-lifetime one is a crash that a short run does not reproduce |
 | §4.3 the state poll noticing a child that died on its own | **nothing mechanical** — driving it needs a tray; observable by starting the tray with the port already occupied |
 | §4.3 the busy guard admitting one long action at a time | **nothing** — a second click needs a running tray and a display. The server's 409 (LOTTO-0014 §4.1) is the backstop, and what it *says* is no longer unchecked: `refresh_reports_the_build` asserts the `REFRESH_BUSY` outcome and its sentence (§4.6). The guard itself stays unchecked, and its breach is now benign |
@@ -1500,7 +1523,7 @@ without shipping a second `serve.py`.
 | §4.7 a manager signalling the process group rather than the tray's pid | **nothing** — it is a requirement on the deployment, outside this project's files entirely. Loud on the next start, as a port already in use |
 | §4.7 `LWSM_MANAGED` granting nothing — no token, no allowlist, no authorisation decision hanging off it | **nothing** — it is a rule about code that does not exist, and no case can prove an absence. Code review only; the mitigation is that the variable is read in exactly one place, `tray.py::managed()`, which a grep confirms |
 | §4.7 the managed run's stdout actually being read by a manager | **nothing** — it needs a manager. Verified once by hand: `LWSM_MANAGED=1 python3 tray.py` prints the URL and no icon appears |
-| §6 the tray exiting non-zero with no system tray | **nothing mechanical** — depends on the session's tray implementation; verified by running it under a session with no tray |
+| §6 the tray exiting non-zero with no system tray, and SIGTERM ending it while the message shows | `tools/verify_page.py::no_tray_ends_on_signal`, on Qt's offscreen platform with the answer forced |
 | INV-102 when the evening check is due | `tools/verify_page.py::evening_check_when_due` |
 | INV-103 what the evening check says | `tools/verify_page.py::evening_check_reports_only_wins` |
 | §4.8 the tray running the check on its poll, and showing what it is handed | **nothing** — `tray.py` needs a display. Code review only |
@@ -1600,6 +1623,7 @@ INV-25:**
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0118-fix | 2026-11-28 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0118, from review-code 2026-11-28: §4.2 now says `main()` reaps both children when it raises before `app.exec()`, `stop()` never raises and reaps a child `start()` is still spawning, and `SmsWatch.start()` does not raise on a program that will not spawn; §4.3 says the poll re-enables the Stop/Start item; §6 says the no-tray message ends on SIGTERM (LOTTO-0007 (y)). Four `verify_page.py` cases, each seen red on the pre-fix code, then green; §11 rows that said nothing now name them. |
 | 0094-fix | 2026-11-06 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0094: stopping the autostarted tray closed the user's browser. §4.3 now opens the page through `supervise.open_browser()`, which runs `xdg-open` in its own `systemd-run --user --scope`; §6's no-browser failure mode names the new function. Proved with a throwaway unit carrying the autostart unit's `ExitType=cgroup` and `KillMode=control-group`: a stand-in browser launched the old way died on `systemctl --user stop`, and one launched through `open_browser()` survived it. No invariant moved; nothing mechanical checks this, like the other `tray.py` rules in §11. |
 | 11 | 2026-08-03 | 1 | 0 | 1 | 3 | 3 | **Third and final gate loop on the LOTTO-0024 amendment — converged at the 3-loop cap, not clean.** All 7 verified findings fixed; 1 dismissed on evidence, 1 still deferred (the code-side docstring count, unchanged since loop 9). **No CRITICAL, and the trend is the one the loop watches: 1 → 1 → 0 CRITICAL, 4 → 3 → 1 HIGH.** Origin split: roughly 5 draft defects against 2 fix collateral, so neither stop trigger fired. **The HIGH was loop 10's own argument overreaching by one sentence.** §4.5 justified the fatal/fallback divergence partly on the unusable case being "unreachable on the managed path" — true of *this* project's manager, which launches `serve.py`, and false of `LWSM_MANAGED=1 python3 tray.py`, which the same amendment introduced nine lines further down and which §4.5's own next paragraph describes. The claim is now split into the two things that actually carry it (a manager range-checks before it sets; this project's manager launches `serve.py`) with the managed-tray route named as reachable and its stdout line as the reader. The defensibility argument for the whole port design hung on that sentence, which is why a single unqualified word rated HIGH. **Both MEDIUMs were duplication rather than error:** §5 gave INV-25's fresh interpreter a reason contradicting §7's — and §7's is the true one, since the probe patches globals later cases need unpatched — and §10 counted the case's cost as one interpreter start where it makes seven, one per `LWSM_MANAGED` value. §5 now points at §7 rather than restating; §10 counts. Also fixed: §4.1's surface comment read as though a bad value fell back to the *next source* rather than to 4322; §4.1's import enumeration said nothing about `DEFAULT_PORT` being deliberately not shared while the sentence beside it argues against exactly that shape (LOTTO-0002 §4.1 now owns the exception, and this file points at it); and §4.5 restated the resolved-port-builds-the-allowlist rule that LOTTO-0002 §4.1 had taken ownership of one loop earlier — reduced to a pointer, which is the dedup the run's own "delete N−1" rule asks for. Dismissed on evidence: a finding that CLAUDE.md still reads "sixteen breaks" and `INV-12..INV-21` — it reads twenty-two and `INV-12..INV-21 and INV-23..INV-25`, verified by grep; the lane inferred it from §12's impact list rather than checking. **Stopping here is the cap, and the tail is one deferred item, filed.** Doc grew 1,494 -> 1,510 lines (measured, `wc -l`). |
 | 10 | 2026-08-03 | 2 | 1 | 3 | 8 | 6 | Second gate loop on the LOTTO-0024 amendment. All 18 verified findings fixed; 0 unverified, 1 still deferred (the same code-side docstring count). Origin split: roughly 12 draft defects against 6 fix collateral — the healthy direction. **The CRITICAL was the two halves of the amendment failing to compose, and only a cold read of the whole document could see it.** Each half was individually correct: `serve.py` honours `$PORT`, and `LWSM_MANAGED=1` runs the tray without an icon. But the managed run goes through `Supervisor`, which read `LOTTO_PORT` only — so `PORT=8080 LWSM_MANAGED=1 python3 tray.py`, the one launch shape built *for* a process manager, silently served 4322. That is verbatim the outcome §3 declares intolerable, arriving through the feature written to prevent it. **Taken to the user as a decision rather than fixed unilaterally**, since the alternatives (document that managers must learn `LOTTO_PORT`; make the tray fatal too) trade different things away. Resolved: the tray adopts the same precedence, and diverges only on a *bad* value. Three refinements came back with that decision and are now contract: the divergence is stated **at both call sites in the code**, because a later tidy-up pass sees two implementations of one rule and unifies the wrong way; the fallback message must be a **notification, not a print**, since an autostarted tray has no terminal and a fallback nobody sees is the silent substitution the rule exists to forbid; and the reason it is safe is that a manager range-checks before it sets *and* launches `serve.py` directly, so the unusable case is unreachable under management — stated, so the reasoning survives the next reader. **Two HIGHs were this session's own collateral from loop 1.** §4.7 said detaching the child was "forbidden nowhere else in this document" three sections after loop 1 made it a rule in §4.2 — one rule stated twice, and the copies already disagreed. And §4.7's "no desktop session, therefore no browser" was a false premise: §11's own hand-verification ran a managed tray inside a live session. Re-based on "the manager decides when this runs, so there is no user request to open a page against". **The authority/presentation boundary needed narrowing rather than defending:** never calling `stop()` *is* a lifecycle decision hung off the variable, which the loop-1 wording forbade outright and `tray.py::managed()`'s docstring forbade in stronger terms still. Now stated as **authorisation**, with process lifetime named as the one non-presentation consequence and safe because it **removes** a capability rather than granting one — and the docstring says the same. Also fixed: §6's tray-availability check was unscoped, so read literally every managed run exits non-zero before starting anything (INV-25 broken by its own failure mode); §7 gave `tray_headless_when_managed`'s fresh interpreter `serve_is_headless`'s reason rather than its own (it patches globals the later cases need unpatched); §10 excluded the managed run from the readiness-poll ceiling it does incur and from the PySide6 import it does pay; the `Supervisor` surface and `port_fallback` comments still named one variable; the ten-second quit freeze was stated twice in one paragraph; and §7's "three are stated at length because the obvious edit does not go red" was false of `notify_on_202`, which does. Doc grew 1,440 -> 1,494 lines (measured, `wc -l`). |

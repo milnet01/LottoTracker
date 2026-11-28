@@ -38,6 +38,18 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The tray's Stop/Start item works after a Start, and the tray never leaves its helpers running** (LOTTO-0118)
+  After you started the server from the tray menu, the Stop item stayed
+  greyed out; it is usable again. A tray that fails during start-up now
+  stops the page server and SMS watcher with it, and a Quit clicked while
+  the server is starting stops that server too. A watcher that cannot start
+  no longer ends the tray; the tray says new tickets will not arrive. On a
+  desktop with no tray area, the message no longer blocks a shutdown.
+  A failed Fetch older results writes its cause to the log.
+- **A buy-again warning is shown once, even with two trays running** (LOTTO-0119)
+  Two copies of the tray started together each showed the same warning;
+  now only one does. A game missing from the names table is reported as a
+  game the app does not know, instead of stopping the warnings.
 - **The check before publishing now reads every commit being sent** (LOTTO-0109)
   A private detail added in one commit and removed in the next used to pass,
   because only the latest files were read. Commit messages are now checked

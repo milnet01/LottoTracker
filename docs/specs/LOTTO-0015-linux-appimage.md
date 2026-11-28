@@ -366,7 +366,8 @@ project's modules, because every path is fixed at import.
 - **INV-112** — `supervise.fetch_older()` returns `FETCH_FAILED` when the write
   raises, and `FETCH_DONE` only when it returns. Every `FETCH_MESSAGE` sentence
   is fixed text with no digit, and only `FETCH_DONE`'s contains `fetched`,
-  case-folded.
+  case-folded. A failure's cause goes to stderr, never into the sentence
+  (LOTTO-0118).
   *Test:* `tools/verify_page.py`, case `fetch_older_reports_outcome`, with stub
   writers that return and that raise.
   *Breaks when:* an exception is swallowed as success

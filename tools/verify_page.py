@@ -26,8 +26,10 @@ against, so the only way to know a case CAN fail is to break the rule it
 guards and watch it. Each break is named in the invariant's *Test:* clause.
 """
 
+import contextlib
 import datetime
 import http.client
+import io
 import json
 import os
 import re
@@ -38,6 +40,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -1766,18 +1769,28 @@ def recording(cls, label):
 
     def start(self):
         real(self)
-        report.write("{{}} {{}}\n".format(label, self.child.pid))
+        if self.child is not None:  # a watcher that could not spawn has none
+            report.write("{{}} {{}}\n".format(label, self.child.pid))
 
     cls.start = start
 
 
+# LOTTO-0118: "startup_raise" makes the first sync() raise, as an unguarded
+# table lookup once did; "no_watcher" names a watcher program that is not there.
+mode = os.environ.get("LOTTO_PROBE_MODE", "")
 recording(supervise.Supervisor, "server")
 recording(supervise.SmsWatch, "watcher")
 real_watch = supervise.SmsWatch
 supervise.SmsWatch = lambda: real_watch(
-    [sys.executable, "-c", "import time; time.sleep(120)"])
+    ["/nonexistent/lotto-watcher"] if mode == "no_watcher"
+    else [sys.executable, "-c", "import time; time.sleep(120)"])
 # None of the tray's checks may read real tickets or open a browser here.
-supervise.expiry_notices = lambda today: []
+if mode == "startup_raise":
+    def explode(today):
+        raise KeyError("a game one table does not carry")
+    supervise.expiry_notices = explode
+else:
+    supervise.expiry_notices = lambda today: []
 supervise.read_settings = lambda: {{"autostart": False, "open_on_start": False}}
 tray.dump_size = lambda: 0
 tray.QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
@@ -1900,6 +1913,276 @@ def tray_has_icon_before_show():
     need(out.returncode == 0, f"the tray icon probe died: {out.stderr.strip()[:400]}")
     got = json.loads(out.stdout.strip().splitlines()[-1])
     need(not got["icon_null"], "the tray is shown with no icon until the timer ticks")
+
+
+# ------------------------------------------- LOTTO-0118: the tray's lifecycle
+
+def _probe_env(**extra):
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "LOTTO_NO_BUILD": "1",
+           "PYTHONPATH": os.pathsep.join(
+               p for p in (USER_SITE, os.environ.get("PYTHONPATH")) if p),
+           **extra}
+    env.pop("PORT", None)
+    env.pop("LWSM_MANAGED", None)
+    return env
+
+
+# A real LottoTray over a stand-in server, driven through the Start item and
+# its worker thread; prints what the item looks like afterwards.
+TRAY_TOGGLE_PROBE = r'''
+import json, sys, time
+sys.path.insert(0, {root!r})
+from PySide6.QtWidgets import QApplication
+import supervise, tray
+
+app = QApplication([])
+tray.dump_size = lambda: 0
+supervise.expiry_notices = lambda today: []
+supervise.sms_quiet_notices = lambda today: []
+
+
+class FakeSup:
+    url = "http://127.0.0.1:65000"
+    found = None
+
+    def __init__(self, fail):
+        self.fail, self.on = fail, False
+
+    def is_running(self):
+        return self.on
+
+    def start(self):
+        if self.fail:
+            raise OSError("no such program")
+        self.on = True
+
+    def is_ready(self, timeout=10.0):
+        return self.on
+
+    def stop(self, timeout=5.0, final=False):
+        self.on = False
+
+
+out = {{}}
+for fail in (False, True):
+    t = tray.LottoTray(FakeSup(fail))
+    t.check_results_this_evening = lambda: None
+    t.note = lambda *a, **k: None
+    t.toggle()
+    deadline = time.monotonic() + 10
+    while t.busy and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    out["failed" if fail else "started"] = {{
+        "busy": t.busy, "enabled": t.act_toggle.isEnabled(),
+        "text": t.act_toggle.text()}}
+print(json.dumps(out))
+'''
+
+
+def tray_toggle_stays_usable():
+    """LOTTO-0118 — after Start from the menu, whether it worked or not, the
+    Stop/Start item is enabled again and says what it will do."""
+    temp_home()
+    out = subprocess.run(
+        [sys.executable, "-c", TRAY_TOGGLE_PROBE.format(root=ROOT)],
+        cwd=ROOT, capture_output=True, text=True, timeout=60, env=_probe_env(),
+    )
+    need(out.returncode == 0, f"the toggle probe died: {out.stderr.strip()[:400]}")
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    for run, label in (("started", "Stop server"), ("failed", "Start server")):
+        need(not got[run]["busy"], f"the {run} Start never finished")
+        need(got[run]["enabled"], f"after a {run} Start the item stays greyed out")
+        need(got[run]["text"] == label,
+             f"after a {run} Start the item reads {got[run]['text']!r}, not {label!r}")
+
+
+def _read_pids(path):
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as fh:
+        return {k: int(v) for k, v in
+                (line.split() for line in fh if line.endswith("\n"))}
+
+
+def _all_dead(pids, within=5.0):
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline and any(map(_pid_alive, pids.values())):
+        time.sleep(0.05)
+    return [k for k, pid in pids.items() if _pid_alive(pid)]
+
+
+def tray_startup_failures_reap():
+    """LOTTO-0118 — a tray that raises before its event loop runs takes its
+    children with it, and a watcher that cannot spawn does not end the tray."""
+    # The watcher alone first: a missing program is not an exception.
+    w = supervise.SmsWatch(["/nonexistent/lotto-watcher"])
+    try:
+        w.start()
+    except OSError as exc:
+        raise Fail(f"SmsWatch.start() raised for a missing program: {exc}") from None
+    need(w.died_early(timeout=0.1), "a watcher that never spawned did not read as died")
+
+    home = temp_home()
+    for mode in ("startup_raise", "no_watcher"):
+        pids_path = os.path.join(home, f"pids-{mode}")
+        proc = subprocess.Popen(
+            [sys.executable, "-c", TRAY_SIGNAL_PROBE.format(root=ROOT)],
+            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=_probe_env(LOTTO_PORT=str(supervise.free_port()),
+                           LOTTO_PROBE_PIDS=pids_path, LOTTO_PROBE_MODE=mode),
+        )
+        pids = {}
+        try:
+            if mode == "startup_raise":
+                try:
+                    proc.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    raise Fail("a tray whose first check raised never exited") from None
+                pids = _read_pids(pids_path)
+                need(len(pids) == 2, f"the children never started: {pids}")
+                need(proc.returncode != 0, "a startup that raised exited 0")
+                left = _all_dead(pids)
+                need(not left, f"a startup that raised left these running: {left}")
+            else:
+                deadline = time.monotonic() + 30
+                while "server" not in pids and time.monotonic() < deadline:
+                    need(proc.poll() is None,
+                         f"a missing watcher ended the tray ({proc.returncode})")
+                    pids = _read_pids(pids_path)
+                    time.sleep(0.05)
+                need("server" in pids, "the server never started")
+                time.sleep(4)  # past died_early()'s three seconds
+                need(proc.poll() is None,
+                     f"a missing watcher ended the tray ({proc.returncode})")
+                proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=20)
+                left = _all_dead(pids)
+                need(not left, f"SIGTERM left these running: {left}")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            for pid in pids.values():
+                if _pid_alive(pid):
+                    os.kill(pid, signal.SIGKILL)
+
+
+class _StuckChild:
+    """A child that ignores SIGTERM and SIGKILL alike: wait() always times out."""
+    pid = 0
+
+    def __init__(self):
+        self.killed = False
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        raise subprocess.TimeoutExpired("stuck", timeout or 0.0)
+
+
+def stop_never_raises_or_misses():
+    """LOTTO-0118 — stop() returns even when the child outlives kill(), and a
+    stop() that lands while start() is spawning still reaps what it spawned."""
+    for owner in (supervise.Supervisor(port=supervise.free_port()),
+                  supervise.SmsWatch(["true"])):
+        child: Any = _StuckChild()
+        owner.child = child
+        try:
+            owner.stop(timeout=0.01)
+        except subprocess.TimeoutExpired:
+            raise Fail(f"{type(owner).__name__}.stop() raised after kill()") from None
+        need(child.killed, f"{type(owner).__name__}.stop() never sent kill()")
+
+    real_popen, real_cmd = subprocess.Popen, supervise.child_command
+
+    def slow_popen(*a, **k):
+        time.sleep(0.5)  # the window a Quit can land in
+        return real_popen(*a, **k)
+
+    sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+    supervise.child_command = lambda name, *args: sleeper
+    subprocess.Popen = slow_popen
+    sup = supervise.Supervisor(port=supervise.free_port())
+    try:
+        worker = threading.Thread(target=sup.start)
+        worker.start()
+        time.sleep(0.1)
+        sup.stop()  # the tray's Quit, while the worker is inside start()
+        worker.join(10)
+        c = sup.child
+        alive = c is not None and c.poll() is None
+        if c is not None and alive:
+            c.kill()
+            c.wait()
+        need(not alive, "a stop() during start() left the new child running")
+
+        # A Quit before the worker reached start(): nothing may spawn after it.
+        late = supervise.Supervisor(port=supervise.free_port())
+        late.stop(final=True)
+        try:
+            late.start()
+        except RuntimeError:
+            pass
+        c = late.child
+        spawned = c is not None
+        if c is not None:
+            c.kill()
+            c.wait()
+        need(not spawned, "start() after the final stop() spawned a child")
+    finally:
+        subprocess.Popen, supervise.child_command = real_popen, real_cmd
+
+
+# main() on a desktop with no system tray: the probe refuses to spawn anything,
+# so reaching a child at all is a failure too.
+TRAY_NO_TRAY_PROBE = r'''
+import sys
+sys.path.insert(0, {root!r})
+import supervise, tray
+
+tray.QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: False)
+
+
+def refuse(*a, **k):
+    raise SystemExit(7)
+
+
+supervise.Supervisor = refuse
+supervise.SmsWatch = refuse
+raise SystemExit(tray.main())
+'''
+
+
+def no_tray_ends_on_signal():
+    """LOTTO-0118, LOTTO-0007 (y) — with no system tray, main() says so and
+    exits non-zero, and SIGTERM ends it while the message is showing."""
+    temp_home()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", TRAY_NO_TRAY_PROBE.format(root=ROOT)],
+        cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env=_probe_env(),
+    )
+    try:
+        time.sleep(3)
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            raise Fail("SIGTERM did not end the no-tray message") from None
+        need(proc.returncode == 1,
+             f"no system tray ended with {proc.returncode}, not 1")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
 
 
 # ------------------------------------------------- LOTTO-0019: build reporting
@@ -3708,8 +3991,13 @@ def fetch_older_reports_outcome():
 
     need(supervise.fetch_older(write=ok) == supervise.FETCH_DONE,
          "a write that returned was not reported as done")
-    need(supervise.fetch_older(write=boom) == supervise.FETCH_FAILED,
-         "a write that raised was reported as done")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        failed = supervise.fetch_older(write=boom)
+    need(failed == supervise.FETCH_FAILED, "a write that raised was reported as done")
+    # LOTTO-0118: the cause goes to the log, never into the notification.
+    need("the archive site refused" in err.getvalue(),
+         "a failed fetch left no trace of why in the log")
     msgs = supervise.FETCH_MESSAGE
     need(set(msgs) == {supervise.FETCH_DONE, supervise.FETCH_FAILED},
          f"FETCH_MESSAGE covers {sorted(msgs)}, not exactly the two outcomes")
@@ -3757,6 +4045,10 @@ CASES = [
     ("tray_headless_when_managed", "INV-25", tray_headless_when_managed),
     ("tray_signal_reaps_children", "INV-99", tray_signal_reaps_children),
     ("tray_has_icon_before_show", "0105(b)", tray_has_icon_before_show),
+    ("tray_toggle_stays_usable", "0118", tray_toggle_stays_usable),
+    ("tray_startup_failures_reap", "0118", tray_startup_failures_reap),
+    ("stop_never_raises_or_misses", "0118", stop_never_raises_or_misses),
+    ("no_tray_ends_on_signal", "0118", no_tray_ends_on_signal),
     ("post_retries_transport_failure", "INV-27", post_retries_transport_failure),
     ("build_progress_is_visible", "INV-28", build_progress_is_visible),
     ("no_comparison_is_not_no_wins", "INV-29", no_comparison_is_not_no_wins),

@@ -336,7 +336,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0118] **Fix the tray's Stop/Start item and its startup and shutdown paths.**
+- ✅ [LOTTO-0118] **Fix the tray's Stop/Start item and its startup and shutdown paths.**
   Review: Codebase
   - tray.py::_begin / sync: _begin disables act_toggle and sync never
     re-enables it; after a failed Start the new-ticket notice names a
@@ -354,11 +354,22 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: headless verifier cases for each — act_toggle enabled after a
   stub start; child reaped after a startup raise and after a timing-out
   wait; a no-tray run exits on SIGTERM within a timeout. Red, then green.
+  Done 2026-11-28. sync() re-enables the Stop/Start item; main() reaps
+  both children when it raises before app.exec(); SmsWatch.start()
+  leaves no child on a spawn failure; Supervisor start()/stop() share a
+  lock and the tray's stops pass final=True; stop() never raises after
+  kill(); fetch_older() logs its cause to stderr; the no-tray message
+  runs inside app.exec(), so SIGTERM ends it (LOTTO-0007 (y)). Checks:
+  verify_page.py cases tray_toggle_stays_usable,
+  tray_startup_failures_reap, stop_never_raises_or_misses,
+  no_tray_ends_on_signal and fetch_older_reports_outcome, each red on
+  the pre-fix code and green after; each part of the fix removed alone
+  turns a case red. LOTTO-0013 and LOTTO-0015 amended.
   **Layman:** After you start the app from its menu the Stop item stays greyed out, and a few rare start-up and shut-down problems can leave parts running.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0119] **Send each re-buy warning once, even with two trays running, and never crash on an unknown game.**
+- ✅ [LOTTO-0119] **Send each re-buy warning once, even with two trays running, and never crash on an unknown game.**
   Review: Codebase
   - tray.py::main / supervise.py::expiry_notices: no single-instance
     guard, so two trays both read expiry_warned.json before either writes
@@ -372,6 +383,12 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: two processes call expiry_notices on one state file — both warn
   (red), then one does (green); a game in one table only goes red, then
   green.
+  Done 2026-11-28. expiry_notices() runs its read, selection and write
+  under an exclusive flock on expiry_warned.json.lock; the DISPLAY_NAME
+  lookup sits inside the unknown-game guard. Checks: verify_expiry.py
+  cases two_trays_warn_once (two processes, [1, 1] notices before, one
+  after) and tables_share_games, each red on the pre-fix code and green
+  after. LOTTO-0034 amended; the pair is in .claude/code-pairs.json.
   **Layman:** Starting the app twice can show the same buy-again warning twice, and a game missing from one table can stop the warnings.
   Kind: fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
@@ -3537,6 +3554,10 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   2026-11-28: (y) is still open (reproduced headless) and is now filed
   as part of LOTTO-0118, with the tray's other startup and shutdown
   fixes.
+  2026-11-28: (y) is DONE in LOTTO-0118. The no-tray message is shown
+  inside app.exec(), so the queued quit ends it;
+  verify_page.py::no_tray_ends_on_signal was red (SIGTERM did not end
+  it) before the fix and green after.
   Source: cold-eyes-2026-08-01 loop 3.
 
 - ✅ [LOTTO-0026] **A feed-side rename of `MATCH n` scores every line as a loss.**

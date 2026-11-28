@@ -32,7 +32,8 @@ not reference-shaped at all.
 Every case that calls expiry_notices() passes a temporary state_path -
 expired_tickets_are_silent, notice_is_said_once, notice_names_nothing_else,
 state_file_is_pruned, unknown_game_is_loud, unsaved_state_pauses_warnings,
-malformed_ticket_is_named and tickets_load_from_any_directory. The isolation is that injected
+malformed_ticket_is_named, tickets_load_from_any_directory, two_trays_warn_once
+and tables_share_games. The isolation is that injected
 argument, never $XDG_CONFIG_HOME: _tmp_state() returns a path under
 tempfile.mkdtemp() and nothing here touches the environment.
 
@@ -396,6 +397,71 @@ def unknown_game_is_loud():
     return "one notice for 5 unknown tickets, and it recurs"
 
 
+# One tray's expiry_notices(), held between its read and its write until the
+# other tray has read too, or five seconds pass - which is what happens when a
+# lock keeps the other out. A fixed sleep let import jitter hide the race.
+# Prints how many notices it gave.
+RACE_PROBE = r'''
+import datetime, glob, os, sys, time
+sys.path[:0] = [{tools!r}, {root!r}]
+import supervise
+import verify_expiry as v
+
+real = supervise._read_warned
+
+
+def slow(path):
+    out = real(path)
+    open(path + ".read-%d" % os.getpid(), "w").close()
+    deadline = time.monotonic() + 5
+    while (len(glob.glob(path + ".read-*")) < 2
+           and time.monotonic() < deadline):
+        time.sleep(0.02)
+    return out
+
+
+supervise._read_warned = slow
+live = [v.ticket(start=datetime.datetime(2026, 8, 21), ndraws=2)]
+print(len(supervise.expiry_notices(v.TODAY, live, {state!r})))
+'''
+
+
+def two_trays_warn_once():
+    """LOTTO-0119: two trays checking at the same moment say a notice once."""
+    import subprocess
+    state = _tmp_state()
+    here = os.path.dirname(os.path.abspath(__file__))
+    code = RACE_PROBE.format(tools=here, root=os.path.dirname(here), state=state)
+    procs = [subprocess.Popen([sys.executable, "-c", code], text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+             for _ in range(2)]
+    counts = []
+    for p in procs:
+        out, err = p.communicate(timeout=60)
+        assert p.returncode == 0, f"a tray probe died: {err.strip()[:300]}"
+        counts.append(int(out.strip().splitlines()[-1]))
+    assert sum(counts) == 1, f"two trays gave {counts} notices for one ticket"
+    return "two concurrent trays, one notice"
+
+
+def tables_share_games():
+    """LOTTO-0119: DISPLAY_NAME names every DRAW_DAYS game, and a game in one
+    table only is reported as unknown rather than raising."""
+    assert set(expiry.DISPLAY_NAME) == set(expiry.DRAW_DAYS), (
+        f"the tables differ: {sorted(set(expiry.DISPLAY_NAME) ^ set(expiry.DRAW_DAYS))}")
+    expiry.DRAW_DAYS["newgame"] = expiry.DRAW_DAYS["powerball"]
+    state = _tmp_state()
+    try:
+        out = supervise.expiry_notices(
+            TODAY, [ticket(game="newgame", start=datetime.datetime(2026, 8, 21),
+                           ndraws=2)], state)
+    finally:
+        del expiry.DRAW_DAYS["newgame"]
+    assert out == [supervise.UNKNOWN_GAME_NOTICE], f"gave {out!r}"
+    assert supervise._read_warned(state) == [], "an unnamed game was recorded as warned"
+    return "tables agree; a game with no display name reads as unknown"
+
+
 WARN_STATE_TEXT = (
     "Re-buy warnings are paused until Lotto Tracker restarts: it could not "
     "save which tickets it has already warned you about. Check that your "
@@ -739,6 +805,8 @@ CASES = [
     ("sms_quiet_notice_is_fixed", "INV-83", sms_quiet_notice_is_fixed),
     ("phone_wording", "INV-126", phone_wording),
     ("phone_names_no_ticket", "INV-132", phone_names_no_ticket),
+    ("two_trays_warn_once", "0119", two_trays_warn_once),
+    ("tables_share_games", "0119", tables_share_games),
 ]
 
 BREAKS = {

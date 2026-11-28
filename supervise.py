@@ -13,7 +13,9 @@ Importing this module spawns nothing and mints nothing. Module scope holds the
 imports and HERE and no state.
 """
 
+import contextlib
 import datetime
+import fcntl
 import json
 import os
 import secrets
@@ -120,7 +122,10 @@ def fetch_older(write=None):
         write = backfill.write_archive
     try:
         write()
-    except Exception:  # noqa: BLE001 - any failure is reported as one outcome
+    except Exception as exc:  # noqa: BLE001 - any failure is reported as one outcome
+        # The cause goes to the log (stderr), never into the notification,
+        # whose sentence is fixed. Without it a failed fetch leaves no trace of why.
+        print(f"Fetch older results failed: {exc!r}", file=sys.stderr, flush=True)
         return FETCH_FAILED
     return FETCH_DONE
 
@@ -498,6 +503,30 @@ def _qualifies(draws_left, ref, warned):
     return 0 < draws_left <= WARN_AT and ref not in warned
 
 
+@contextlib.contextmanager
+def _warn_lock(path):
+    """An exclusive flock on a sidecar of the state file, for the read-then-write.
+
+    Two trays (a second launch, an autostart beside a hand start) both read
+    before either wrote, and both warned (LOTTO-0119). A sidecar for
+    watch_sms.lock_path()'s reason: the state file is replaced by a rename,
+    and a lock on a replaced file locks nothing. Python opens it close-on-exec,
+    so no child holds it. Where it cannot be opened, the call goes on unlocked:
+    the write beside it fails too and pauses the warnings (INV-65).
+    """
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
+        fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def expiry_notices(today, tickets=None, state_path=None):
     """Every notice owed right now, and the state write that makes it once.
 
@@ -536,7 +565,11 @@ def expiry_notices(today, tickets=None, state_path=None):
         except (OSError, ValueError):
             tickets = []
     path = state_path or expiry_state_path()
+    with _warn_lock(path):
+        return _expiry_notices(today, tickets, path)
 
+
+def _expiry_notices(today, tickets, path):
     # Pruned on every write, keyed on the ticket's own final draw rather than
     # on the write date, so the file cannot grow without bound (INV-55).
     cutoff = (today - datetime.timedelta(days=PRUNE_DAYS)).isoformat()
@@ -559,6 +592,9 @@ def expiry_notices(today, tickets=None, state_path=None):
             continue
         try:
             left = expiry.draws_left(t.game, t.start, t.ndraws, today)
+            # A game in DRAW_DAYS but not DISPLAY_NAME is the same defect from
+            # the other table, and raised in the tray's timer (LOTTO-0119).
+            name = expiry.DISPLAY_NAME[t.game]
         except (KeyError, ValueError):
             # LOTTO-0031's failure class: a rebrand makes every new ticket
             # unknown at once. Loud, but ONCE per call however many tickets
@@ -571,7 +607,7 @@ def expiry_notices(today, tickets=None, state_path=None):
         warned.add(t.ref)
         records.append({"ref": t.ref, "final": final.isoformat()})
         notices.append(
-            expiry_notice(expiry.DISPLAY_NAME[t.game], final, left)
+            expiry_notice(name, final, left)
         )
 
     if not paused and records != on_disk and not _save_or_pause(path, records):
@@ -779,11 +815,24 @@ class Supervisor:
         # and an AttributeError inside a Qt slot is the failure refresh_message's
         # .get() guards against one line further on. Only DONE consults it.
         self.found = None
+        # start() runs on a worker thread and stop() on the GUI thread. The lock
+        # makes a stop() that lands mid-spawn wait for the child and reap it;
+        # `closed`, set by the tray's final stop, refuses a start() that a
+        # worker reaches after Quit (LOTTO-0118).
+        self._lock = threading.Lock()
+        self.closed = False
 
     # -- lifecycle -----------------------------------------------------------
 
     def start(self):
-        """Spawn the child. No-op if one is already running."""
+        """Spawn the child. No-op if one is already running; RuntimeError
+        after the final stop()."""
+        with self._lock:
+            if self.closed:
+                raise RuntimeError("the tray is quitting")
+            self._spawn()
+
+    def _spawn(self):
         if self.is_running():
             return
         # Per start(), not per process: a Stop then Start is a new run and gets
@@ -853,7 +902,7 @@ class Supervisor:
                 time.sleep(0.1)
         return False
 
-    def stop(self, timeout=5.0):
+    def stop(self, timeout=5.0, final=False):
         """terminate(), then kill() after the timeout, then wait().
 
         terminate() alone is not enough: the server may be mid-build inside a
@@ -861,19 +910,15 @@ class Supervisor:
         socket read keeps the port. The wait() is what actually reaps it, and it
         is what INV-20 observes - `child` is deliberately left set afterwards so
         the case can inspect returncode.
+
+        `final=True` is the tray quitting: no later start() may spawn. Never
+        raises, so a caller's next step (the watcher's stop, the quit) still runs.
         """
-        self.token = None
-        if self.child is None:
-            return
-        if self.child.poll() is None:
-            self.child.terminate()
-            try:
-                self.child.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                self.child.kill()
-                self.child.wait(timeout=timeout)
-        else:
-            self.child.wait(timeout=timeout)
+        with self._lock:
+            if final:
+                self.closed = True
+            self.token = None
+            _reap(self.child, timeout)
 
     # -- talking to it -------------------------------------------------------
 
@@ -996,13 +1041,19 @@ class SmsWatch:
         if self.is_running():
             return
         self._stopped = False
-        self.child = subprocess.Popen(
-            self.command,
-            # For the reason Supervisor.start() gives: the dump, and the thread
-            # state beside it, are resolved relative to the working directory,
-            # and an autostarted session's cwd is not the data folder.
-            cwd=paths.DATA,
-        )
+        try:
+            self.child = subprocess.Popen(
+                self.command,
+                # For the reason Supervisor.start() gives: the dump, and the thread
+                # state beside it, are resolved relative to the working directory,
+                # and an autostarted session's cwd is not the data folder.
+                cwd=paths.DATA,
+            )
+        except OSError as exc:
+            # Not fatal: no child reads as died_early(), and the tray says
+            # new tickets will not arrive (LOTTO-0118).
+            print(f"The SMS watcher could not start: {exc}", file=sys.stderr, flush=True)
+            self.child = None
 
     def is_running(self):
         return self.child is not None and self.child.poll() is None
@@ -1037,17 +1088,28 @@ class SmsWatch:
         # its wait() on another thread, and it reads this flag once the wait
         # returns to decide whether the exit was a death or a stop.
         self._stopped = True
-        if self.child is None:
-            return
-        if self.child.poll() is None:
-            self.child.terminate()
+        _reap(self.child, timeout)
+
+
+def _reap(child, timeout):
+    """Both children's stop: terminate(), kill() after `timeout`, then wait().
+
+    Never raises. A child that outlives kill() too (stuck in the kernel) is
+    left for init to reap; raising here skipped the watcher's stop and the
+    tray's quit (LOTTO-0118)."""
+    if child is None:
+        return
+    try:
+        if child.poll() is None:
+            child.terminate()
             try:
-                self.child.wait(timeout=timeout)
+                child.wait(timeout=timeout)
+                return
             except subprocess.TimeoutExpired:
-                self.child.kill()
-                self.child.wait(timeout=timeout)
-        else:
-            self.child.wait(timeout=timeout)
+                child.kill()
+        child.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        print(f"Child {child.pid} did not exit after kill()", file=sys.stderr, flush=True)
 
 
 def free_port():
