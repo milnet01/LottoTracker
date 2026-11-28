@@ -59,10 +59,19 @@ def paying_combinations(game, plus_flag=0, pool_id=100):
                 f"no recent draw for {game} plusFlag={plus_flag}: cannot "
                 f"establish which divisions pay, so nothing can be scored"
             )
-        table = {
-            lvl["matches"].upper().strip(): lvl["winLevelName"]
-            for lvl in divisions(game, rows[0]["wagerIssue"], pool_id, plus_flag)
-        }
+        # The newest row may be a draw not yet held, whose division table is
+        # still empty, and an empty table scores the whole pool as losses
+        # (ADR-0010). The row before it has been drawn.
+        levels = []
+        for row in rows[:2]:
+            if levels := divisions(game, row["wagerIssue"], pool_id, plus_flag):
+                break
+        if not levels:
+            raise RuntimeError(
+                f"{game} plusFlag={plus_flag} pool {pool_id}: the feed's newest "
+                f"draws carry no division table, so nothing can be scored"
+            )
+        table = {lvl["matches"].upper().strip(): lvl["winLevelName"] for lvl in levels}
         # INV-26. check()'s pay gate is a string join, so a division no label
         # this project can build will ever equal is a hole that scores exactly
         # its own winners as losers and leaves every other division looking
@@ -171,6 +180,13 @@ def plain_two_pays(game, plus_flag, draw, hits, special):
     if draw["issue"] is not None or draw["date"] < PLAIN_TWO_FROM:
         return False
     table = payouts(game, plus_flag, draw["date"])
+    if not table:
+        # A page with no prize rows cannot say whether two mains paid, and
+        # False here would score them as a loss.
+        raise RuntimeError(
+            f"lotto/{plus_flag} draw {draw['date']}: its payout page carries no "
+            f"prizes, so whether two mains paid cannot be read"
+        )
     return "2" in table and "2 + Bonus" not in table
 
 
@@ -277,13 +293,22 @@ def daily_page_price(ticket, plus_flag, draw, hits, special):
     The feed's Daily table is not what a draw paid: measured 2026-10-30 it held
     one table for draws weeks apart, while the page differed per draw and equalled
     the bank's message. None means the page cannot say yet, usually because the
-    draw is too recent, and never that the prize was zero.
+    draw is too recent, and never that the prize was zero. A page carrying
+    prizes but not this match raises: it has spoken, and the feed is wrong.
     """
     try:
         table = payouts(ticket.game, plus_flag, draw["date"])
     except OSError:  # URLError and HTTPError are both OSError: the page is not there
         return None
-    return table.get(site_label(ticket.game, hits, special))
+    if not table:
+        return None
+    label = site_label(ticket.game, hits, special)
+    if label not in table:
+        raise RuntimeError(
+            f"daily/{plus_flag} draw {draw['date']}: won {label!r} but its "
+            f"results page lists prizes without that row - cannot price a known win"
+        )
+    return table[label]
 
 
 def amount(ticket, plus_flag, pool_id, draw, hits, special):
@@ -332,10 +357,12 @@ def priced(ticket, plus_flag, pool_id, draw, hits, special):
     table = payouts(ticket.game, plus_flag, draw["date"])
     if (exact := site_label(ticket.game, hits, special)) in table:
         return table[exact], False
-    # Pre-handover draws did not all share one division structure: some list a
-    # bottom tier of "2 + Bonus", others a plain "2". When the bonus-qualified
-    # label is absent, the plain match is the tier that actually paid.
-    if (plain := str(hits)) in table:
+    # Pre-handover Lotto draws did not all share one division structure: some
+    # list a bottom tier of "2 + Bonus", others a plain "2". When the
+    # bonus-qualified label is absent, the plain match is the tier that paid.
+    # Lotto only: a PowerBall page's plain row is a different, smaller division.
+    plain = str(hits)
+    if ticket.game == "lotto" and plain in table:
         return table[plain], False
     raise RuntimeError(
         f"{where}: won {exact!r} but the payout page "
@@ -585,7 +612,9 @@ def reconcile(tickets, wins, payouts):
             computed = None
         elif ref in won:
             computed = won[ref]
-        elif any(scorable(t, pf) for t in tix for pf, _ in t.pools):
+        elif any(covered(t, pf) for t in tix for pf, _ in t.pools):
+            # covered, not scorable: a ticket whose draws are all still to
+            # come was checked against nothing, so it is None (ADR-0006).
             computed = 0
         else:
             computed = None
@@ -602,7 +631,7 @@ def reconcile(tickets, wins, payouts):
             # the source prices at R0.00 is still a win, and a `0 < computed`
             # bound would drop it out of every category.
             category = "agree" if p == computed else "low" if computed < p else "high"
-        elif all(scorable(t, pf) for t in tix for pf, _ in t.pools):
+        elif all(covered(t, pf) for t in tix for pf, _ in t.pools):
             category = "unexplained"
         else:
             # An entry nothing can score MAY be what the bank paid on, so this

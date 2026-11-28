@@ -572,6 +572,62 @@ def daily_priced_from_its_page():
     return "the page answers first, the feed is marked, an empty page is not kept"
 
 
+def empty_source_is_not_a_loss():
+    """LOTTO-0117: a source that answers empty never scores a line as a loss.
+
+    Four ways, each with doubles: a Lotto payout page with no prizes asked
+    whether two mains paid; a Daily page listing prizes but not the won row; a
+    PowerBall page with only the plain row of a match the PowerBall won; and a
+    paid reference whose draws are all still to come. The first three must
+    raise, the fourth must read None, not 0 (ADR-0006).
+    """
+    real_pay, real_div = check.payouts, check.divisions
+
+    def raises(name, fn):
+        try:
+            got = fn()
+        except RuntimeError:
+            return
+        raise AssertionError(f"{name}: answered {got!r} instead of raising")
+
+    plain_era = {"date": check.PLAIN_TWO_FROM, "issue": None, "main": [], "special": 7}
+    daily_api = {"date": "2026-07-01", "issue": 9, "main": [], "special": None}
+    pb_archive = {"date": "2025-03-01", "issue": None, "main": [], "special": 9}
+    daily = _ticket(SENTINEL, "daily", ((0, 100),), start=_STUB_START,
+                    boards=[("A", [1, 2, 3, 4, 5], None)])
+    pb = _ticket(SENTINEL, "powerball", ((0, 100),), start=_STUB_START,
+                 boards=[("A", [1, 2, 3, 4, 5, 6], None)])
+    lotto = _ticket(SENTINEL, start=_STUB_START)
+    try:
+        check.payouts = lambda *a: {}
+        raises("an empty Lotto page asked about two mains",
+               lambda: check.plain_two_pays("lotto", 0, plain_era, 2, False))
+        check.payouts = lambda *a: {"4": 10.0, "2": 1.0}
+        check.divisions = lambda *a, **k: [
+            {"matches": check.api_label("daily", 3, None), "winAmount": 2000}]
+        raises("a Daily page with prizes but not the won row",
+               lambda: check.priced(daily, 0, 100, daily_api, 3, None))
+        check.payouts = lambda *a: {"4": 50.0}
+        raises("a PowerBall page with only the plain row",
+               lambda: check.priced(pb, 0, 100, pb_archive, 4, True))
+        # The converse the narrowing must keep: Lotto's plain "2" still pays.
+        check.payouts = lambda *a: {"2": 7.77}
+        got = check.priced(lotto, 0, 100, pb_archive, 2, True)
+        assert got == (7.77, False), f"Lotto's plain 2 row no longer prices: {got}"
+    finally:
+        check.payouts, check.divisions = real_pay, real_div
+    # The stub's one Lotto draw is in 2020, so a 2026 ticket is scorable and
+    # covers no draw yet.
+    future = [_ticket(SENTINEL, start="2026-07-01")]
+    r = check.reconcile(future, [], [_payout(SENTINEL, 500)])[0]
+    assert r["computed_cents"] is None, (
+        f"a reference checked against no draw reports {r['computed_cents']!r}; "
+        f"0 would say it was checked and won nothing")
+    assert r["category"] == "unscored", (
+        f"a reference checked against no draw landed in {r['category']!r}")
+    return "three empty answers raise; an unchecked reference reads None"
+
+
 CASES = [
     ("purchase_is_not_a_payout", "INV-40", purchase_is_not_a_payout),
     ("multiple_payouts_sum", "INV-41", multiple_payouts_sum),
@@ -586,6 +642,7 @@ CASES = [
     ("claim_deadline_boundary", "LOTTO-0058", claim_deadline_boundary),
     ("plain_two_row_pays", "INV-79", plain_two_row_pays),
     ("disagreements_are_named", "INV-80", disagreements_are_named),
+    ("empty_source_is_not_a_loss", "0117", empty_source_is_not_a_loss),
 ]
 
 ACTIVE_CASE = None  # set by main(); a break fires only in its own case
@@ -611,6 +668,10 @@ BREAKS = {
     "plain_two_ignores_date": "plain_two_row_pays",
     "reason_never_unnamed": "disagreements_are_named",
     "reason_moves_figure": "disagreements_are_named",
+    "empty_page_two_is_loss": "empty_source_is_not_a_loss",
+    "daily_missing_row_estimate": "empty_source_is_not_a_loss",
+    "plain_row_any_game": "empty_source_is_not_a_loss",
+    "uncovered_reads_zero": "empty_source_is_not_a_loss",
 }
 
 
@@ -655,6 +716,51 @@ def _apply_break(name):
             return False, expires                  # the far side never fires
 
         check.claim_deadline = broken_cd
+        return
+    if name in ("empty_page_two_is_loss", "daily_missing_row_estimate",
+                "plain_row_any_game", "uncovered_reads_zero"):
+        # Each restores the code before LOTTO-0117, inside its case only.
+        real_two, real_page = check.plain_two_pays, check.daily_page_price
+        real_priced, real_covered = check.priced, check.covered
+
+        def mine():
+            return ACTIVE_CASE == BREAKS[name]
+
+        def two(*a):
+            try:
+                return real_two(*a)
+            except RuntimeError:
+                if mine():
+                    return False
+                raise
+
+        def page(*a):
+            try:
+                return real_page(*a)
+            except RuntimeError:
+                if mine():
+                    return None
+                raise
+
+        def priced(t, pf, pool, d, hits, special):
+            try:
+                return real_priced(t, pf, pool, d, hits, special)
+            except RuntimeError:
+                table = check.payouts(t.game, pf, d["date"]) if d["issue"] is None else {}
+                if mine() and str(hits) in table:
+                    return table[str(hits)], False
+                raise
+
+        def covered(t, pf):
+            if mine():
+                return [None] if check.scorable(t, pf) else []
+            return real_covered(t, pf)
+
+        patch = {"empty_page_two_is_loss": ("plain_two_pays", two),
+                 "daily_missing_row_estimate": ("daily_page_price", page),
+                 "plain_row_any_game": ("priced", priced),
+                 "uncovered_reads_zero": ("covered", covered)}[name]
+        setattr(check, *patch)
         return
     if name == "daily_from_feed":
         check.daily_page_price = lambda *a: None

@@ -14,4 +14,6 @@ below is that bullet, moved verbatim.
 
 **`paying_combinations()` raises** rather than returning `{}` when a pool has
 no recent draw. An empty set would score the whole pool as losses with no
-diagnostic.
+diagnostic. For the same reason it never builds the set from an empty division
+table: a newest draw not yet held gives way to the one before it, and with no
+table in either it raises (LOTTO-0117, 2026-11-28).

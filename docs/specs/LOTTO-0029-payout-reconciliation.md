@@ -232,8 +232,10 @@ The record has five fields:
 `CLAUDE.md`'s cardinal rule at this layer, and `page.py::_money_cell()` already
 holds the same rule for `won_cents`:
 
-- **`None`** — *not checkable.* No entry of this reference could be scored, so
-  the app has no opinion. It is not a zero.
+- **`None`** — *not checkable.* No entry of this reference could be scored
+  against a draw — none is scorable, or every draw it covers is still to come
+  (`history.py::covered()` is empty) — so the app has no opinion. It is not a
+  zero.
 - **`0`** — *checked, and the total prize is zero.* Either no entry reached a
   paying division, or one did and the source itself priced that division at
   R0.00 (below). **So `computed_cents` never answers "did it win?"** —
@@ -259,8 +261,8 @@ set returns `True`.
 | 3 | `agree` | it has a winning line, and paid == computed | 61 | The bank and the app agree exactly. |
 | 4 | `low` | it has a winning line, and computed < paid | 15 | The app under-counted a reference that did win. A **pricing** question, not a matching one. |
 | 5 | `high` | it has a winning line, and computed > paid | 2 | The app over-counted. |
-| 6 | `unexplained` | no winning line, and every entry scorable | 4 | The residue of §2 consequence 3. Its own category by the user's decision. |
-| 7 | `unscored` | no winning line, and ≥1 entry not scorable | 142 | An entry nothing can score may be what the bank paid on. |
+| 6 | `unexplained` | no winning line, and every entry checked against at least one draw | 4 | The residue of §2 consequence 3. Its own category by the user's decision. |
+| 7 | `unscored` | no winning line, and ≥1 entry not scorable or covering no draw yet | 142 | An entry nothing can score may be what the bank paid on. |
 
 **Rows 3 to 5 turn on the *presence* of a winning line, never on its value.**
 `check.py::amount()` returns `0.0` for a division the source itself states as
@@ -347,7 +349,10 @@ scoring its 1,238 entries — it is not observable.
   one where every entry is scorable. *Test:*
   `tools/verify_payouts.py::unscored_is_not_unexplained` → a **synthetic** paid
   reference whose every entry is scorable and which has no winning line lands
-  in `unexplained`, and one carrying an unscorable entry lands in `unscored`.
+  in `unexplained`, and one carrying an unscorable entry lands in `unscored`;
+  `empty_source_is_not_a_loss` adds one whose draws are all to come, which
+  lands in `unscored` with `computed_cents` None (break
+  `uncovered_reads_zero`).
   The real-dump counts (4 and 142 today) are printed, never asserted — §7 says
   why. *Breaks when:*
   the two are merged, which buries four real leads under 142 references

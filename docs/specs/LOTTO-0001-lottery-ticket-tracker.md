@@ -289,7 +289,8 @@ shape above:
 - **The API pages newest-first.** `results.py::draws()` asks for
   `pageNum: 1` and returns the list verbatim, and
   `check.py::paying_combinations()` takes `rows[0]` as *the pool's most recent
-  draw* with no sort anywhere between them. Same class of assumption as the
+  draw* with no sort anywhere between them. Where that row's division table is
+  empty, a draw not yet held, it takes `rows[1]`; with neither it raises. Same class of assumption as the
   special ball — observed, not promised — and it is what makes the paying set,
   and therefore the `division` name on every win in both eras, current rather
   than arbitrary. A feed that started paging oldest-first would build the gate
@@ -676,6 +677,11 @@ in the project, not the next free number in this file.
   **A division the source *does* carry and states as zero still returns
   `0.0`**, because that is an answer rather than a gap. The invariant
   distinguishes the two, and the guard asserts both directions.
+  **The archive branch's plain-row fallback is Lotto's alone**: a PowerBall
+  page's plain `4` is a smaller division than `4 + PowerBall`, so a win whose
+  own row is missing raises. *Test:*
+  `tools/verify_payouts.py::empty_source_is_not_a_loss`, break
+  `plain_row_any_game`.
   *Breaks when:* the archive payout page changes markup so `payouts()` parses
   to `{}`, or renames the division column it keys on; the API returns an empty
   or partial division table for one draw; or a future edit "simplifies" either
@@ -709,7 +715,8 @@ in the project, not the next free number in this file.
   LOTTO-0026; the number is the next free one project-wide, not the next free
   one in this file (§5's opening paragraph).
   **The unit is the newest draw, not the pool's history**, in both halves of
-  the invariant: `paying_combinations()` reads `rows[0]` and nothing else, so
+  the invariant: `paying_combinations()` reads `rows[0]`, or `rows[1]` when
+  the newest table is empty, and nothing else, so
   the reachable set and the set being checked are the same one table. A
   division retired before that draw is outside this invariant entirely — it is
   §4.4's silent-drop case, and INV-31 below is what covers it.
@@ -720,6 +727,8 @@ in the project, not the next free number in this file.
   raise. `daily/1` has no feed, so `archive_divisions()` reads its
   divisions from its newest results page and refuses the same way
   (`archive-page divisions: 4 probes, 0 wrong`, 2026-11-02; ADR-0014).
+  An empty newest table falls back to the row before it, and none raises
+  (`undrawn-row guard: 2 probes, 0 unguarded`, 2026-11-28; ADR-0010).
   Seven is also the **ceiling**: `history.py::POOL_NAMES` holds
   seven pools, so unlike every other
   count in this document the pool count cannot grow — it can only fall, and
@@ -912,17 +921,19 @@ in the project, not the next free number in this file.
   `False` or `None`, so one forged "winnings paid" text removes a real unpaid
   win's claim deadline. A caller that skips `trusted_payouts()` breaks it too,
   and §11 records that nothing checks the callers.
-- **INV-79** — On a Lotto archive draw on or after `check.py::PLAIN_TWO_FROM` whose payout page has a plain `2` row and no `2 + Bonus` row, two main numbers win that row with or without the bonus, and the win takes Division 8's name. Any other draw keeps the current division set's rule. Measured 2026-10-30 against the bank's messages: of the Lotto draws from that date to the handover where a win is computed, all but one match one message to the cent. Added 2026-10-30 (LOTTO-0033, LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-79  plain_two_row_pays  PASS  7 match, page and era combinations`. Breaks `plain_two_never_pays`, `plain_two_ignores_page` and `plain_two_ignores_date` each redden that case alone. *Breaks when:* the row is read as a respelling, so winning lines score as losses; or the rule reaches a Bonus-row page, an earlier draw or an API-era draw, so a loss reads as a win..
+- **INV-79** — On a Lotto archive draw on or after `check.py::PLAIN_TWO_FROM` whose payout page has a plain `2` row and no `2 + Bonus` row, two main numbers win that row with or without the bonus, and the win takes Division 8's name. Any other draw keeps the current division set's rule. A page with no prizes raises (INV-22) rather than answering "did not pay". Measured 2026-10-30 against the bank's messages: of the Lotto draws from that date to the handover where a win is computed, all but one match one message to the cent. Added 2026-10-30 (LOTTO-0033, LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-79  plain_two_row_pays  PASS  7 match, page and era combinations`. Breaks `plain_two_never_pays`, `plain_two_ignores_page` and `plain_two_ignores_date` each redden that case alone; `empty_source_is_not_a_loss`, break `empty_page_two_is_loss`, holds the raise. *Breaks when:* the row is read as a respelling, so winning lines score as losses; or the rule reaches a Bonus-row page, an earlier draw or an API-era draw, so a loss reads as a win..
 
 - **INV-90** — A Daily Lotto draw with a draw number is priced from its results
   page (`backfill.py::payouts`), not the feed. Where the page cannot say yet,
   because it is not published, has no prizes or cannot be fetched, the win takes
   the feed's figure with `estimate: True`, and the page says *estimate* beside
-  it. With neither source a known win still raises (INV-22). A page with no
-  prizes is never cached. Lotto and PowerBall stay on the feed. Added 2026-11-02
+  it. With neither source a known win still raises (INV-22). A page that lists
+  prizes but not the won row raises too: it has answered, and the feed's figure
+  is not what the draw paid. A page with no prizes is never cached. Lotto and PowerBall stay on the feed. Added 2026-11-02
   (LOTTO-0084).
   *Test:* `tools/verify_payouts.py::daily_priced_from_its_page`, with break
-  `daily_from_feed`, and `tools/verify_page.py::estimate_is_said`, with break
+  `daily_from_feed`; `empty_source_is_not_a_loss`, with break
+  `daily_missing_row_estimate`; and `tools/verify_page.py::estimate_is_said`, with break
   `estimate_unmarked`.
   *Breaks when:* an unpublished page is cached empty, or a feed figure reads as
   what the draw paid.
@@ -1101,6 +1112,7 @@ is observed red under its own breaks rather than against pre-fix code:
 | `payment_follows_record` | `tools/verify_payouts.py` | local | INV-69 |
 | `unknown_sender_never_pays` | `tools/verify_senders.py` | CI | INV-77 |
 | `plain_two_row_pays` | `tools/verify_payouts.py` | local | INV-79 |
+| `empty_source_is_not_a_loss` | `tools/verify_payouts.py` | local | INV-22, INV-79, INV-90 |
 
 `tools/verify_boards.py` reads neither the dump nor the archive: its fixtures
 are synthetic and its draw record is a seeded `history._cache` (INV-67). LOTTO-0002 INV-68 adds the page's
@@ -1228,7 +1240,7 @@ the figure is a lower bound until it is re-measured.
 | §4.4 expiry / `CLAIM_DAYS` | `tools/verify_payouts.py::claim_deadline_boundary` (LOTTO-0058) — `check.claim_deadline()` a day either side of the deadline and late on it; red under `deadline_day_expired` and `deadline_never_expires` |
 | INV-31 §4.4 current-era pay gate | `check.py::retired_divisions()`, swept per live pool by `tools/verify_pools.py` with three probes driving both failure directions. Was **nothing** until 2026-08-12 (LOTTO-0023). What remains unchecked is narrower: the sample is one archive page per pool, so a division retired *within* the archive era rather than at the handover is seen only if the sampled draw carries it |
 | INV-26 §4.4 label grammar reachable | `check.py::paying_combinations()`, which raises on a division no label `api_label()` builds can equal, and `tools/verify_pools.py`, which sweeps the same rule ahead of a run plus three probes driving the raise itself. The sweep reads only the pools the dump reaches; the raise covers whatever pool a run scores, so a pool nobody holds a ticket in is checked from the moment one is. That division of labour is the design |
-| INV-22 unpriceable win raises | `tools/verify_pools.py` — four blind-lookup probes (empty and unrecognised division tables, both branches), plus the converse that a source-stated R0.00 still prices as 0.0 |
+| INV-22 unpriceable win raises | `tools/verify_pools.py` — four blind-lookup probes (empty and unrecognised division tables, both branches), plus the converse that a source-stated R0.00 still prices as 0.0; `tools/verify_payouts.py::empty_source_is_not_a_loss` for an empty or incomplete page and the Lotto-only plain-row fallback |
 | INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page` and `tools/verify_page.py::estimate_is_said` |
 | archive payout scrape | `tools/verify_pools.py` (INV-22) — an unscrapable payout page now raises instead of pricing an archive win at R0.00. What remains unchecked is narrower: a page that parses into a **wrong** table, which is well-formed and not detectably wrong from inside |
 | `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line instead of raising `KeyError` and losing the page (LOTTO-0007 (b), fixed 2026-09-28) |

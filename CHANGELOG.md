@@ -91,6 +91,13 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   failed. When the first check fails, the page now has the Refresh results
   button its notice tells you to press. A messages file holding no ticket now
   shows a notice saying so, instead of R0.00 totals.
+- **A results source that answers blank no longer turns wins into losses** (LOTTO-0117)
+  If the results feed listed a draw before it happened, its blank prize list
+  could mark every ticket in that game as a loser; the draw before it is now
+  used. A blank or incomplete prize page now stops the check with a reason
+  instead of counting the line as a loss or guessing its prize. The bank's
+  record no longer shows "checked, nothing won" for a ticket whose draws are
+  all still to come.
 
 ## [1.1.1] - 2026-11-21
 

@@ -304,7 +304,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0117] **Never score a pool as lost because a results source answered empty.**
+- ✅ [LOTTO-0117] **Never score a pool as lost because a results source answered empty.**
   Review: Codebase
   - check.py::paying_combinations: an empty division table from an
     undrawn newest feed row scores the whole pool as losses (ADR-0010 and
@@ -321,6 +321,17 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Live step: does the feed return empty winLevels for an undrawn issue.
   Check: verify_pools / verify_payouts stub probes for each — red, then
   green (raise, or the older drawn row used; computed None).
+  Done 2026-11-28. paying_combinations uses rows[1] when the newest
+  row's division table is empty and raises with neither; plain_two_pays
+  raises on a page with no prizes; daily_page_price raises on a page
+  with prizes but not the won row (INV-90: raise, not flag); priced's
+  plain-row fallback is Lotto only (0 cached PowerBall pages changed;
+  counted before narrowing); reconcile reads computed None, category
+  unscored, for a reference that covers no draw yet. Live 2026-11-28
+  14:36 SAST: the feed listed no undrawn issue in any pool. verify_pools
+  undrawn-row guard and verify_payouts::empty_source_is_not_a_loss,
+  breaks empty_page_two_is_loss, daily_missing_row_estimate,
+  plain_row_any_game, uncovered_reads_zero; red on HEAD, green after.
   **Layman:** If the results website lists a draw before it happens, or a prize page comes back blank, the app can quietly count winning tickets as losers, and this makes it stop and say so.
   Kind: fix.
   Source: review-code-2026-11-28.

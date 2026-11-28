@@ -457,6 +457,38 @@ def main(argv=()):
         f"{unguarded} unguarded"
     )
 
+    # LOTTO-0117, ADR-0010: the feed's newest row may be a draw not yet held,
+    # with an empty division table. The drawn row before it answers; with no
+    # table anywhere the pool raises. Never {} - that scores every line lost.
+    undrawn = 0
+    tables = {2: [], 1: [{"matches": "MATCH 6", "winLevelName": "DIV 1"}]}
+    try:
+        check.draws = lambda *a, **k: [
+            {"winPoolName": check.POOL_NAMES[("lotto", 0)], "plusFlag": 0, "wagerIssue": i}
+            for i in (2, 1)]
+        check.divisions = lambda _g, issue, *a, **k: tables[issue]
+        check._struct.clear()
+        try:
+            if check.paying_combinations("lotto", 0, 100) != {"MATCH 6": "DIV 1"}:
+                print("  the drawn row's divisions were not used")
+                undrawn += 1
+        except RuntimeError as e:
+            print(f"  RAISED where the drawn row answers: {e}")
+            undrawn += 1
+        tables[1] = []
+        check._struct.clear()
+        try:
+            got = check.paying_combinations("lotto", 0, 100)
+            print(f"  NO RAISE with no division table anywhere: {got!r}")
+            undrawn += 1
+        except RuntimeError:
+            pass
+    finally:
+        check.draws, check.divisions = real_draws, real_divs
+        check._struct.clear()
+    unguarded += undrawn
+    print(f"undrawn-row guard: 2 probes, {undrawn} unguarded")
+
     # ADR-0014: the same refusal for a pool whose divisions come from a page. And
     # the bypass must stay declared: a pool the feed dropped by RENAME has no rows
     # either, and it must still raise (ADR-0010) rather than read old pages.
