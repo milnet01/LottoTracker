@@ -488,6 +488,9 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   command and a staleness check; LOTTO_GATE_FETCH_CACHE is the base.
   Check: time the gate before and after; the moved cases pass with
   results._post raising; a stale recording is reported, not scored.
+  Decided by the user 2026-11-28: verify_pools' published-label drift
+  check stays live (it compares the code with the live feed, so a saved
+  answer could never see a change).
   **Layman:** Most of the pre-publish checking time is spent waiting on the results website, so tests that do not compare the two results sources will use saved answers instead.
   Kind: perf.
   Source: review-tests-2026-11-28.
@@ -786,6 +789,9 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     are frozen records and keep their path, now naming a local record.
   Check: `git ls-files docs/reviews` prints nothing; the files still
   exist on disk; verify_privacy --require-content passes.
+  Decided by the user 2026-11-28: shipped ROADMAP notes and the released
+  CHANGELOG entry that name docs/reviews/ files stay as written
+  (history); only live documents are fixed (LOTTO-0149).
   **Layman:** Old review notes are still published on GitHub, and this takes them off while keeping your local copies.
   Kind: doc-fix.
   Source: user-request-2026-11-28.
