@@ -38,6 +38,28 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A win whose claim date has passed is no longer offered** (LOTTO-0122)
+  Claim deadlines were worked out when results were last fetched, so a page
+  left running for days still listed a lapsed win under Not yet paid, and
+  Accept took it. They are now worked out each time the page loads, and Accept
+  refuses a win whose date has passed.
+- **Every colour theme's faint, highlighted and warning text is readable** (LOTTO-0123)
+  In seven themes some of that text fell below the 4.5:1 contrast that
+  readable text needs, mostly on the shaded panels and notice boxes. Those
+  colours are a shade stronger now. The Solarized themes' highlight colour is
+  no longer exactly Solarized's own.
+- **The local server's unusual answers carry its usual protections** (LOTTO-0124)
+  A very long address, too many headers or an unknown request type got an
+  answer without the server's anti-framing and no-caching headers; they now
+  carry them. A body length written as `+5`, or a body sent in pieces, is
+  refused or ends the connection instead of being misread. The page's
+  typeface is used only when it is a real font file.
+- **The page stops checking for progress after an error** (LOTTO-0125)
+  A refused progress check, such as the phone's after its sign-in cookie is
+  gone, was read as "still working" and repeated forever. The page now stops
+  and asks you to reload. A win with no recorded date shows "not recorded"
+  instead of "None", and a missing claim date is said in words instead of as
+  the year 9999.
 - **Stopping KDE Connect on purpose keeps it stopped for a minute** (LOTTO-0120)
   The message reader used to start KDE Connect again five seconds after you
   stopped it; it now waits a minute, as designed. It also ignores messages

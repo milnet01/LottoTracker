@@ -192,7 +192,9 @@ only those two keys:
 - **INV-118** — `POST /accept` writes only a key naming a current win:
   accepting needs a win under *Not yet paid*, undoing needs a key in the store.
   Any other request is 409 or 400 and leaves the store's bytes unchanged. The
-  route meets every rule LOTTO-0014 sets for `POST /settings`.
+  route meets every rule LOTTO-0014 sets for `POST /settings`. Whether a win
+  is under *Not yet paid* is judged on the day of the request, not of the
+  build (LOTTO-0002 INV-135).
   *Test:* `tools/verify_page.py`, case `accept_route_guards`, over
   `serve_on()` with a stub builder serving a fixture model: an accept and an
   undo of a real win are 200; an accept of a paid win, an accept of a key

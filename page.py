@@ -13,6 +13,7 @@ cell, a dash, a zero, or an absence from the table.
 
 import html
 import json
+import re
 from datetime import date
 
 TITLE = "Lotto Tracker"  # constant: INV-21 forbids ticket data in the title
@@ -40,6 +41,10 @@ POOL_NAMES = {
     ("daily", 0): "Daily Lotto",
     ("daily", 1): "Daily Lotto Plus",
 }
+
+
+# The one shape of typeface address render() puts in the stylesheet.
+FONT_ADDRESS = re.compile(r"data:font/woff2;base64,[A-Za-z0-9+/]+=*")
 
 
 def _pool_name(game, plus_flag):
@@ -182,9 +187,10 @@ def _long_date(iso):
 def _date_cell(iso, after="", cls=""):
     """A date for a person, with the form that sorts in data-sort (INV-100). The
     script orders on the attribute, so the words can change freely."""
-    attr = f' class="{cls}"' if cls else ""
     if not iso:
-        return f"<td{attr}>{_e(iso)}{after}</td>"
+        # In words, as _bought_cell() says it: str(None) printed "None".
+        return f'<td class="{" ".join(filter(None, ("notcheckable", cls)))}">not recorded{after}</td>'
+    attr = f' class="{cls}"' if cls else ""
     return f'<td{attr} data-sort="{_e(iso)}">{_e(_long_date(iso))}{after}</td>'
 
 
@@ -800,7 +806,7 @@ def _outstanding_section(model):
                 + _game_cell(e["game"], e["plus_flag"])
                 + _boards_cell(e.get("boards"))
                 + (
-                    f"<td>{e['draws_remaining']}</td>"
+                    f"<td>{_e(e['draws_remaining'])}</td>"
                     if remaining_col
                     else f'<td class="notcheckable wrap">{_e(e.get("reason") or "not checkable")}</td>'
                 )
@@ -984,10 +990,15 @@ def _glance_wins(model):
                  else "No unexpired win is waiting on the bank.")
         said = f"{first} This counts only the entries that could be checked."
     else:
-        soonest = min(w.get("expires") or "9999" for w in waiting)
+        # A win with no claim date is counted in words, never sorted last
+        # under a made-up year: "9999" reached the page as a deadline.
+        dated = [w["expires"] for w in waiting if w.get("expires")]
+        undated = len(waiting) - len(dated)
         said = (
-            f"<strong>{_count(len(waiting), 'win', 'wins')}</strong> waiting on "
-            f"the bank. The first claim deadline is {_e(_long_date(soonest))}."
+            f"<strong>{_count(len(waiting), 'win', 'wins')}</strong> waiting on the bank."
+            + (f" The first claim deadline is {_e(_long_date(min(dated)))}." if dated else "")
+            + (f" {_count(undated, 'win has', 'wins have')} no known claim deadline."
+               if undated else "")
         )
     return _fold("prizes", "Prizes", "", f'<p>{said}</p>{_go("wins", "See your wins")}',
                  "glance", "h3")
@@ -1276,7 +1287,10 @@ def _settings_section(model):
 # (INV-62), not trusted.
 #
 # The named palettes take their background, foreground and accent hexes from the
-# published palettes they are named after. The two NOTICE surfaces are derived
+# published palettes they are named after, except where a published hex fails
+# INV-62's floor on one of the theme's surfaces: that colour is moved toward
+# white (dark themes) or black (light ones) by the least step that clears it
+# (LOTTO-0123), so Solarized's accent is not the published one. The two NOTICE surfaces are derived
 # tints in every theme, not palette members: no palette publishes a "warning
 # background", and inventing one is honest where claiming provenance would not
 # be.
@@ -1316,12 +1330,12 @@ THEMES = [
         "warn-bg": "#3b3a2c", "bad": "#ff5555", "bad-bg": "#40282c",
         "on": "#50fa7b"}),
     ("gruvbox", "Gruvbox", {
-        "bg": "#282828", "fg": "#ebdbb2", "dim": "#a89984", "line": "#504945",
+        "bg": "#282828", "fg": "#ebdbb2", "dim": "#b0a28f", "line": "#504945",
         "panel": "#3c3836", "accent": "#d79921", "warn": "#fabd2f",
         "warn-bg": "#3c3423", "bad": "#fb4934", "bad-bg": "#3f2723",
         "on": "#98971a"}),
     ("tokyo", "Tokyo Night", {
-        "bg": "#1a1b26", "fg": "#c0caf5", "dim": "#7f88ad", "line": "#2f334d",
+        "bg": "#1a1b26", "fg": "#c0caf5", "dim": "#8992b4", "line": "#2f334d",
         "panel": "#24283b", "accent": "#7aa2f7", "warn": "#e0af68",
         "warn-bg": "#2e2a20", "bad": "#f7768e", "bad-bg": "#33222a",
         "on": "#9ece6a"}),
@@ -1336,23 +1350,23 @@ THEMES = [
         "warn-bg": "#3a3722", "bad": "#f92672", "bad-bg": "#3b2029",
         "on": "#a6e22e"}),
     ("solarized-dark", "Solarized Dark", {
-        "bg": "#002b36", "fg": "#93a1a1", "dim": "#7d9497", "line": "#073642",
-        "panel": "#073642", "accent": "#268bd2", "warn": "#b58900",
+        "bg": "#002b36", "fg": "#93a1a1", "dim": "#899ea0", "line": "#073642",
+        "panel": "#073642", "accent": "#4fa1db", "warn": "#bc951a",
         "warn-bg": "#1d3320", "bad": "#dc322f", "bad-bg": "#33221f",
         "on": "#859900"}),
     ("light", "Light", {
         "bg": "#fafafa", "fg": "#1a1a1a", "dim": "#555555", "line": "#e0e0e0",
-        "panel": "#f0f0f0", "accent": "#b26a00", "warn": "#8a5a00",
+        "panel": "#f0f0f0", "accent": "#9b5c00", "warn": "#8a5a00",
         "warn-bg": "#fff8e1", "bad": "#c0392b", "bad-bg": "#fdecea",
         "on": "#2d7a2d"}),
     ("solarized-light", "Solarized Light", {
-        "bg": "#fdf6e3", "fg": "#3f5b62", "dim": "#586e75", "line": "#eee8d5",
-        "panel": "#eee8d5", "accent": "#268bd2", "warn": "#8a6600",
+        "bg": "#fdf6e3", "fg": "#3f5b62", "dim": "#546a70", "line": "#eee8d5",
+        "panel": "#eee8d5", "accent": "#1d6ba2", "warn": "#836100",
         "warn-bg": "#f6efd4", "bad": "#dc322f", "bad-bg": "#f7e5df",
         "on": "#657b00"}),
     ("sepia", "Sepia", {
         "bg": "#f4ecd8", "fg": "#3b3228", "dim": "#6d5d49", "line": "#ddd0b4",
-        "panel": "#eae0c8", "accent": "#a06a2c", "warn": "#8a5a00",
+        "panel": "#eae0c8", "accent": "#855825", "warn": "#875800",
         "warn-bg": "#f0e2bd", "bad": "#a3402f", "bad-bg": "#f0dcd4",
         "on": "#5f7d3c"}),
 ]
@@ -1956,6 +1970,11 @@ function poll(){
   // mechanical checks this because it is browser-side.
   if(x.status===0||x.status>=500){say("The tracker is no longer running - "+
     "the connection was lost. Nothing below is being updated.");return}
+  // Any other answer that is not 200 - a 403 once the phone's cookie is gone,
+  // a 421 after the address changed - is not "still building". Read as an
+  // empty body it re-armed the poll forever (LOTTO-0125).
+  if(x.status!==200){say("The tracker refused the progress check - reload "+
+    "the page to try again.");return}
   var s={};try{s=JSON.parse(x.responseText)}catch(e){}
   if(s.building){var p=document.getElementById("progress");
                  if(p)p.textContent=s.requests+(s.requests===1?" lookup":" lookups")+" so far.";
@@ -2023,11 +2042,14 @@ def render(model, token):
     logo = f'<img src="{_e(icon)}" alt="">' if icon else ""
     # The same arrangement for the typeface (INV-96). Without it the stack in
     # BASE_CSS falls through to the system's own font and nothing else changes.
+    # Only a woff2 data: address, whose characters cannot end the url() or
+    # the rule. HTML escaping is no guard inside <style>, which decodes no
+    # entities (LOTTO-0124).
     font = model.get("font")
     face = (
         '@font-face{font-family:"Atkinson Hyperlegible Next";font-weight:200 800;'
-        f'font-display:swap;src:url({_e(font)}) format("woff2")}}'
-        if font else ""
+        f'font-display:swap;src:url({font}) format("woff2")}}'
+        if isinstance(font, str) and FONT_ADDRESS.fullmatch(font) else ""
     )
     head = (
         f"<title>{TITLE}</title>"
@@ -2115,8 +2137,8 @@ def render(model, token):
                 if built
                 else "No successful build yet."
             )
-            + " Expiry is computed at build time, so a prize marked as expiring "
-            "today may already have lapsed.</footer>"
+            + " Claim deadlines are worked out when this page loads, so reload it "
+            "if it has been open since an earlier day.</footer>"
         )
     script = JS % (
         _js(token),

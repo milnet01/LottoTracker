@@ -261,6 +261,14 @@ def serve_on(builder, token="tok", **kw):
         real_tok = handler._token_ok
         handler._token_ok = lambda self: (
             real_tok(self) or self._matches(self._cookie_token()))
+    if broken("stdlib_error_bare"):
+        # RED-TEST for LOTTO-0124: the stdlib's own error page, no headers.
+        handler.send_error = serve.BaseHTTPRequestHandler.send_error
+    if broken("transfer_encoding_ignored"):
+        # RED-TEST for LOTTO-0124: only a Content-Length marks an unread body.
+        handler._unread_body = lambda self: (
+            self.headers.get("Content-Length") not in (None, "", "0")
+            and not self._body_read)
     if broken("reflect_path"):
         # RED-TEST for INV-14: reflect self.path RAW. No X-Injected header
         # results, which is why the case asserts the whole header name set.
@@ -2756,6 +2764,12 @@ def theme_is_dark_and_readable():
             page.BASE_CSS = page.BASE_CSS.replace(
                 "background:#4a5568;color:#fff;", "background:#4a5568;", 1)
             page.CSS = page._themes_css() + page.BASE_CSS
+        if broken("faint_text_on_panel"):
+            # Gruvbox's dim before LOTTO-0123: 4.5:1 on the page, 4.17:1 on a panel.
+            page.THEMES = [
+                (tid, label, dict(c, dim="#a89984") if tid == "gruvbox" else c)
+                for tid, label, c in page.THEMES
+            ]
         if broken("theme_unreadable_palette"):
             page.THEMES = [
                 (tid, label, dict(c, dim=c["bg"]) if tid == "nord" else c)
@@ -2783,14 +2797,20 @@ def theme_is_dark_and_readable():
              "paint would use whatever the browser chooses")
 
         # 3. Text stays readable in every theme. `bad` is a border colour and
-        #    takes the non-text floor; the other three are read as words.
+        #    takes the non-text floor. The four text colours are read as words
+        #    on every surface the stylesheet puts them on - the page, a panel
+        #    (cards, hovered rows, the Overview) and both notice tints - not on
+        #    the page alone, which passed six themes with faint text (LOTTO-0123).
         for tid, _label, colours in page.THEMES:
-            for role, floor in (("fg", 4.5), ("dim", 4.5),
-                                ("warn", 4.5), ("bad", 3.0)):
-                got = _contrast(colours["bg"], colours[role])
-                need(got >= floor,
-                     f"theme {tid!r}: --{role} {colours[role]} on "
-                     f"{colours['bg']} is {got:.2f}:1, below {floor}:1")
+            got = _contrast(colours["bg"], colours["bad"])
+            need(got >= 3.0, f"theme {tid!r}: --bad {colours['bad']} on "
+                 f"{colours['bg']} is {got:.2f}:1, below 3:1")
+            for role in ("fg", "dim", "accent", "warn"):
+                for surface in ("bg", "panel", "warn-bg", "bad-bg"):
+                    got = _contrast(colours[surface], colours[role])
+                    need(got >= 4.5,
+                         f"theme {tid!r}: --{role} {colours[role]} on --{surface} "
+                         f"{colours[surface]} is {got:.2f}:1, below 4.5:1")
 
         # 4. Every ball states its own colours, so no theme decides whether a
         #    number is visible.
@@ -3370,6 +3390,10 @@ def accept_route_guards():
     def stored():
         return open(store, "rb").read() if os.path.exists(store) else None
 
+    # GET / and POST /accept judge deadlines on the day served (INV-135), so a
+    # fixed day keeps the fixture's waiting wins waiting after their 2027 dates.
+    real_today = clock.today
+    clock.today = lambda: datetime.date(2026, 8, 1)
     try:
         need(serve.refresh(state, stub), "the opening refresh was declined")
         need(state.wait_idle(5), "the opening build did not finish")
@@ -3466,6 +3490,7 @@ def accept_route_guards():
                 os.chmod(store, 0o600)
             need(stored() == content.encode(), f"{label}: POST /accept rewrote it")
     finally:
+        clock.today = real_today
         srv.shutdown()
 
 
@@ -4025,6 +4050,174 @@ def division_gap_shown():
              f"division_gaps={empty!r} still rendered a notice")
 
 
+def deadline_judged_when_served():
+    """INV-135 — a win's claim deadline is judged when the page is served and
+    when POST /accept runs, never only when the model was built (LOTTO-0122).
+
+    The model says six days are left, as a build on 2027-06-25 would. The
+    served page is asked on the last claim day, then the day after."""
+    temp_home()
+    base = fixture_model()["wins"][0]
+    win = dict(base, line="A", payment="unpaid", date="2026-07-01",
+               expires="2027-07-01", expired=False, expires_in_days=6)
+    stub = Stub(fixture_model(wins=[win]))
+    srv, state, port, _t = serve_on(stub)
+    host = f"127.0.0.1:{port}"
+    real_today = clock.today
+    try:
+        need(serve.refresh(state, stub), "the opening refresh was declined")
+        need(state.wait_idle(5), "the opening build did not finish")
+        clock.today = lambda: datetime.date(2027, 7, 1)
+        html = req(port, "GET", "/", host=host)[2].decode()
+        need(has_win(fold_of(html, "wins"), "2026-07-01"),
+             "on its last claim day the win is not under Not yet paid")
+        clock.today = lambda: datetime.date(2027, 7, 2)
+        html = req(port, "GET", "/", host=host)[2].decode()
+        need(not has_win(fold_of(html, "wins"), "2026-07-01"),
+             "a win whose claim date passed after the build is still under Not yet paid")
+        st, _h, _d = req(port, "POST", "/accept", host=host,
+                         headers={"X-Lotto-Token": "tok"},
+                         body={"win": accept_key(win), "accepted": True})
+        need(st == 409, f"POST /accept took a lapsed win: expected 409, got {st}")
+        need(not os.path.exists(serve.ACCEPTED), "POST /accept stored a lapsed win")
+    finally:
+        clock.today = real_today
+        srv.shutdown()
+
+
+def raw_exchange(port, data):
+    """Send raw bytes; -> (status, headers, bytes after the first response,
+    closed). For what http.client will not send, or reads past: a request line
+    over the stdlib's limit, a hundred and one headers, a chunked body. The
+    server is given nothing it will not read, so its close carries no reset."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=3)
+    buf, closed = b"", False
+    try:
+        s.sendall(data)
+        while True:
+            try:
+                chunk = s.recv(65536)
+            except socket.timeout:
+                break
+            if not chunk:
+                closed = True
+                break
+            buf += chunk
+    finally:
+        s.close()
+    head, _sep, rest = buf.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    if not lines[0].startswith("HTTP/"):
+        raise Fail(f"no HTTP response, got {buf[:60]!r}")
+    hdrs = dict(line.split(": ", 1) for line in lines[1:] if ": " in line)
+    length = int(hdrs.get("Content-Length", "0"))
+    return int(lines[0].split()[1]), hdrs, rest[length:], closed
+
+
+def stdlib_errors_carry_headers():
+    """INV-12, INV-21 — the refusals BaseHTTPRequestHandler answers itself,
+    before any route runs, carry the three security headers and close
+    (LOTTO-0124). Its own send_error() emitted none of them."""
+    temp_home()
+    srv, _state, port, _t = serve_on(Stub())
+    host = f"Host: 127.0.0.1:{port}\r\n".encode()
+    try:
+        for label, data, want in (
+            ("a request line over 64 KiB", b"GET /" + b"a" * (65537 - 5), 414),
+            ("a hundred and one headers",
+             b"GET / HTTP/1.1\r\n" + host + b"".join(
+                 b"X-N%d: 1\r\n" % i for i in range(100)), 431),
+            ("a method nothing handles", b"FOO / HTTP/1.1\r\n" + host + b"\r\n", 501),
+        ):
+            st, hdrs, extra, closed = raw_exchange(port, data)
+            need(st == want, f"{label}: expected {want}, got {st}")
+            check_headers(hdrs, f"{label} ({st})")
+            need(not extra and closed, f"{label}: the connection was not closed")
+    finally:
+        srv.shutdown()
+
+
+def request_framing_strict():
+    """LOTTO-0014 §4.1 — a Content-Length that is not plain digits is 400, and
+    a body sent with Transfer-Encoding is refused or the connection closed,
+    never left on a kept-alive socket to be read as the next request
+    (LOTTO-0124)."""
+    temp_home()
+    stub = Stub()
+    srv, state, port, _t = serve_on(stub)
+    host = f"Host: 127.0.0.1:{port}\r\nX-Lotto-Token: tok\r\n".encode()
+    try:
+        state.wait_idle(5)
+        for raw in (b"+5", b"1_0"):
+            body = b"{}" + b" " * (int(raw.replace(b"_", b"")) - 2)
+            st, _h, _x, _c = raw_exchange(
+                port, b"POST /settings HTTP/1.1\r\n" + host
+                + b"Content-Length: " + raw + b"\r\n\r\n" + body)
+            need(st == 400, f"Content-Length {raw.decode()!r}: expected 400, got {st}")
+        st, _h, _x, _c = raw_exchange(
+            port, b"POST /settings HTTP/1.1\r\n" + host
+            + b"Content-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n")
+        need(st == 400, f"a chunked body on /settings: expected 400, got {st}")
+        st, _h, extra, closed = raw_exchange(
+            port, b"POST /refresh HTTP/1.1\r\n" + host
+            + b"Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n")
+        need(st in (202, 409), f"a chunked POST /refresh: got {st}")
+        need(not extra and closed,
+             "a chunked POST /refresh left its body on the socket: the server "
+             f"answered it as a second request ({extra[:30]!r})")
+        state.wait_idle(5)
+    finally:
+        srv.shutdown()
+
+
+class _Shown(int):
+    """An int that prints as markup. The model's counts are ints, so only a
+    value like this can show whether the renderer escapes them."""
+
+    def __str__(self):
+        return "<i>9</i>"
+
+
+def page_values_escaped():
+    """LOTTO-0124 — the typeface reaches the stylesheet only as a woff2 data:
+    address, and a ticket's count of draws to come is escaped."""
+    hostile = 'data:font/woff2;base64,QUJD) format("woff2")}body{display:none}/*'
+    html = render_pure(fixture_model(font=hostile))
+    need("body{display:none}" not in html,
+         "a font value carrying ) and } rewrote the page's stylesheet")
+    need("@font-face" in render_pure(fixture_model(font="data:font/woff2;base64,QUJD")),
+         "a well-formed font address was refused")
+    entry = dict(fixture_model()["entries"][0], draws_remaining=_Shown(9))
+    html = render_pure(fixture_model(entries=[entry]))
+    need("<i>9</i>" not in html, "draws_remaining reached the page unescaped")
+
+
+def missing_dates_in_words():
+    """LOTTO-0125 — a win with no draw date or no claim date says so in words:
+    never the string None, and never the placeholder year 9999."""
+    base = fixture_model()["wins"][0]
+    win = dict(base, payment="unpaid", date=None, expires=None, expires_in_days=None)
+    html = render_pure(fixture_model(wins=[win]))
+    # A cell holding only None, which is what str(None) printed. Not the bare
+    # word: "None yet" is the Paid by the bank fold's own wording.
+    need(not re.search(r"<td[^>]*>\s*None", html), "a missing date is printed as None")
+    shown = re.sub(r"<script.*?</script>|<style.*?</style>|<[^>]+>", " ", html, flags=re.S)
+    need("9999" not in shown, "a missing claim date reads as the year 9999")
+    need("no known claim deadline" in fold_of(html, "prizes"),
+         "the Overview does not say the waiting win has no known claim deadline")
+
+
+def status_poll_stops_on_error():
+    """LOTTO-0125 — the page's /status poll stops on any answer but 200. Read,
+    not run: nothing in this suite runs the page's script. A 403 (the phone's
+    cookie gone) or a 421 used to read as still building and re-arm forever."""
+    js = page.JS.split("function poll(){", 1)[-1].split("x.send();", 1)[0]
+    stop = js.find("x.status!==200")
+    need(stop != -1, "the poll does not stop on a non-200 answer")
+    need(stop < js.find("JSON.parse"), "the poll reads the body before the status")
+    need("return" in js[stop:js.find("JSON.parse")], "the non-200 branch does not return")
+
+
 CASES = [
     ("host_allowlist", "INV-12", host_allowlist),
     ("token_required", "INV-13", token_required),
@@ -4086,6 +4279,12 @@ CASES = [
     ("no_archive_points_at_menu", "INV-111", no_archive_points_at_menu),
     ("android_page_wording", "INV-127", android_page_wording),
     ("fetch_older_reports_outcome", "INV-112", fetch_older_reports_outcome),
+    ("deadline_judged_when_served", "INV-135", deadline_judged_when_served),
+    ("stdlib_errors_carry_headers", "INV-12", stdlib_errors_carry_headers),
+    ("request_framing_strict", "0124", request_framing_strict),
+    ("page_values_escaped", "0124", page_values_escaped),
+    ("missing_dates_in_words", "0125", missing_dates_in_words),
+    ("status_poll_stops_on_error", "0125", status_poll_stops_on_error),
 ]
 
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
@@ -4194,6 +4393,14 @@ BREAKS = {
     "archive_notice_hides_tickets": "no_archive_points_at_menu",
     "fetch_failure_is_done": "fetch_older_reports_outcome",
     "fetch_message_counts": "fetch_older_reports_outcome",
+    "deadline_frozen_at_build": "deadline_judged_when_served",
+    "faint_text_on_panel": "theme_is_dark_and_readable",
+    "stdlib_error_bare": "stdlib_errors_carry_headers",
+    "lenient_content_length": "request_framing_strict",
+    "transfer_encoding_ignored": "request_framing_strict",
+    "font_unchecked": "page_values_escaped",
+    "missing_date_as_none": "missing_dates_in_words",
+    "poll_rearms_on_error": "status_poll_stops_on_error",
 }
 
 
@@ -4453,6 +4660,23 @@ def apply_render_breaks():
         supervise.FETCH_MESSAGE = dict(
             supervise.FETCH_MESSAGE,
             **{supervise.FETCH_DONE: "Older results fetched: 1234 draws."})
+    if broken("deadline_frozen_at_build"):
+        serve.current_wins = lambda wins, today: wins
+    if broken("lenient_content_length"):
+        def lenient(raw):
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                return None
+        serve.declared_length = lenient
+    if broken("font_unchecked"):
+        page.FONT_ADDRESS = re.compile(r".*", re.S)
+    if broken("missing_date_as_none"):
+        real_date_cell = page._date_cell
+        page._date_cell = lambda iso, after="", cls="": (
+            f"<td>{page._e(iso)}{after}</td>" if not iso else real_date_cell(iso, after, cls))
+    if broken("poll_rearms_on_error"):
+        page.JS = page.JS.replace("if(x.status!==200)", "if(false)")
     if broken("url_pushstate"):
         page.JS = page.JS.replace(
             'if(%s)poll();', 'history.pushState({},"","?game=lotto");if(%s)poll();'

@@ -25,6 +25,8 @@ findings were folded into the build. INV-68
 failing under its own breaks.
 **Amended 2026-11-18** for LOTTO-0104: §4.1, §4.3, §4.5, INV-63, INV-70,
 INV-87, INV-89, INV-96, INV-115, §11, §13. Shipped in 1.0.0.
+**Amended 2026-12-04** for LOTTO-0122, LOTTO-0123 and LOTTO-0125: §4.1, INV-62,
+INV-135, §6, §7, §11.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
 **Amended 2026-11-02** for LOTTO-0093: INV-100, §7, §11.
@@ -179,7 +181,9 @@ happen in `serve.py`'s builder, not in the renderer.
 {
   "wins":   [ {...check.py win dict, MINUS its rands "amount"...,
                "amount_cents": int,
-               "expires_in_days": int,      # negative for an already-expired win
+               "expires_in_days": int,      # negative for an already-expired win;
+                                            # GET / and POST /accept re-judge it
+                                            # and "expired" on the day (INV-135)
                "payment": str,              # check.payment_status(), LOTTO-0001 §4.4
                "ref_paid_cents": int|None,  # what the bank paid on this REFERENCE
                "ref_computed_cents": int|None} ],  # what the app computed for it
@@ -1082,14 +1086,16 @@ them unqualified.
   the default living on `:root` is what makes dark the no-JavaScript state
   rather than a preference someone has to set, and the contrast floors are what
   stop a palette being adopted for its looks and leaving text unreadable. Body,
-  secondary and not-checkable text each clear 4.5:1 against their own
-  background; a ball clears 4.5:1 against its number; `--bad` is a border
+  secondary, accent and warning text each clear 4.5:1 against every surface
+  the stylesheet draws them on: the page, a panel and both notice tints; a ball clears 4.5:1 against its number; `--bad` is a border
   colour and takes the 3:1 non-text floor.
   *Test:* `tools/verify_page.py`, case `theme_is_dark_and_readable`.
   Red-tested by `--break theme_default_light` (a light `:root`),
   `--break ball_without_colour` (the disc keeps its background and the number
-  inherits the theme foreground) and `--break theme_unreadable_palette` (one
-  theme's secondary text set to its own background). **Writing the case found a
+  inherits the theme foreground) , `--break theme_unreadable_palette` (one
+  theme's secondary text set to its own background) and
+  `--break faint_text_on_panel` (Gruvbox's secondary text as it was before
+  LOTTO-0123: readable on the page, 4.17:1 on a panel). **Writing the case found a
   defect in the case rather than in the code**, the third time this flag has
   done that: the option scrape was unscoped and collected the game, pool and
   period filters as well as the themes — so it failed wrongly *and* would have
@@ -1498,6 +1504,15 @@ them unqualified.
   click does runs in the browser and no case runs it.**
   *Breaks when:* a new section is written without `_fold()`, or a notice moves
   into a fold.
+- **INV-135** — A win's `expired` and `expires_in_days` are judged on the day
+  the page is served, and again when `POST /accept` runs, never only when the
+  model was built. A win is claimable through its `expires` date and expired
+  from the day after, as `check.claim_deadline()` rules. Added 2026-12-04
+  (LOTTO-0122).
+  *Test:* `tools/verify_page.py`, case `deadline_judged_when_served`: a model
+  built with six days left, served on the last claim day and on the day after.
+  Break `deadline_frozen_at_build`.
+  *Breaks when:* `serve.current_wins()` is dropped from `do_GET` or `_accept`.
 
 ## 6. Failure modes
 
@@ -1586,17 +1601,19 @@ failure, whatever produced it.
 - **`~/.config/autostart/` does not exist.** §4.7 states the rule; a write
   failure returns 500 — bodiless, per LOTTO-0014 §4.1 — and leaves the switch
   showing its true state, not the requested one.
-- **A prize expires while the page is open.** Expiry is computed against
-  `clock.today()` (the SAST date, LOTTO-0066) at model-build time — day granularity, which is what
-  makes "anything expiring today" coherent — so an open page can show a prize that
-  has since lapsed — observed during this session, where the claimable line
-  count and total both moved between two runs a few hours apart as a win
-  crossed the 365-day boundary. (No amount or date is given for it: a single
+- **A prize expires while the page is open.** Expiry is judged against
+  `clock.today()` (the SAST date, LOTTO-0066) each time the page is served and
+  each time `POST /accept` runs (INV-135) — day granularity, which is what
+  makes "anything expiring today" coherent. A page left open across midnight
+  still shows the day it loaded until it is reloaded, and its Accept button is
+  then refused with 409. The claimable line
+  count and total move as a win crosses the 365-day boundary — observed when
+  they changed between two runs a few hours apart. (No amount or date is given for it: a single
   win's amount and its draw date identify one real ticket, which CLAUDE.md's
   privacy rule forbids in a public repo, and `tools/verify_privacy.py` cannot
   catch it because it compares against the dump's text rather than against what
-  the text implies.) The page therefore stamps the build time and marks
-  anything expiring today, rather than implying the figure is live.
+  the text implies.) The page therefore marks anything expiring today, and its
+  footer says to reload a page open since an earlier day.
 - **No payout SMS parses** — the bank's wording moved, or the dump holds none.
   `check.reconcile()` returns no records (LOTTO-0029 INV-47), every win reads
   *payment unknown*, and section 1 lists every unexpired win with its deadline.
@@ -1646,6 +1663,10 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `paid_wins_shown` | INV-94 |
 | `bank_record_shown` | INV-104 |
 | `games_by_their_names` | INV-95 |
+| `deadline_judged_when_served` | INV-135 |
+| `page_values_escaped` | INV-96's typeface address; §4.5's escaping |
+| `missing_dates_in_words` | §4.5, a win missing a date |
+| `status_poll_stops_on_error` | §6, a refused `/status` |
 
 **Added 2026-10-15.** INV-70's case joins `tools/verify_page.py`, with break
 `deadline_on_paid_win`. INV-68's case, `odd_board_is_named`, lives in the new
@@ -1797,11 +1818,15 @@ LOTTO-0014 §8.)
 | INV-16 spend over checkable only | `tools/verify_page.py::spend_over_checkable` — also closes LOTTO-0009 §11's `nothing` row for its §4.7 |
 | INV-17 refresh re-fetches | `tools/verify_page.py::refresh_refetches` |
 | INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` — red-tested by `--break clear_model_on_failure` and `--break stale_says_nothing_checked` |
+| INV-135 deadlines judged on the day served | `tools/verify_page.py::deadline_judged_when_served` — red-tested by `--break deadline_frozen_at_build` |
+| INV-96 only a woff2 `data:` address reaches the stylesheet; `draws_remaining` escaped | `tools/verify_page.py::page_values_escaped` — red-tested by `--break font_unchecked` |
+| §4.5 a missing draw or claim date said in words, never `None` or `9999` | `tools/verify_page.py::missing_dates_in_words` — red-tested by `--break missing_date_as_none` |
+| §6 the `/status` poll stops on any answer but 200 | `tools/verify_page.py::status_poll_stops_on_error` — red-tested by `--break poll_rearms_on_error`. It reads the script; **nothing** runs it in a browser |
 | §6 a failed first build draws the Refresh button its notice names | `tools/verify_page.py::first_failure_offers_refresh` — red-tested by `--break first_failure_no_button` |
 | §6 a dump with no ticket shows only a notice naming why | `tools/verify_page.py::empty_dump_names_why`, the one `verify_page.py` case that calls `build_model()`, over an empty throwaway dump — red-tested by `--break no_tickets_notice_dropped` |
 | INV-24 the port comes from `$PORT`, then `$LOTTO_PORT`, then 4322, and a bad non-empty value exits | `tools/verify_page.py::port_from_environment` — which also covers `supervise.py`'s matching precedence and its opposite policy on a bad value (LOTTO-0013 §4.5) |
 | INV-24's `$LOTTO_PORT` and bare-4322 legs reaching the **bind** | **nothing** — both are asserted at `resolve_port()` level only; the three children cover the `$PORT` leg, the rejected leg and the supervised one. A `main()` that resolved correctly and then bound `DEFAULT_PORT` on the `$LOTTO_PORT` path alone would pass |
-| INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour` and `--break theme_unreadable_palette` |
+| INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour`, `--break theme_unreadable_palette` and `--break faint_text_on_panel` |
 | INV-63 the theme reaches no URL and writes one browser key | `tools/verify_page.py::theme_is_dark_and_readable` — the same case; it counts the theme key's `setItem(` and re-checks INV-21's forbidden calls against the pure render |
 | INV-68 an oversized board named as the reason, on the entry and in the banner | `tools/verify_boards.py::odd_board_is_named` — red-tested by `--break odd_board_unnamed`, `--break odd_board_not_in_banner` and `--break pool_before_board`; the too-old wording by `tools/verify_boards.py::early_reason_reads_as_a_date`, red-tested by `--break reason_iso_date` |
 | INV-70 a deadline only on an unexpired win the bank has not paid, its payment state in words | `tools/verify_page.py::deadline_only_when_unpaid` — red-tested by `--break deadline_on_paid_win`. It renders a hand-authored model, so a wrong mapping is LOTTO-0001 INV-69's to catch, not this case's |

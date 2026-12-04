@@ -247,6 +247,39 @@ def accept_target(wins, key):
     return next((w for w in page._waiting(wins) if _key_of(w) == want), None)
 
 
+def current_wins(wins, today):
+    """Each win with `expired` and `expires_in_days` judged at `today` (INV-135).
+
+    build_model() stamps both when it runs, and a model lives until the next
+    build: a page served days later offered a win whose claim date had passed,
+    and POST /accept took it. So GET / and POST /accept judge them again, by
+    check.claim_deadline()'s rule: a win is claimable through `expires` and
+    expired from the day after. A copy per win, as accepted_view() makes, since
+    the model is shared between request threads. A win with no readable
+    `expires` is left as it was built.
+    """
+    out = []
+    for w in wins:
+        try:
+            expires = datetime.date.fromisoformat(w["expires"])
+        except (KeyError, TypeError, ValueError):
+            out.append(w)
+            continue
+        out.append(dict(w, expired=today > expires, expires_in_days=(expires - today).days))
+    return out
+
+
+def declared_length(raw):
+    """The byte count a Content-Length value declares, or None.
+
+    Plain ASCII digits only. int() also takes "+5", " 5" and "1_0", none of
+    which is a length HTTP allows (LOTTO-0014 §4.1).
+    """
+    if raw is None or not (raw.isascii() and raw.isdigit()):
+        return None
+    return int(raw)
+
+
 def write_accepted(key, accepted, wins):
     """-> (status, entries now stored). 409 and 500 write nothing.
 
@@ -908,8 +941,7 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
             # the Host allowlist, which is the whole of §2. Every early exit
             # answers without reading (421, 404, 405, 403, 413, 400) and so
             # does the accepted POST /refresh, which has no body to consume.
-            declared = self.headers.get("Content-Length")
-            if declared not in (None, "", "0") and not self._body_read:
+            if self._unread_body():
                 self.close_connection = True
             if code >= 400:
                 self.close_connection = True
@@ -933,6 +965,33 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
             self.end_headers()
             if body and self.command != "HEAD":
                 self.wfile.write(body)
+
+        def _unread_body(self):
+            """True when the request declared a body this response did not
+            read: a Content-Length above 0, or any Transfer-Encoding. A chunked
+            body declares no length, so before LOTTO-0124 a chunked POST
+            /refresh kept the socket open with its body unread."""
+            declared = self.headers.get("Content-Length") not in (None, "", "0")
+            chunked = self.headers.get("Transfer-Encoding") is not None
+            return (declared or chunked) and not self._body_read
+
+        def send_error(self, code, message=None, explain=None):
+            """The stdlib's own refusals in §4.1's error shape: bodiless, closed,
+            with SECURITY_HEADERS (INV-12, INV-21).
+
+            BaseHTTPRequestHandler calls this before any route runs - 400 on a
+            malformed request line, 414, 431, 501 for a method with no do_
+            method, 505 - and its own version sends none of the three headers.
+            `message` and `explain` are dropped: the stdlib builds them from
+            the request, and nothing request-derived goes in a response
+            (INV-14). Routes answer through _send(), never this.
+            """
+            self.close_connection = True
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            for k, v in SECURITY_HEADERS:
+                self.send_header(k, v)
+            self.end_headers()
 
         def _host_ok(self):
             return (self.headers.get("Host") or "").lower() in allowed_hosts
@@ -970,14 +1029,12 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
 
         def _read_body(self, valid):
             self._body_read = True
-            raw = self.headers.get("Content-Length")
-            if raw is None:
+            # A chunked body has no length to read to, so it is refused, never
+            # read by Content-Length with its chunks left on the socket.
+            if self.headers.get("Transfer-Encoding") is not None:
                 return None, 400
-            try:
-                n = int(raw)
-            except (TypeError, ValueError):
-                return None, 400
-            if n < 0:
+            n = declared_length(self.headers.get("Content-Length"))
+            if n is None:
                 return None, 400
             if n > MAX_BODY:
                 return None, 413
@@ -1083,7 +1140,9 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
             if "settings" not in view:
                 view["settings"] = _settings_snapshot()
             # LOTTO-0104 §4.4: a copy of each win, flagged from the store.
-            view["wins"], view["accepted_unreadable"] = accepted_view(view.get("wins") or [])
+            # INV-135: deadlines judged now, before the store flags them.
+            view["wins"], view["accepted_unreadable"] = accepted_view(
+                current_wins(view.get("wins") or [], clock.today()))
             try:
                 body = page.render(view, token).encode()
             except Exception as exc:  # noqa: BLE001
@@ -1107,9 +1166,8 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
         # CORS-safelisted, so a hostile page reached that path with a plain
         # fetch(). _route() gives each of these a 421, a 404, or a 405 with
         # the Allow header from the fixed table, which is what §4.1 prescribes.
-        # Residue, stated rather than hidden: a method outside this list still
-        # reaches the stdlib 501. fetch() cannot send CONNECT, TRACE or TRACK,
-        # so nothing a page can do gets there.
+        # A method outside this list still gets the stdlib's 501, through
+        # send_error() above, so it carries the security headers too.
         def do_HEAD(self):
             self._route("HEAD")
 
@@ -1156,8 +1214,9 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
                 return
             model = state.get()[0] or {}
             try:
-                code, count = write_accepted(body["win"], body["accepted"],
-                                             model.get("wins") or [])
+                code, count = write_accepted(
+                    body["win"], body["accepted"],
+                    current_wins(model.get("wins") or [], clock.today()))
             except OSError:
                 self._send(500)
                 return

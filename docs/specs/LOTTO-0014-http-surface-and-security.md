@@ -3,6 +3,7 @@
 **Status:** accepted (2026-08-02) — three cold-eyes loops, converged by cap
 and by the collateral trigger; 78 verified findings fixed, 0 deferred. See §13.
 **Amended 2026-11-18** for LOTTO-0104: §1, §4.1, §4.4, INV-14, §11, §13.
+**Amended 2026-12-04** for LOTTO-0124: §4.1, §7, §11.
 **Kind:** security.
 **Source:** ROADMAP LOTTO-0014 — split out of LOTTO-0002 on 2026-08-02, second
 cut. The security constraints were researched with the user on 2026-08-01 and
@@ -107,8 +108,12 @@ token channel exists to prevent, arriving through validation instead.
 
 **A POST body is read bounded, never `rfile.read()` to EOF.** At
 most `Content-Length` bytes and at most **4 KiB**; a declared length above that
-is **413** and nothing is read past the cap, and a missing, non-numeric or
-negative `Content-Length` is **400**. **The socket carries a read timeout**
+is **413** and nothing is read past the cap. A `Content-Length` that is
+missing or is not plain ASCII digits is **400** (`int()` alone also takes
+`+5` and `1_0`), and so is a body sent with any `Transfer-Encoding`, which
+declares no length to read to. On every route, a response that did not read a
+declared body — a `Content-Length` above 0, or any `Transfer-Encoding` —
+closes the connection, so the unread bytes are never parsed as a next request. **The socket carries a read timeout**
 (`timeout` on the handler), because reading exactly `Content-Length` bytes hangs
 just as completely when a client declares 4000 and sends 1 — a cap on size is
 not a cap on time. A body that under-delivers against its declared length is
@@ -137,6 +142,7 @@ interpreter, which is not something a security boundary should volunteer.
 | `404` | `Server`, `Date`, `Content-Length: 0`, + the three below |
 | `405` | as `404`, plus `Allow` from the fixed per-path table |
 | `421` | `Server`, `Date`, `Content-Length: 0`, + the three below |
+| `400` / `414` / `431` / `501` / `505` that `BaseHTTPRequestHandler` answers before any route, through `send_error()` | `Server`, `Date`, `Content-Length: 0`, + the three below |
 
 "the three below" is `X-Frame-Options: DENY`,
 `Content-Security-Policy: frame-ancestors 'none'` and `Cache-Control: no-store`,
@@ -618,6 +624,8 @@ as with the other four.
 | `token_required` | INV-13 |
 | `no_reflected_headers` | INV-14 |
 | `nothing_in_the_url` | INV-21 |
+| `stdlib_errors_carry_headers` | INV-12, INV-21 for the stdlib's own refusals |
+| `request_framing_strict` | §4.1's `Content-Length` and `Transfer-Encoding` rules |
 
 LOTTO-0002 §7 holds the three constraints that bind all thirteen cases — no network,
 no real data, and recomputing rather than importing the judgement under test.
@@ -717,6 +725,8 @@ breakages, each stated precisely enough to actually go red:
 | §4.3 the tray's `LOTTO_TOKEN` channel | `tools/verify_page.py::token_required` — a child spawned with the variable accepts that token |
 | §4.1 404 / 405 routing floor | `tools/verify_page.py::nothing_in_the_url` |
 | §4.1 body validation — 400 on a bad body, 413 over 4 KiB, nothing written | `tools/verify_page.py::no_reflected_headers` |
+| §4.1 a `Content-Length` of digits only; a `Transfer-Encoding` body refused, or its connection closed | `tools/verify_page.py::request_framing_strict` — red-tested by `--break lenient_content_length` and `--break transfer_encoding_ignored` |
+| §4.4 the three headers on the stdlib's own refusals (414, 431, 501) | `tools/verify_page.py::stdlib_errors_carry_headers` — red-tested by `--break stdlib_error_bare` |
 | §4.2 the lowercased, whole-string `Host` comparison | `tools/verify_page.py::host_allowlist` — one poison per weaker comparison (§4.2's table) |
 | §4.4 the access log silenced, so no request line reaches stderr | **nothing** — no case reads the server's stderr. The exposure is bounded by INV-21 anyway, since a request line can carry no ticket data; code review only |
 | §4.1 the fixed check order (Host before token before body) | `tools/verify_page.py::host_allowlist` — its poisoned POSTs expect 421, which only a Host-first implementation returns |

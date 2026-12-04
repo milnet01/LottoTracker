@@ -448,7 +448,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: verify-delivery-2026-11-28, review-code-2026-11-28.
 
-- 📋 [LOTTO-0122] **Work out claim deadlines when the page is served, not when it was built.**
+- ✅ [LOTTO-0122] **Work out claim deadlines when the page is served, not when it was built.**
   Review: Codebase
   - serve.py::build_model: expired and expires_in_days are frozen at
     build time, so a lapsed win stays claimable and POST /accept takes it.
@@ -456,11 +456,20 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   and in _accept before accept_target; note it in LOTTO-0002 section 4.1.
   Check: verify_page — a win whose expires is before a patched today is
   not waiting and /accept answers 409. Red, then green.
+  Fixed 2026-12-04. serve.current_wins() re-judges expired and
+  expires_in_days from clock.today() in GET / (before the store flags the
+  wins) and in POST /accept (before accept_target), by
+  check.claim_deadline()'s rule. New INV-135 in LOTTO-0002; §4.1 and §6
+  amended; LOTTO-0104 INV-118 notes it. Red then green:
+  verify_page::deadline_judged_when_served (the lapsed win stayed under
+  Not yet paid); break deadline_frozen_at_build. accept_route_guards now
+  pins today, so its 2027 fixture dates do not lapse. The footer's
+  "computed at build time" sentence now says to reload an old page.
   **Layman:** A page left open for days can still offer to accept a win whose claim deadline has passed.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0123] **Bring every theme's dim, accent and warning text up to 4.5:1 contrast.**
+- ✅ [LOTTO-0123] **Bring every theme's dim, accent and warning text up to 4.5:1 contrast.**
   Review: Codebase
   - page.py THEMES: accent on background, accent on panel, dim on panel and
     warn on panel fall below 4.5:1 in solarized-dark, solarized-light,
@@ -468,11 +477,17 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     theme passes.
   Check: extend verify_page::theme_is_dark_and_readable to those pairs
   — red on the current palette, green after retuning.
+  Fixed 2026-12-04. theme_is_dark_and_readable now holds fg, dim,
+  accent and warn at 4.5:1 on bg, panel, warn-bg and bad-bg. Red on HEAD:
+  eleven colours in seven themes (gruvbox, tokyo, solarized-dark, light,
+  solarized-light, sepia dim/accent/warn), worst 3.00:1. Each moved
+  toward white or black by the least step to clear 4.6:1. INV-62
+  amended; break faint_text_on_panel.
   **Layman:** In some colour themes the faint, highlighted and not-checkable text is too pale to read comfortably.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0124] **Close the small HTTP and page-escaping gaps in the local server.**
+- ✅ [LOTTO-0124] **Close the small HTTP and page-escaping gaps in the local server.**
   Review: Codebase
   - serve.py: the stdlib send_error answers (400, 414, 431) carry no
     SECURITY_HEADERS or no-store (INV-12, INV-21).
@@ -483,11 +498,21 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: verify_page raw-socket cases — a long path and too many headers
   get SECURITY_HEADERS; "Content-Length: +5" gets 400; a chunked POST
   closes; a font value with ")" is rejected. Red, then green.
+  Fixed 2026-12-04. The handler's send_error() answers the stdlib's
+  refusals bodiless, closed, with SECURITY_HEADERS (501 included, so the
+  old residue comment went). declared_length() takes ASCII digits only;
+  _read_body refuses any Transfer-Encoding; _unread_body() closes after a
+  response that left a chunked body unread. page.py puts the font in
+  url() only when it matches FONT_ADDRESS (a woff2 data: address), and
+  escapes draws_remaining. Red then green: verify_page
+  stdlib_errors_carry_headers (414 had no X-Frame-Options),
+  request_framing_strict (+5 was 200; a chunked /refresh body was read
+  as a second request), page_values_escaped. LOTTO-0014 §4.1, §7, §11.
   **Layman:** A few unusual web requests get answers without the server's usual protections.
   Kind: security.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0125] **Stop the page's status poll on an error, and never print None or 9999.**
+- ✅ [LOTTO-0125] **Stop the page's status poll on an error, and never print None or 9999.**
   Review: Codebase
   - page.py status poll script: any 4xx from /status is read as still
     building and re-arms forever (403 is reachable on the phone).
@@ -497,6 +522,13 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Check: page.render with a win lacking date or expires shows neither
   string (red, then green); the poll stops on a non-200 answer (stubbed
   XHR check, or by reading if no harness runs the script).
+  Fixed 2026-12-04. The poll stops on any non-200 answer and says to
+  reload. _date_cell says "not recorded" for a missing date; the Overview
+  counts wins with no known claim deadline instead of using 9999. Red
+  then green: verify_page::missing_dates_in_words and
+  status_poll_stops_on_error (reads the script); the poll was also run
+  in node with a stubbed XHR: 403 and 421 re-armed once each on HEAD,
+  none after.
   **Layman:** Two small page glitches: an endless background check after an error, and odd placeholder text where a date is missing.
   Kind: fix.
   Source: review-code-2026-11-28.
