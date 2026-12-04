@@ -31,6 +31,10 @@ GAMES = {"lotto": 11101, "powerball": 11201, "daily": 11001}
 
 ATTEMPTS = 3    # >= 1; at 0 the loop body never runs and _post() raises unsent
 BACKOFF = 1.0   # seconds; doubled per retry, so 1 s then 2 s
+# HTTP answers that say "busy, try again" rather than "no": rate limiting and
+# a gateway or server briefly down. Retried like a transport failure (INV-27);
+# every other HTTPError is a real answer and raises at once.
+RETRY_STATUS = frozenset({429, 502, 503, 504})
 
 # Every HTTP attempt this module makes, for GET /status to read out
 # (LOTTO-0019 §4.2, INV-28). Reset by serve.py::refresh() - SYNCHRONOUSLY,
@@ -93,11 +97,15 @@ def _post_live(path, body):
             with urllib.request.urlopen(req, timeout=20) as r:
                 payload = json.load(r)
             break
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as exc:
             # The server answered. A retry gets the same answer, and a 404
-            # retried three times is 3 s of nothing. Caught BEFORE URLError,
-            # which it subclasses, or the arm below would swallow it.
-            raise
+            # retried three times is 3 s of nothing - unless the answer is
+            # "busy" (RETRY_STATUS), which a moment later may not be. Caught
+            # BEFORE URLError, which it subclasses, or the arm below would
+            # swallow every status alike.
+            if exc.code not in RETRY_STATUS or attempt == ATTEMPTS - 1:
+                raise          # the ORIGINAL error, unwrapped
+            time.sleep(BACKOFF * 2**attempt)
         except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
                 ConnectionError, json.JSONDecodeError,
                 socket.timeout, TimeoutError):

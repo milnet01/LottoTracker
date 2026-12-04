@@ -530,6 +530,30 @@ def malformed_ticket_is_named():
     return "one notice for 3 malformed tickets, never the unknown-game one"
 
 
+def huge_draw_count_is_refused():
+    """LOTTO-0127: a message claiming an absurd number of draws parses to None.
+
+    Unbounded, expiry.draw_dates() walks a day per draw on the tray's GUI
+    thread; three million draws ran it into year 9999 and OverflowError.
+    """
+    import tickets
+
+    def message(n):
+        return (f"Played R99.00 Powerball\nDate 01 Jan 1970 (for {n} draws)\n"
+                f"A: 01 02 03 04 05 -06\nRef: {SENTINEL}\n")
+
+    at_cap = tickets.parse(message(tickets.MAX_DRAWS))
+    assert at_cap is not None and at_cap.ndraws == tickets.MAX_DRAWS, (
+        f"a ticket at the cap did not parse: {at_cap!r}")
+    began = time.monotonic()
+    huge = tickets.parse(message(3_000_000))
+    if huge is not None:
+        expiry.draws_left(huge.game, huge.start, huge.ndraws, TODAY)
+    took = time.monotonic() - began
+    assert huge is None, f"3,000,000 draws parsed to {huge!r} and took {took:.1f} s"
+    return f"cap {tickets.MAX_DRAWS} parses; 3,000,000 draws refused in {took:.3f} s"
+
+
 def tickets_load_from_any_directory():
     """INV-81: the warning reads the real dump whatever folder the tray started in.
 
@@ -800,6 +824,7 @@ CASES = [
     ("clock_is_sast_anywhere", "INV-64", clock_is_sast_anywhere),
     ("unsaved_state_pauses_warnings", "INV-65", unsaved_state_pauses_warnings),
     ("malformed_ticket_is_named", "INV-66", malformed_ticket_is_named),
+    ("huge_draw_count_is_refused", "0127", huge_draw_count_is_refused),
     ("tickets_load_from_any_directory", "INV-81", tickets_load_from_any_directory),
     ("sms_quiet_rule", "INV-82", sms_quiet_rule),
     ("sms_quiet_notice_is_fixed", "INV-83", sms_quiet_notice_is_fixed),
@@ -824,6 +849,7 @@ BREAKS = {
     "write_failure_escapes": "unsaved_state_pauses_warnings",
     "pause_forgotten": "unsaved_state_pauses_warnings",
     "malformed_reads_as_unknown_game": "malformed_ticket_is_named",
+    "unbounded_draws": "huge_draw_count_is_refused",
     "relative_dump": "tickets_load_from_any_directory",
     "quiet_a_day_late": "sms_quiet_rule",
     "quiet_counts_future_records": "sms_quiet_rule",
@@ -938,6 +964,10 @@ def _apply_break(name):
         # The ndraws test dropped: the calendar's ValueError falls to the
         # shared catch and reads as an unrecognised game.
         supervise._malformed = lambda t: False
+    elif name == "unbounded_draws":
+        # The behaviour before LOTTO-0127: no cap on the parsed draw count.
+        import tickets
+        tickets.MAX_DRAWS = 10**9
     elif name == "relative_dump":
         # The defect LOTTO-0086 fixed: the path resolves against the working folder.
         supervise.DUMP = "lotto_sms_raw.txt"

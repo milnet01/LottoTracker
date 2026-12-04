@@ -60,6 +60,14 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and asks you to reload. A win with no recorded date shows "not recorded"
   instead of "None", and a missing claim date is said in words instead of as
   the year 9999.
+- **A busy results website no longer fails the whole refresh** (LOTTO-0126)
+  When the official results site answered "too many requests" or "briefly
+  unavailable", the refresh gave up at once. It now waits a moment and tries
+  again, as it already did for a dropped connection.
+- **A message claiming an absurd number of draws is ignored** (LOTTO-0127)
+  A ticket message claiming millions of draws could freeze the tray for
+  seconds and then crash its check. A message claiming more than 100 draws is
+  now treated as not a ticket.
 - **Stopping KDE Connect on purpose keeps it stopped for a minute** (LOTTO-0120)
   The message reader used to start KDE Connect again five seconds after you
   stopped it; it now waits a minute, as designed. It also ignores messages

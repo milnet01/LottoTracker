@@ -2246,6 +2246,7 @@ def post_retries_transport_failure():
 
     real_backoff = results.BACKOFF
     real_attempts = results.ATTEMPTS
+    real_retry_status = results.RETRY_STATUS
     real_http = urllib.error.HTTPError
     # Or the exhaustion path really sleeps 3 s, the way LOTTO-0013's INV-23
     # case budgets its own poll interval down.
@@ -2254,6 +2255,9 @@ def post_retries_transport_failure():
         # RED-TEST: the shipped behaviour before LOTTO-0012 — one attempt, and
         # the first URLError aborts the caller.
         results.ATTEMPTS = 1
+    if broken("no_retry_busy"):
+        # RED-TEST: the behaviour before LOTTO-0126 - no status is "busy".
+        results.RETRY_STATUS = frozenset()
     if broken("retry_http_error"):
         # RED-TEST: shadow the class the ordering rule depends on, so the
         # `except HTTPError: raise` arm never fires and HTTPError — a URLError
@@ -2298,8 +2302,50 @@ def post_retries_transport_failure():
     finally:
         restore()
 
-    # An HTTPError is an answer, not a transport failure: exactly one attempt.
     import io
+
+    # LOTTO-0126: a "busy" answer (429, 502, 503, 504) is retried like a
+    # transport failure; once busy then fine must succeed on attempt two.
+    real_urlopen = urllib.request.urlopen
+    busy_calls = []
+
+    def busy_then_ok(*a, **k):
+        busy_calls.append(1)
+        if len(busy_calls) == 1:
+            raise real_http("http://x/", 503, "Service Unavailable",
+                            http.client.HTTPMessage(), io.BytesIO(b""))
+        return io.BytesIO(_OK_PAYLOAD)
+
+    def always_busy(*a, **k):
+        busy_calls.append(1)
+        raise real_http("http://x/", 429, "Too Many Requests",
+                        http.client.HTTPMessage(), io.BytesIO(b""))
+
+    urllib.request.urlopen = busy_then_ok
+    try:
+        try:
+            got = results._post("/x", {})
+        except Exception as exc:
+            raise Fail(f"a 503 then a 200 raised {exc!r} after "
+                       f"{len(busy_calls)} attempt(s); a busy answer must be retried")
+        need(got == {"list": []}, f"payload not returned after a 503: {got!r}")
+        need(len(busy_calls) == 2,
+             f"a 503 then a 200 took {len(busy_calls)} attempts, expected 2")
+        busy_calls.clear()
+        urllib.request.urlopen = always_busy
+        try:
+            results._post("/x", {})
+        except real_http as exc:
+            need(exc.code == 429, f"exhaustion raised {exc!r}, not the original 429")
+        else:
+            raise Fail("an always-busy server did not raise")
+        need(len(busy_calls) == real_attempts,
+             f"an always-busy server cost {len(busy_calls)} attempts, "
+             f"expected {real_attempts}")
+    finally:
+        urllib.request.urlopen = real_urlopen
+
+    # An HTTPError is an answer, not a transport failure: exactly one attempt.
 
     real_urlopen = urllib.request.urlopen
     http_calls = []
@@ -2325,6 +2371,7 @@ def post_retries_transport_failure():
         urllib.error.HTTPError = real_http
         results.BACKOFF = real_backoff
         results.ATTEMPTS = real_attempts
+        results.RETRY_STATUS = real_retry_status
 
 
 class _CountingStub:
@@ -4366,6 +4413,7 @@ BREAKS = {
     "tray_shown_blank": "tray_has_icon_before_show",
     "no_retry": "post_retries_transport_failure",
     "retry_http_error": "post_retries_transport_failure",
+    "no_retry_busy": "post_retries_transport_failure",
     "no_counter_reset": "build_progress_is_visible",
     "reset_on_worker_thread": "build_progress_is_visible",
     "count_per_call": "build_progress_is_visible",

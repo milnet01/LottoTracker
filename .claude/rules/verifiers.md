@@ -61,7 +61,9 @@ python3 tools/verify_expiry.py    # INV-49..INV-56, INV-61, INV-64: the re-buy
                                   # has arrived for 14 days. INV-126: no phone
                                   # notice names a desktop thing. LOTTO-0119: two
                                   # trays warn once, and a game in one table only
-                                  # reads as unknown; --break/--list like verify_page
+                                  # reads as unknown. LOTTO-0127: a message
+                                  # claiming too many draws is not a ticket;
+                                  # --break/--list like verify_page
 python3 tools/verify_watch.py     # INV-32..INV-39: the cable-free SMS path writes
                                   # what adb would, never twice, and its child is
                                   # spawned, observed and reaped; two watchers

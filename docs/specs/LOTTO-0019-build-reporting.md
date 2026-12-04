@@ -140,10 +140,12 @@ def _post(path, body):
             with urllib.request.urlopen(req, timeout=20) as r:
                 payload = json.load(r)
             break
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as exc:
             # The server answered. A retry gets the same answer, and a 404
-            # retried three times is 3 s of nothing.
-            raise
+            # retried three times is 3 s of nothing - unless it said "busy".
+            if exc.code not in RETRY_STATUS or attempt == ATTEMPTS - 1:
+                raise
+            time.sleep(BACKOFF * 2**attempt)
         except (urllib.error.URLError, socket.timeout, TimeoutError):
             # socket.timeout explicitly: it is only an ALIAS of TimeoutError
             # from Python 3.10, and CLAUDE.md and README.md both pin this
@@ -164,9 +166,11 @@ Three things this deliberately does not do:
   "no data reads as no win" failure arriving through the network layer, and
   `check.py::paying_combinations()` already raises rather than returning `{}`
   for the same reason.
-- **`HTTPError` is not retried.** It is a `URLError` subclass, so it must be
-  caught first or the general arm swallows it. The retry is for transport
-  failures — the measured one is an SSL EOF — not for answers.
+- **`HTTPError` is not retried, unless it says "busy".** It is a `URLError`
+  subclass, so it must be caught first or the general arm swallows it. The
+  retry is for transport failures — the measured one is an SSL EOF — and for
+  the statuses in `RETRY_STATUS` (429, 502, 503, 504), which mean "try again
+  shortly" rather than "no" (LOTTO-0126).
 - **`json.JSONDecodeError` is not retried.** A truncated body is a different
   failure and gets a different fix if it ever appears.
 
@@ -494,12 +498,13 @@ here, not per-spec.
 - **INV-27** — `results.py::_post()` makes up to `ATTEMPTS` attempts when the
   transport fails, sleeping `BACKOFF * 2**n` between them, and re-raises the
   original exception unchanged when the last attempt fails. An `HTTPError` is
-  never retried.
+  retried the same way only when its status is in `RETRY_STATUS` (429, 502,
+  503, 504); any other status raises on its first attempt.
   *Test:* `tools/verify_page.py::post_retries_transport_failure`; breaks
-  `no_retry` and `retry_http_error`.
-  *Breaks when:* a `URLError` raised by the first `urlopen` aborts the caller
-  (today's behaviour); or a 404 costs three attempts, which turns one wrong
-  path into three seconds of nothing and three counted requests.
+  `no_retry`, `retry_http_error` and `no_retry_busy`.
+  *Breaks when:* a `URLError` raised by the first `urlopen` aborts the caller;
+  a 404 costs three attempts, which turns one wrong path into three seconds of
+  nothing and three counted requests; or one 503 or 429 aborts the build.
 
 - **INV-28** — `results.requests_made` counts every HTTP attempt `_post()`
   makes, is reset to 0 by `serve.py::refresh()` before the worker thread starts,
@@ -616,7 +621,7 @@ CLAUDE.md's "twenty-two breaks" both move.
 
 | Case | Invariant | Seam |
 |---|---|---|
-| `post_retries_transport_failure` | INV-27 | `results._post`'s opener stubbed with **two** scripts in turn: raise `URLError` twice then return a canned payload, and raise on every attempt. Asserts three attempts then success, one attempt then re-raise on an `HTTPError`, and that the exception escaping after exhaustion is the *original* object. No socket. |
+| `post_retries_transport_failure` | INV-27 | `results._post`'s opener stubbed with scripts in turn: raise `URLError` twice then return a canned payload; raise on every attempt; a 503 then a payload; a 429 on every attempt; a 404. Asserts three attempts then success, two attempts after the 503, `ATTEMPTS` attempts then the original 429, one attempt then re-raise on the 404, and that the exception escaping after exhaustion is the *original* object. No socket. |
 | `build_progress_is_visible` | INV-28 | `serve.make_server()` on an ephemeral port, with the same transport stub plus a **stub builder that itself calls `results.draws()`** a known number of times and blocks on a `threading.Event` the case controls (LOTTO-0013's `serve_on()` shape). Driven twice through `serve.refresh()` + `wait_idle(5)`. Three assertions: `GET /status` read **while the second build is still blocked** reports 0, not the first build's total — which is what `reset_on_worker_thread` breaks and nothing else can see; the second build's finished figure equals the first's, not double it; and `page.render()` on a building view carries that figure in its `id="progress"` span, the *server-side* half of INV-28's rendering clause. |
 | `no_comparison_is_not_no_wins` | INV-29 | `serve.make_server()` with a builder returning a scripted sequence of models; `wait_idle(5)` after each refresh. Asserts `found` is `null` after build 1 and an object after build 2, and that `supervise.refresh_message()` returns three distinct strings for `None`, `{"new_wins": 0, "new_cents": 0}` and a positive count. |
 | `notification_carries_no_ticket_data` | INV-30 | `supervise.refresh_message(REFRESH_DONE, found)` driven with `found` widened to carry a win record's fields beside the two integers; asserts the result still matches the fixed shape below, and therefore that no extra field reached it. Driven for all three DONE states, so the pattern covers the null sentence too. |
@@ -785,6 +790,7 @@ claimed a catcher which, checked, did not catch.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0126-fix | 2026-12-04 | **none dispatched** — amendment, not a review loop | — | — | — | — | LOTTO-0126, from review-code 2026-11-28: INV-27 now retries an `HTTPError` whose status is in `RETRY_STATUS` (429, 502, 503, 504). `post_retries_transport_failure` gains a 503-then-payload and an always-429 script; seen red under the new break `no_retry_busy`, then green; the 404 one-attempt half stays green. |
 | impl | 2026-08-05 | **none dispatched** — implementation, not a review loop | — | — | — | — | Three clauses corrected by building them. (a) §4.2 said `work()`'s lazy `import results` stays alongside the new module-scope one; it cannot without being two names for one module, so the lazy import goes. (b) §7's `build_progress_is_visible` seam, as written, could not observe `count_per_call`: with a stub that never retries, attempts equal calls and the two implementations agree — the case now scripts one retry, so attempts (3) exceed calls (2). (c) The same case's stub blocked *after* fetching, which made both builds' figures converge and hid the reset defect; it now blocks before fetching, and the reset assertion is taken synchronously the instant `refresh()` returns rather than by polling, which removes the race entirely. All 4 cases green, all 8 new breaks observed red, and the 22 pre-existing breaks re-checked (30/30 red). |
 | 3 | 2026-08-05 | 3 (cold, identical packet) | 0 | 5 | 9 | 10 | **Converged by cap.** 24 verified, all fixed; 1 dismissed. Dimensions: dim4×8, dim5×5, dim10×4, dim7×3, dim15×3, dim1×3, dim2×3, dim6×2, dim12×1. Origin split ≈ 9 draft defects to 10 fix collateral — even for a second loop, so no split trigger fired. The sharpest finding was against loop 2's own reasoning: the reset-placement bullet justified itself with a page counting backwards, and `page.py::render()`'s building branch is `building and not built`, so it renders only during the *first* build and that symptom cannot occur — the defect is in `/status`'s wire value, and the bullet now says so. Two more collateral: §4.1 claimed five requests could exhaust their retries in one build, which contradicts its own re-raise and §6's first bullet (one exhaustion ends the build), and INV-28's third breaking input, added in loop 2, had no break name and no case that could see it — now `reset_on_worker_thread` plus a mid-build `/status` read, taking breaks from twenty-nine to thirty. Draft defects: the `do_GET` sketch silently dropped the `no_build` line one of the cardinal rule's three empty-page states depends on; §2 claimed *every* API request goes through `_post()` when `supervise.py` calls `urlopen` at three sites of its own; and §6 gained three failure modes nobody had written — a failed opening build freezing the counter under a live "Checking your tickets…" notice (which forces a `stale`-arm change in §4.4), a re-priced win being invisible by design, and the dump vanishing between builds. Dismissed for the third time: that LOTTO-0002 owns INV-19 — LOTTO-0013 line 118 says it owns it; the packet did not carry that passage, which is why lanes kept finding it. |
 | 2 | 2026-08-05 | 3 (cold, identical packet) | 0 | 5 | 8 | 12 | 25 verified, all fixed; 1 dismissed. Dimensions: dim5×6, dim4×5, dim2×4, dim15×4, dim10×3, dim6×3, dim13×2, dim1×2, dim7/dim11/dim12×1. Origin split ≈ 8 draft defects to 7 fix collateral — no stop trigger. Two of the five HIGHs were loop 1's own fixes biting: §4.1 said the building notice's "about half a minute" was reworded while §4.4's block kept it verbatim, and naming the reset site as `work()` created a window where `building` is true and the counter still holds the previous build's total, so the page would count backwards. Three were draft defects loop 1 missed: the `{"new_wins": 0}` fixture in §5 and §7 KeyErrors against §4.5's own unpack, `State.__init__` was never told to set `found`, and §4.3 blessed comparing against an empty `no_dump` predecessor while INV-29 named that same input a break — the real property is the predecessor's *existence*. The INV-30 regex was executed against all three sentences and three breaches before landing (4b-x). Dismissed: a lane's claim that LOTTO-0002 owns INV-19 — LOTTO-0013 line 118 says outright that it does. Resolved by lookup rather than fixed: INV-26 is in LOTTO-0001, `page.py::_rands()` formats identically, the `no_dump` model does omit `wins`, and `state.get()` has exactly one call site. |

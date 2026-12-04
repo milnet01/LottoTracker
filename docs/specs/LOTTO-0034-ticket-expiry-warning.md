@@ -186,6 +186,13 @@ here rather than left to the caller. **So `expiry_notices()` tests
 The `(KeyError, ValueError)` catch stays for the calendar's own faults: a game
 absent from `DRAW_DAYS`, or one listed with no draw days.
 
+**`ndraws` also has an upper bound, and it is enforced at parse, not here.**
+`draw_dates()` walks one day per draw on the tray's GUI thread, and a message
+from an unknown sender is still read (LOTTO-0062). So `tickets.parse()`
+returns `None` for a message claiming more than `tickets.MAX_DRAWS` draws,
+far above any real ticket (LOTTO-0127). Unbounded, three million draws froze the
+walk for seconds and then raised `OverflowError`, which no catch here expects.
+
 The table is hardcoded because no feed publishes a draw schedule. That is the
 same position `tickets.py::TIER_PRICES` is in, and it carries the same risk —
 CLAUDE.md names that table as the one most likely to rot. The answer here is
@@ -947,6 +954,7 @@ would silently destroy the feature it exists to check, before every push.
 | §4.5's write-before-notice ORDERING | **nothing** — inside `expiry_notices()` both orderings look identical to two successive calls, so INV-53 catches the write being removed and not its being moved. Observing it needs the process to die between the two statements. Held by the paragraph in §4.5. |
 | `DISPLAY_NAME` covering every `DRAW_DAYS` key, and a game in one table only reading as unknown (§4.7) | `tools/verify_expiry.py::tables_share_games` |
 | Two trays saying a notice once (§4.5's lock) | `tools/verify_expiry.py::two_trays_warn_once` |
+| `ndraws` above `tickets.MAX_DRAWS` refused at parse (§4.1) | `tools/verify_expiry.py::huge_draw_count_is_refused` |
 
 ## 11. Cross-doc impact
 
@@ -996,6 +1004,7 @@ would silently destroy the feature it exists to check, before every push.
 | amend-0086 | 2026-11-02 | none — amendment, no reviewer dispatched | — | — | — | — | **Not a review loop.** Origin: ROADMAP LOTTO-0086. Adds INV-81: the warning finds the dump whatever the working folder is. `tickets_load_from_any_directory` failed on the code before the fix and passes after it. |
 | amend-0083 | 2026-11-02 | none — amendment, no reviewer dispatched | — | — | — | — | **Not a review loop.** Origin: ROADMAP LOTTO-0083 and the user's choices of 2026-11-02. Adds §3 item 7 and INV-82 to INV-84. Each new break reddens the cases `ALSO_RED` declares for it. |
 | 0119-fix | 2026-11-28 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0119, from review-code and review-readability 2026-11-28: §4.5 adds the `flock` that makes two trays say a notice once; §4.7's `DISPLAY_NAME` lookup moved inside the unknown-game guard. Two `verify_expiry.py` cases, each seen red on the pre-fix code, then green; §10 names them, where its table-coupling row said `nothing`. |
+| 0127-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0127, from review-code 2026-11-28: §4.1 states the upper bound on `ndraws`, enforced by `tickets.parse()`. `huge_draw_count_is_refused` seen red under `--break unbounded_draws`, then green; §10 names it. |
 
 ## 13. Resource cost
 

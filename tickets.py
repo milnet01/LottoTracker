@@ -68,6 +68,12 @@ GAME_MAP = {
 # an epoch, and the two types do not compare.
 HANDOVER = datetime(2026, 6, 1)
 
+# The most draws one ticket may claim (LOTTO-0034 §4.1). The user buys ten at a
+# time; this is far above any real ticket. A message claiming more parses to
+# None: unbounded, expiry.draw_dates() walks one day per draw on the tray's GUI
+# thread, and a sender we do not know is still read (LOTTO-0062).
+MAX_DRAWS = 100
+
 # How many numbers one line of a game holds, the PowerBall counted. A board
 # holding more cannot be one line, and its price per line is unknown, so the
 # whole ticket is reported not checkable rather than scored (LOTTO-0001
@@ -194,6 +200,8 @@ def parse(body, bought=None):
         else:
             return None
     except ValueError:
+        return None
+    if ndraws > MAX_DRAWS:
         return None
 
     # Board lines "A: 08 14 27 33 41 -07". A Multiplay ticket also lists its

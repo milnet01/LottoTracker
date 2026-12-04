@@ -533,7 +533,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0126] **Retry a rate-limited or briefly failing results request.**
+- ✅ [LOTTO-0126] **Retry a rate-limited or briefly failing results request.**
   Review: Codebase
   - results.py::_post_live: 429, 502, 503 and 504 are never retried, so
     rate limiting aborts the build. INV-27 ("HTTPError is never
@@ -541,11 +541,18 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     behaviour, so amend INV-27 and its break in the same change.
   Check: verify_page post_retries_transport_failure gains a 503-then-200
   script (red, then green); the 404 one-attempt case stays green.
+  Fixed 2026-12-04. results._post_live retries an HTTPError whose
+  status is in RETRY_STATUS (429, 502, 503, 504) with the same backoff;
+  any other status still raises at once. INV-27 amended. Red then green:
+  a 503 then a payload aborted on attempt 1 on HEAD, succeeds on attempt
+  2 after; verify_page post_retries_transport_failure gains a
+  503-then-payload and an always-429 script, red under the new break
+  no_retry_busy; the 404 one-attempt half stays green.
   **Layman:** When the results website is busy for a moment the whole refresh fails instead of trying again.
   Kind: fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0127] **Bound the number of draws read from a ticket message.**
+- ✅ [LOTTO-0127] **Bound the number of draws read from a ticket message.**
   Review: Codebase
   - tickets.py::parse reads ndraws with an unbounded pattern, and
     expiry.py::draw_dates loops once per draw on the tray's GUI thread;
@@ -554,6 +561,12 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   where in LOTTO-0034.
   Check: verify_expiry — a ticket with a huge ndraws is rejected or
   bounded within a short time. Red, then green.
+  Fixed 2026-12-04. tickets.parse returns None for a message claiming
+  more than tickets.MAX_DRAWS (100) draws; LOTTO-0034 s4.1 says why and
+  s10 names the check. Red then green: on HEAD 3,000,000 draws parsed
+  and draw_dates walked for seconds into OverflowError; verify_expiry
+  huge_draw_count_is_refused fails under --break unbounded_draws and
+  passes after.
   **Layman:** A message claiming an absurd number of draws could freeze the tray while it counts them.
   Kind: security.
   Source: review-code-2026-11-28.
