@@ -1166,6 +1166,10 @@ them unqualified.
   the case agree with whatever the builder did (§7's third constraint), and that the rendered lifetime figure is a different, larger
   number. Equality against a recomputed value is the assertion; "the lifetime
   total never appears as an operand" is not something a test can observe.
+  **The case holds the rendering half only**, and reports as
+  `INV-16 (rendering)`: it writes the figure it recomputes into its own
+  fixture model, so no change to `build_model()`'s derivation can turn it red.
+  That derivation is checked by nothing (LOTTO-0129).
   *Breaks when:* the comparison uses `sum(t.cost for t in tickets)` — the
   obvious expression, and the lifetime figure — which puts a false loss of
   R25,592.90 on the page; or an unresolved ticket is folded into the compared
@@ -1256,7 +1260,8 @@ them unqualified.
   same one, making the assertion vacuous); and a `python3 serve.py` with a
   **bad** `$PORT` must exit **non-zero** having bound nothing. **That third
   child carries a valid `$LOTTO_PORT` pointing at a known-free port, and the
-  case then proves that port is still free** — the trap is what separates
+  case tries to connect to that port while the child is alive** (LOTTO-0129):
+  a probe after exit sees a port nobody holds any more. The trap is what separates
   "exited" from "fell through to the next variable", which is the failure the
   invariant is about and which an exit-status check alone cannot see. The third is not redundant with the resolution half: everything
   above it tests `resolve_port()`, and an implementation whose `main()` caught
@@ -1641,7 +1646,7 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | Case | Locks |
 |---|---|
 | `uncheckable_not_a_loss` | INV-15 |
-| `spend_over_checkable` | INV-16 |
+| `spend_over_checkable` | INV-16, rendering half |
 | `refresh_refetches` | INV-17 |
 | `failed_refresh_keeps_model` | INV-18 |
 | `first_failure_offers_refresh` | §6, a failed first build |
@@ -1815,7 +1820,7 @@ LOTTO-0014 §8.)
 | Rule | What catches a breach |
 |------|----------------------|
 | INV-15 uncheckable never a loss | `tools/verify_page.py::uncheckable_not_a_loss` |
-| INV-16 spend over checkable only | `tools/verify_page.py::spend_over_checkable` — also closes LOTTO-0009 §11's `nothing` row for its §4.7 |
+| INV-16 spend over checkable only | `tools/verify_page.py::spend_over_checkable`, the rendering half only. The derivation in `serve.py::build_model()` is checked by **nothing** (LOTTO-0129) |
 | INV-17 refresh re-fetches | `tools/verify_page.py::refresh_refetches` |
 | INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` — red-tested by `--break clear_model_on_failure` and `--break stale_says_nothing_checked` |
 | INV-135 deadlines judged on the day served | `tools/verify_page.py::deadline_judged_when_served` — red-tested by `--break deadline_frozen_at_build` |
@@ -1977,6 +1982,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0129-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0129, from review-tests 2026-11-28: INV-16's test clause and §11 say `spend_over_checkable` holds the rendering half only, and the derivation is checked by nothing; INV-24's third child is probed while it lives, after a stand-in child that bound the port and exited passed the old probe. |
 | 0105-fix-c | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0105 (c): §4.1 gains `division_gaps`; when it is non-empty, a notice above the tabs names each pool and division and says its wins are not losses. LOTTO-0001 INV-121 owns the rule and names this page's case. |
 | 0105-fix | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0105 (d): §4.5's too-old reason writes its earliest draw as the page writes dates. INV-68's *Test:* clause and §11 row name the new case `early_reason_reads_as_a_date`, seen red on the old code and under `--break reason_iso_date`. |
 | 0104-impl | 2026-11-18 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0104: a win under *Not yet paid* can be accepted, which moves it to *Accepted by you* and out of the Overview's count. INV-70 excludes accepted wins; INV-89 keeps the open tab in `sessionStorage` across a reload; INV-115's case counts `localStorage` writes only and folds *Accepted by you*. §4.1's script jobs, §4.3's route list and §4.5's sections and empty state follow. INV-63's test clause now names the theme's key, which the page's other storage writes had made false. INV-87 and INV-96 no longer count LOTTO-0014's routes. |

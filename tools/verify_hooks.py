@@ -50,6 +50,25 @@ def _clean_env():
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
+@contextlib.contextmanager
+def privacy_in(tmp, dump):
+    """Point verify_privacy, run IN THIS PROCESS, at the scratch repository.
+
+    Its git calls inherit os.environ, so git's own variables are removed for
+    the duration as well as from git() above (LOTTO-0129): with GIT_DIR or
+    GIT_INDEX_FILE exported they read this clone instead of `tmp`.
+    """
+    saved = verify_privacy.ROOT, verify_privacy.DUMP
+    env = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
+    verify_privacy.ROOT = tmp
+    verify_privacy.DUMP = os.path.join(tmp, dump)
+    try:
+        yield
+    finally:
+        verify_privacy.ROOT, verify_privacy.DUMP = saved
+        os.environ.update(env)
+
+
 def git(root, *args):
     return subprocess.run(
         ["git", "-C", root, "-c", "user.name=verify",
@@ -88,15 +107,10 @@ def staged_copy_is_read():
         git(tmp, "add", "notes.md")
         write(tmp, "notes.md", "sample clean\n")
 
-        saved = verify_privacy.ROOT, verify_privacy.DUMP
-        verify_privacy.ROOT = tmp
-        verify_privacy.DUMP = os.path.join(tmp, "no-dump-here.txt")
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                working = verify_privacy.main([])
-                staged = verify_privacy.main(["--staged"])
-        finally:
-            verify_privacy.ROOT, verify_privacy.DUMP = saved
+        with privacy_in(tmp, "no-dump-here.txt"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            working = verify_privacy.main([])
+            staged = verify_privacy.main(["--staged"])
 
     need(working == 0, "the working copy is clean, yet the default run failed "
          "- the scenario is not the one this case is about")
@@ -225,15 +239,10 @@ def pushed_commits_are_read():
         # Past the commit hook: the case is a leak that reached history anyway.
         commit(tmp, "notes.md", f"sample {FAKE_REF}\n", hooks=False)
         commit(tmp, "notes.md", "sample clean\n")
-        saved = verify_privacy.ROOT, verify_privacy.DUMP
-        verify_privacy.ROOT = tmp
-        verify_privacy.DUMP = os.path.join(tmp, "no-dump-here.txt")
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                tree = verify_privacy.main([])
-                commits = verify_privacy.main(["--commits", f"{base}..HEAD"])
-        finally:
-            verify_privacy.ROOT, verify_privacy.DUMP = saved
+        with privacy_in(tmp, "no-dump-here.txt"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            tree = verify_privacy.main([])
+            commits = verify_privacy.main(["--commits", f"{base}..HEAD"])
         out = scope(tmp, f"{base}..HEAD")
     need(tree == 0, "the tip's tree is clean, yet the plain run failed - wrong scenario")
     need(commits == 1, "a leak in a pushed commit, removed later, passed --commits")
@@ -293,15 +302,9 @@ def pasted_line_with_extra_words_found():
         write(tmp, "notes.md", "Played R99.00 Lotto for 1 draw today\n")
         write(tmp, "clean.md", "nothing from the dump\n")
         git(tmp, "add", "notes.md", "clean.md")
-        saved = verify_privacy.ROOT, verify_privacy.DUMP
-        verify_privacy.ROOT = tmp
-        verify_privacy.DUMP = os.path.join(tmp, "dump.txt")
-        try:
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                rc = verify_privacy.main([])
-        finally:
-            verify_privacy.ROOT, verify_privacy.DUMP = saved
+        buf = io.StringIO()
+        with privacy_in(tmp, "dump.txt"), contextlib.redirect_stdout(buf):
+            rc = verify_privacy.main([])
     out = buf.getvalue()
     need("DEAD PATTERN" not in out, f"the synthetic dump misses a pattern: {out.strip()!r}")
     need(rc == 1 and "notes.md" in out,

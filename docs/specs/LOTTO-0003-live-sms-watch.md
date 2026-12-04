@@ -382,9 +382,10 @@ they live in the state dict for that reason.
   §4.1's adb `WHERE` clause accepts, case-insensitivity included. Neither path
   may write to the dump what the other would have refused.
 - **INV-33** — Every record `watch_sms.format_row()` writes reads back through
-  `tickets.rows()` as exactly one record, with its date intact and its body
-  unchanged but for the deliberate header guard and its CRs read as newlines
-  (LOTTO-0108).
+  `tickets.rows()` as exactly one record, with its date intact, its address
+  unchanged but for commas and line breaks read as spaces (LOTTO-0130), and its
+  body unchanged but for the deliberate header guard and its CRs read as
+  newlines (LOTTO-0108).
 - **INV-34** — A message the dump already carries is never appended a second
   time, keyed on `(date_ms, body)`; a message it does not carry, and that reads
   back through `tickets.rows()`, always is, after a torn tail too
@@ -698,3 +699,4 @@ Recorded here so none is mistaken for covered.
 | 2 | 2026-08-13 | 2 cold lanes | **Q1 2 · Q2 0 · Q3 2 · Q4 0** (verified 4 / dismissed 1) | All fixed; **this is the cap for a spec, so the run ends here.** None of loop 1's seven findings resurfaced, which is what says those fixes held. Both lanes independently found INV-35 false of an empty dump: `high_water()` returns 0, so a first run asks every matching thread, which `catch_up_targets` *asserts* — the invariant and its own checker required opposite behaviour, and an implementer enforcing the invariant would have made a fresh clone unable to rebuild anything over Wi-Fi. Q3: the ordering that makes the bound work (high-water mark and remembered set read *before* the snapshot is consumed) was unstated, and reading the fresher number loses the two-messages-in-one-thread case; and `--once`'s exit condition was specified nowhere, so it would have been built as "ask and exit", writing none of the history it requested. Q1: loop 1's own fix to §4.7 introduced a wrong timing claim — `_end()` calls `sync()` directly, so an arrival is announced when the action finishes, not a tick later. Dismissed as immaterial but corrected in passing: §10 said the conversation list is read "once" where §4.1 polls it. Collateral: the same two claims in `CLAUDE.md`, `watch_sms.py`'s usage line and `pull_targets()`'s docstring. |
 | amend-0088 | 2026-11-02 | none: no reviewer was dispatched | — | Amendment row, not a review loop. LOTTO-0088 adds INV-88, after `--once` read an empty conversation list as finished. |
 | amend-0097 | 2026-11-11 | none: no reviewer was dispatched | — | Amendment row, not a review loop. LOTTO-0097 adds `not_ready_at_start_is_waited_for` to INV-39's checks, after the watcher stopped at boot when the first call at start failed. |
+| amend-0130 | 2026-12-04 | none: no reviewer was dispatched | — | Amendment row, not a review loop. LOTTO-0130 adds the address to INV-33: `round_trip` now compares it, red under `LOTTO_BREAK=blank_address`. `concurrent_appends_serialise` waits on the workers' readiness files instead of a 3-second deadline, which read a late start on a loaded machine as a race that never armed; without the lock it still reddens. |

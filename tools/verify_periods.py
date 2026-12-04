@@ -131,15 +131,18 @@ def periods_reconcile():
 
     # The WIN side carries an assertion too, so `wins` above - which is what
     # drags this case onto the network and makes it the slowest in the suite -
-    # is load-bearing rather than computed and discarded. A conservation
-    # identity rather than a re-derivation: the same wins filed by month and by
-    # year must total the same, so a win landing in a month bucket but not its
-    # year (or the reverse) fails here.
+    # is load-bearing rather than computed and discarded. Each kind is held
+    # against a total recomputed here over the same population (the wins of
+    # resolved tickets), not only against the other kind: month == year alone
+    # passes when a win is dropped from both (LOTTO-0130). Every such win falls
+    # in a bucket, since its date is a draw its scorable entry covers.
+    resolved = {t.ref for t in all_tickets if t.resolved}
+    won_all = sum(round(w["amount"] * 100) for w in wins if w["ref"] in resolved)
     won_m = sum(b["won_cents"] for b in got["buckets"] if b["kind"] == "month")
     won_y = sum(b["won_cents"] for b in got["buckets"] if b["kind"] == "year")
-    need(won_m == won_y,
-         f"month buckets carry {won_m}c won and year buckets {won_y}c - the "
-         f"same wins filed under two period kinds must total the same")
+    need(won_m == won_all and won_y == won_all,
+         f"month buckets carry {won_m}c won and year buckets {won_y}c; the "
+         f"wins of resolved tickets total {won_all}c")
     return (f"{len(got['buckets'])} buckets, {compared}c reconciled, "
             f"{won_m}c won filed consistently")
 
@@ -301,6 +304,7 @@ CASES = [
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
 BREAKS = {
     "fold_residue_into_bucket": "periods_reconcile",
+    "wins_dropped": "periods_reconcile",
     "attribute_by_purchase": "periods_by_draw_date",
     "period_spend_is_lifetime": "periods_over_checkable",
     "period_won_unfiltered": "periods_over_checkable",
@@ -412,6 +416,11 @@ def _apply_break(name):
                             extra += round(w["amount"] * 100)
                 b["won_cents"] += extra
             return out
+
+        if name == "wins_dropped":
+            # LOTTO-0130: every win lost from BOTH bucket kinds, which leaves
+            # month and year agreeing with each other at zero.
+            return real(all_tickets, [], entry_draws, incs)
 
         if name == "fold_residue_into_bucket":
             out = real(all_tickets, wins, entry_draws, incs)

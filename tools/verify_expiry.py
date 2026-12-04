@@ -257,24 +257,29 @@ def expired_tickets_are_silent():
         f"{len(real)} - expired tickets are being warned about"
     )
 
-    # A POSITIVE CONTROL, because both sides of that equality are ZERO against
-    # today's dump - measured 2026-09-02, no real ticket is within WARN_AT of
-    # its final draw at TODAY. `0 == 0` still asserts this case's own claim
-    # (561 mostly-finished tickets produce no notice, which is INV-52), but it
-    # says nothing about the selector picking the RIGHT set: a selector that
-    # returned a different set of the same size would pass it, and at size zero
-    # every selector returns the same set. One eligible ticket mixed into the
-    # real 561 must produce exactly one notice, and it must be that ticket's.
+    # A POSITIVE CONTROL, because that equality compares two sizes: a selector
+    # returning a different set of the same size passes it, and at size zero,
+    # as at TODAY against most of the dump, every selector returns the same
+    # set. One eligible ticket mixed into the real dump must add exactly one
+    # notice, and it must be that ticket's. Counted RELATIVE to the real
+    # dump's own notices, never as "exactly one": TODAY is fixed and the dump
+    # grows, so a real one- or two-draw ticket bought after TODAY is eligible
+    # at TODAY and adds a notice of its own (LOTTO-0128).
     live = ticket(start=datetime.datetime.combine(TODAY, datetime.time()),
                   ndraws=1)
     assert 0 < expiry.draws_left(live.game, live.start, live.ndraws, TODAY) \
         <= supervise.WARN_AT, "the control ticket is not itself eligible"
     mixed = supervise.expiry_notices(TODAY, real + [live], _tmp_state())
-    assert len(mixed) == 1, (
-        f"{len(mixed)} notices for ONE eligible ticket among {len(real)} "
-        f"finished ones - the selector is not picking the right set")
-    assert expiry.DISPLAY_NAME[live.game] in mixed[0], (
-        f"the one notice does not name the eligible ticket's game: {mixed[0]!r}")
+    added = list(mixed)
+    for body in notices:
+        if body in added:
+            added.remove(body)
+    assert len(mixed) == len(notices) + 1 and len(added) == 1, (
+        f"{len(mixed)} notices with ONE eligible ticket added to the "
+        f"{len(notices)} the real dump gives - the selector is not picking "
+        f"the right set")
+    assert expiry.DISPLAY_NAME[live.game] in added[0], (
+        f"the added notice does not name the eligible ticket's game: {added[0]!r}")
 
     dead = ticket(start=datetime.datetime(2020, 1, 1), ndraws=10)
     assert expiry.draws_left(dead.game, dead.start, dead.ndraws, TODAY) == 0
@@ -883,15 +888,32 @@ ALSO_RED = {
     # every case that names one moves with it.
     "exclusive_start": ["notice_names_nothing_else", "draws_left_today_boundary"],
     # With nothing ever recorded there is nothing to prune either - and no
-    # write is attempted, so INV-65's failing write never fails.
-    "never_records": ["state_file_is_pruned", "unsaved_state_pauses_warnings"],
+    # write is attempted, so INV-65's failing write never fails (and see the
+    # phone collateral below).
     # A swallowed unknown game removes the notice the wording case inspects,
     # and the one INV-65 requires to keep recurring while paused.
     "swallow_unknown_game": ["notice_names_nothing_else",
-                             "unsaved_state_pauses_warnings"],
+                             "unsaved_state_pauses_warnings",
+                             # A game in one table only must read as unknown;
+                             # the swallow is exactly what it must not do.
+                             "tables_share_games"],
     # The rule case compares against the notice itself, so changing what the
-    # notice says moves that case too.
-    "quiet_notice_names_date": ["sms_quiet_rule"],
+    # notice says moves that case too. The two phone cases expect evening() to
+    # carry the fixed quiet sentence's phone form, which a dated one has none of.
+    "quiet_notice_names_date": ["sms_quiet_rule", "phone_wording",
+                                "phone_names_no_ticket"],
+    # phone_wording expects the re-buy record's save to fail and pause the
+    # warnings. Nothing written means nothing fails, so the re-buy notice
+    # reaches evening() instead of the paused one.
+    "never_records": ["state_file_is_pruned", "unsaved_state_pauses_warnings",
+                      "phone_wording"],
+    # The same failing save, uncaught: the OSError escapes evening() too.
+    "write_failure_escapes": ["phone_wording"],
+    # Both phone cases run with no dump and expect the quiet notice; an empty
+    # table leaves it in its desktop words, and a rule ignoring a missing
+    # record never raises it.
+    "phone_wording_skipped": ["phone_names_no_ticket"],
+    "quiet_ignores_no_record": ["phone_wording", "phone_names_no_ticket"],
 }
 
 
@@ -934,6 +956,13 @@ def _apply_break(name):
         # A bare except, written as a default: the ticket is dropped in silence.
         expiry.draws_left = lambda g, s, n, t: (
             real(g, s, n, t) if g in expiry.DRAW_DAYS else 0)
+
+        # Both tables, since LOTTO-0119 reads DISPLAY_NAME too: defaulting only
+        # draws_left left that lookup raising, and the break reddened nothing.
+        class _Defaulted(dict):
+            def __missing__(self, game):
+                return game
+        expiry.DISPLAY_NAME = _Defaulted(expiry.DISPLAY_NAME)
     elif name == "today_boundary_off_by_one":
         real = expiry.draw_dates
         # `d >= today` read as `d > today`: a draw ON today no longer counts

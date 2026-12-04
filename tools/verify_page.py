@@ -1610,23 +1610,30 @@ def port_from_environment():
         {"PORT": "abc", "LOTTO_PORT": str(idle)},
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
+    # The valid LOTTO_PORT is the trap: a fallback would bind it happily. So
+    # it is probed WHILE the child lives - a probe after exit sees only a port
+    # nobody holds any more, and could fail only when something else took it
+    # (LOTTO-0129). A child that binds and never exits is the timeout below.
+    fell_back = False
+    deadline = time.monotonic() + 30
+    while bad.poll() is None and time.monotonic() < deadline:
+        try:
+            socket.create_connection(("127.0.0.1", idle), timeout=0.2).close()
+            fell_back = True
+            break
+        except OSError:
+            time.sleep(0.02)
+    if fell_back:
+        bad.kill()
     try:
         _out, err = bad.communicate(timeout=30)
     except subprocess.TimeoutExpired:
         bad.kill()
         bad.wait(timeout=5)
         raise Fail("a rejected PORT left a server running instead of exiting")
+    need(not fell_back, f"a rejected PORT fell back and bound {idle}")
     need(bad.returncode != 0, f"a rejected PORT exited {bad.returncode}, expected non-zero")
     need("PORT='abc'" in err, f"the exit message does not name the value: {err.strip()[:200]}")
-    # The valid LOTTO_PORT is the trap: a fallback would have bound it happily.
-    probe = socket.socket()
-    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        probe.bind(("127.0.0.1", idle))
-    except OSError:
-        raise Fail(f"a rejected PORT fell back and bound {idle}")
-    finally:
-        probe.close()
 
     decoy, wanted = supervise.free_port(), supervise.free_port()
     os.environ["PORT"] = str(decoy)
@@ -4274,7 +4281,9 @@ CASES = [
     ("wifi_choice_stored", "INV-131", wifi_choice_stored),
     ("no_reflected_headers", "INV-14", no_reflected_headers),
     ("uncheckable_not_a_loss", "INV-15", uncheckable_not_a_loss),
-    ("spend_over_checkable", "INV-16", spend_over_checkable),
+    # Only INV-16's rendering half; its derivation is checked by nothing
+    # (LOTTO-0129) - the docstring says why.
+    ("spend_over_checkable", "INV-16 (rendering)", spend_over_checkable),
     ("refresh_refetches", "INV-17", refresh_refetches),
     ("failed_refresh_keeps_model", "INV-18", failed_refresh_keeps_model),
     ("serve_is_headless", "INV-19", serve_is_headless),
@@ -4748,6 +4757,13 @@ def main(argv):
             os.environ["LOTTO_BREAK"] = argv[i + 1]
     global BREAK
     BREAK = os.environ.get("LOTTO_BREAK") or ""
+    # No case here may read or fill the push gate's fetch cache (LOTTO-0129).
+    # The transport stubs sit UNDER results._post's cache, so with it set
+    # results._post answers from disk without reaching the stub, and a stub's
+    # canned answer is written there for the gate's real verifiers to read.
+    # Dropped for the whole run, so the children the cases spawn lose it too.
+    import results
+    os.environ.pop(results.GATE_CACHE_ENV, None)
     if BREAK:
         need_case = BREAKS.get(BREAK)
         if need_case is None:

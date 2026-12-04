@@ -610,7 +610,11 @@ notice and of `SMS_QUIET_NOTICE`, because both name desktop things
 
 - **INV-52** — No notice is ever produced for a ticket whose `draws_left` is
   zero.
-  *Test:* `tools/verify_expiry.py`, case `expired_tickets_are_silent`.
+  *Test:* `tools/verify_expiry.py`, case `expired_tickets_are_silent`. Its
+  positive control adds one eligible synthetic ticket to the real dump, which
+  must add exactly one notice, naming that ticket's game. The count is
+  relative to the dump's own notices: the case's date is fixed, so a real one-
+  or two-draw ticket bought later is eligible too (LOTTO-0128).
   *Breaks when:* the qualifying test is written as `<= 2` without the lower
   bound. Against today's dump that is 561 tickets, nearly all finished.
 
@@ -1004,6 +1008,7 @@ would silently destroy the feature it exists to check, before every push.
 | amend-0086 | 2026-11-02 | none — amendment, no reviewer dispatched | — | — | — | — | **Not a review loop.** Origin: ROADMAP LOTTO-0086. Adds INV-81: the warning finds the dump whatever the working folder is. `tickets_load_from_any_directory` failed on the code before the fix and passes after it. |
 | amend-0083 | 2026-11-02 | none — amendment, no reviewer dispatched | — | — | — | — | **Not a review loop.** Origin: ROADMAP LOTTO-0083 and the user's choices of 2026-11-02. Adds §3 item 7 and INV-82 to INV-84. Each new break reddens the cases `ALSO_RED` declares for it. |
 | 0119-fix | 2026-11-28 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0119, from review-code and review-readability 2026-11-28: §4.5 adds the `flock` that makes two trays say a notice once; §4.7's `DISPLAY_NAME` lookup moved inside the unknown-game guard. Two `verify_expiry.py` cases, each seen red on the pre-fix code, then green; §10 names them, where its table-coupling row said `nothing`. |
+| 0128-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0128, from review-tests 2026-11-28: INV-52's positive control counts relative to the real dump, after a synthetic one-draw ticket dated after the case's date turned it red on correct code. Six breaks' collateral is declared in `ALSO_RED`, and `swallow_unknown_game` now defaults `DISPLAY_NAME` too, since LOTTO-0119's lookup left it reddening nothing. |
 | 0127-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0127, from review-code 2026-11-28: §4.1 states the upper bound on `ndraws`, enforced by `tickets.parse()`. `huge_draw_count_is_refused` seen red under `--break unbounded_draws`, then green; §10 names it. |
 
 ## 13. Resource cost

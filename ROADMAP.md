@@ -571,7 +571,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: security.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0128] **Make verify_expiry's red tests and positive control trustworthy again.**
+- ✅ [LOTTO-0128] **Make verify_expiry's red tests and positive control trustworthy again.**
   Review: Test
   - tools/verify_expiry.py ALSO_RED: five breaks (never_records,
     phone_wording_skipped, quiet_ignores_no_record,
@@ -584,11 +584,18 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     control hold more than one notice and accuse correct code.
   Check: `--break` on all five exits 0; add a synthetic one-draw ticket
   dated after TODAY — the control goes red before the fix, green after.
+  Fixed 2026-12-04. The five breaks' collateral is genuine and is
+  declared in ALSO_RED with reasons. The positive control counts
+  relative to the real dump's own notices; a harness adding a one-draw
+  ticket dated after TODAY turned it red before and green after.
+  Found on the way: swallow_unknown_game reddened nothing, even at HEAD,
+  because LOTTO-0119's DISPLAY_NAME lookup still raised; the break now
+  defaults that table too. Every verify_expiry break: RED-TEST OK.
   **Layman:** Some of the expiry tests' self-checks fail, and one test will start failing on an ordinary future purchase.
   Kind: audit-fix.
   Source: review-tests-2026-11-28.
 
-- 📋 [LOTTO-0129] **Isolate verify_page and verify_hooks from the caller's environment, and make their claims exact.**
+- ✅ [LOTTO-0129] **Isolate verify_page and verify_hooks from the caller's environment, and make their claims exact.**
   Review: Test
   - tools/verify_page.py::_stub_transport: the urlopen stub sits under
     results._post's gate cache and never clears LOTTO_GATE_FETCH_CACHE;
@@ -604,11 +611,20 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   GIT_* exported — red now, green after; the probe connects while the
   child lives; INV-16's derivation gets its own pure-function case or the
   row is relabelled.
+  Fixed 2026-12-04. verify_page drops LOTTO_GATE_FETCH_CACHE for the
+  run (with it set: INV-27, INV-28 failed and a stub answer was cached;
+  now 66/66, nothing cached). verify_hooks runs verify_privacy through
+  privacy_in(), which strips GIT_* (3 of 10 failed with GIT_DIR and
+  GIT_INDEX_FILE exported; now 10/10). The INV-24 probe connects while
+  the child lives: a stand-in that bound the port and exited passed the
+  old probe, fails the new. spend_over_checkable reports as INV-16
+  (rendering); LOTTO-0002 and LOTTO-0009 say the derivation is checked
+  by nothing.
   **Layman:** A few tests only pass because of how they happen to be started, and two report more than they check.
   Kind: review-fix.
   Source: review-tests-2026-11-28.
 
-- 📋 [LOTTO-0130] **Make the data verifiers' assertions catch what they claim.**
+- ✅ [LOTTO-0130] **Make the data verifiers' assertions catch what they claim.**
   Review: Test
   - tools/verify_watch.py round trip: never compares the address read
     back, which decides sender_known.
@@ -622,6 +638,13 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     feed and an outage ends in a traceback; give them a stub table.
   Check: a format_row break blanking the address goes red; a break
   dropping every win goes red; the probes pass with results._post raising.
+  Fixed 2026-12-04. round_trip compares the address (0 to 4 failures
+  under LOTTO_BREAK=blank_address). The race waits on readiness files:
+  a worker started 3.5 s late was a false red, now green; with the lock
+  removed it still reddens. periods_reconcile holds each kind's won
+  against its own total; new --break wins_dropped passed the old case
+  and fails the new. The INV-31 and INV-121 probes run on stub tables:
+  with results._post raising they ended in a traceback, now exit 0.
   **Layman:** Several tests would still pass if the thing they guard broke, and this makes them able to fail.
   Kind: review-fix.
   Source: review-tests-2026-11-28.

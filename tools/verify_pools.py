@@ -152,6 +152,98 @@ def reaches(ticket, plus_flag):
     return bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
 
 
+# The Lotto divisions the probes below treat as the current set, and the
+# archive page they read: Division 8 spelled as a plain "2", as all three Lotto
+# pools' sampled pages spell it.
+_LOTTO_TIERS = ((6, False), (5, True), (5, False), (4, True), (4, False),
+                (3, True), (3, False), (2, True))
+GAP_PROBE_COUNT = 6
+
+
+def division_gap_probes():
+    """INV-31's and INV-121's probes; returns how many were blind.
+
+    Each runs on stub tables - the current set, the archive page, the feed's
+    oldest division list - never the live feed (LOTTO-0130). Built from the
+    real paying_combinations() after the memo was cleared, they fetched again,
+    so a feed outage ended the whole run in a traceback.
+
+    The ambiguous-label arm is not a hypothetical: all three Lotto pools
+    sample a page whose bottom row reads "2" rather than "2 + Bonus", and
+    both spellings are Division 8 (each page states "eight prize divisions"
+    and carries eight rows). Read as a distinct "Match 2" division it would
+    report a gap on every Lotto pool, which is not what happened: what that
+    row paid is check.plain_two_pays()'s question (INV-79).
+    """
+    healthy = {check.api_label("lotto", h, s): f"DIV {i}"
+               for i, (h, s) in enumerate(_LOTTO_TIERS, 1)}
+    page = {check.site_label("lotto", h, s): 1.0 for h, s in _LOTTO_TIERS
+            if (h, s) != (2, True)}
+    page[check.site_label("lotto", 2, False)] = 1.0
+    real = (check.paying_combinations, check.all_draws, check.payouts,
+            check.divisions)
+    blind = 0
+
+    def current(drop=None):
+        def pays(g, pf=0, pid=100):
+            return {k: v for k, v in healthy.items() if k != drop}
+        return pays
+
+    try:
+        check.all_draws = lambda *a, **k: [
+            {"date": "2026-05-30", "source": "archive", "issue": None},
+            {"date": "2026-06-03", "source": "api", "issue": 1}]
+        check.payouts = lambda *a, **k: page
+        check.divisions = lambda *a, **k: [
+            {"matches": lbl, "winLevelName": lbl} for lbl in healthy]
+
+        # INV-31, both arms, because each fails in the opposite direction and
+        # only one of them is caught by the live half.
+        gap_probes = [
+            # A division the current set genuinely cannot name, in a pool
+            # whose archive pages do carry it. Must be reported.
+            ("a genuinely retired division", "MATCH 3 + BONUS", ["MATCH 3 + BONUS"]),
+            # The plain "2" key when the current set carries neither reading
+            # of it: no reading places it, so it is a real gap and must NOT be
+            # swallowed by the ambiguity rule.
+            ("the plain key when neither reading exists", "MATCH 2 + BONUS", ["MATCH 2"]),
+            # The converse, and the arm that guards the live result: with the
+            # whole set nothing may be reported, or every run cries wolf.
+            ("a healthy pool", None, []),
+        ]
+        for name, drop, want in gap_probes:
+            check.paying_combinations = current(drop)
+            check._retired.clear()
+            if (got := check.retired_divisions("lotto", 0, 100)) != want:
+                print(f"  RETIRED PROBE WRONG, {name}: expected {want}, got {got}")
+                blind += 1
+
+        # INV-121: a division the newest draw no longer names is reported; a
+        # healthy pool reports nothing.
+        for name, drop, want in [("a dropped feed division", "MATCH 3", ["MATCH 3"]),
+                                 ("a healthy pool", None, [])]:
+            check.paying_combinations = current(drop)
+            check._drifted.clear()
+            if (got := check.drifted_divisions("lotto", 0, 100)) != want:
+                print(f"  DRIFT PROBE WRONG, {name}: expected {want}, got {got}")
+                blind += 1
+        # An empty division list names nothing; it must raise, not read clean.
+        check.divisions = lambda *a, **k: []
+        check._drifted.clear()
+        try:
+            check.drifted_divisions("lotto", 0, 100)
+            print("  SILENT on an empty feed division list")
+            blind += 1
+        except RuntimeError:
+            pass
+    finally:
+        (check.paying_combinations, check.all_draws, check.payouts,
+         check.divisions) = real
+        check._retired.clear()
+        check._drifted.clear()
+    return blind
+
+
 def main(argv=()):
     tickets = load()
     facts = dump_facts()
@@ -544,59 +636,10 @@ def main(argv=()):
             )
             stale += 1
 
-    # Both arms, because each fails in the opposite direction and only one of
-    # them is caught by the live half above.
-    #
-    # The ambiguous-label arm is not a hypothetical: all three Lotto pools
-    # sample a page whose bottom row reads "2" rather than "2 + Bonus", and
-    # both spellings are Division 8 (each page states "eight prize divisions"
-    # and carries eight rows). Read as a distinct "Match 2" division it would
-    # report a gap on every Lotto pool, which is not what happened: what that
-    # row paid is check.plain_two_pays()'s question (INV-79).
-    blind = 0
-    real_pays = check.paying_combinations
-    gap_probes = [
-        # A division the current set genuinely cannot name, in a pool whose
-        # archive pages do carry it. Must be reported.
-        ("a genuinely retired division", "MATCH 3 + BONUS", ["MATCH 3 + BONUS"]),
-        # The plain "2" key when the current set carries neither reading of it:
-        # no reading places it, so it is a real gap and must NOT be swallowed
-        # by the ambiguity rule.
-        ("the plain key when neither reading exists", "MATCH 2 + BONUS", ["MATCH 2"]),
-    ]
-    try:
-        for name, drop, want in gap_probes:
-            def _pays(g, pf=0, pid=100, _drop=drop):
-                table = dict(real_pays(g, pf, pid))
-                table.pop(_drop, None)
-                return table
-            check.paying_combinations = _pays
-            check._retired.clear()
-            got = check.retired_divisions("lotto", 0, 100)
-            if got != want:
-                print(f"  MISSED {name}: expected {want}, got {got}")
-                blind += 1
-        # The converse, and the arm that guards the live result above: with the
-        # real division set nothing may be reported, or every run cries wolf.
-        check.paying_combinations = real_pays
-        check._retired.clear()
-        if noise := check.retired_divisions("lotto", 0, 100):
-            print(f"  FALSE GAP on a healthy pool: {noise}")
-            blind += 1
-    finally:
-        check.paying_combinations = real_pays
-        check._retired.clear()
-
-    print(
-        f"retired-division guard: {len(pools)} live pools, {stale} carrying a "
-        f"retired division, {len(gap_probes) + 1} probes, {blind} blind"
-    )
-
     # INV-121 (LOTTO-0105 (c)): INV-31's question for the FEED era. The newest
     # draw sets what pays; a division the pool's oldest feed draw paid and the
     # newest does not name would drop its winners the same way. Live half
-    # first (measured 2026-11-21: none), then three probes, because a check
-    # that can only print zero proves nothing about whether it can still see.
+    # first (measured 2026-11-21: none).
     drifted = 0
     for game, plus_flag, pool_id in pools:
         if gone := check.drifted_divisions(game, plus_flag, pool_id):
@@ -606,40 +649,13 @@ def main(argv=()):
                 f"which the current set does not name"
             )
             drifted += 1
-    real_divs = check.divisions
-    try:
-        # A division the newest draw no longer names: must be reported.
-        def _pays_less(g, pf=0, pid=100):
-            table = dict(real_pays(g, pf, pid))
-            table.pop("MATCH 3", None)
-            return table
-        check.paying_combinations = _pays_less
-        check._drifted.clear()
-        if (got := check.drifted_divisions("lotto", 0, 100)) != ["MATCH 3"]:
-            print(f"  MISSED a dropped feed division: expected ['MATCH 3'], got {got}")
-            blind += 1
-        # The healthy pool: nothing, or every run cries wolf.
-        check.paying_combinations = real_pays
-        check._drifted.clear()
-        if noise := check.drifted_divisions("lotto", 0, 100):
-            print(f"  FALSE DRIFT on a healthy pool: {noise}")
-            blind += 1
-        # An empty division list names nothing; it must raise, not read clean.
-        check.divisions = lambda *a, **k: []
-        check._drifted.clear()
-        try:
-            check.drifted_divisions("lotto", 0, 100)
-            print("  SILENT on an empty feed division list")
-            blind += 1
-        except RuntimeError:
-            pass
-    finally:
-        check.paying_combinations = real_pays
-        check.divisions = real_divs
-        check._drifted.clear()
     stale += drifted
-    print(f"feed-era division guard: {len(pools)} live pools, {drifted} drifted, "
-          f"3 probes, {blind} blind in total")
+    # Both live halves pass today, which is exactly why the probes exist: a
+    # check that can only ever print zero proves nothing about whether it can
+    # still see.
+    blind = division_gap_probes()
+    print(f"retired and drifted divisions: {len(pools)} live pools, {stale} "
+          f"carrying a gap, {GAP_PROBE_COUNT} probes, {blind} blind")
 
     return (
         0

@@ -130,13 +130,25 @@ def round_trip():
          "Played R99.00 Lotto for 1 draw(s)\nRow: 9 address=x, date=1, body=y"),
     ]
     for name, address, date_ms, body in cases:
-        row = watch_sms.format_row(0, address, date_ms, body)
+        if os.environ.get("LOTTO_BREAK") == "blank_address":
+            # RED-TEST (LOTTO-0130): a writer that loses the sender.
+            row = watch_sms.format_row(0, "", date_ms, body)
+        else:
+            row = watch_sms.format_row(0, address, date_ms, body)
         got = tickets.rows(row)
         if len(got) != 1:
             print(f"  ROUND TRIP {name}: read back as {len(got)} records, not 1")
             bad += 1
             continue
-        _address, got_date, got_body = got[0]
+        got_address, got_date, got_body = got[0]
+        # The address decides sender_known (LOTTO-0062), so a writer that lost
+        # or mangled it would flag every new record as from an unknown sender.
+        # format_row turns a comma into a space by design, so that case's
+        # stored form is written out here.
+        want = {"comma in address": "Bank  Std"}.get(name, address)
+        if got_address != want:
+            print(f"  ROUND TRIP {name}: address {got_address!r} != {want!r}")
+            bad += 1
         if got_date != date_ms:
             print(f"  ROUND TRIP {name}: date {got_date} != {date_ms}")
             bad += 1
@@ -353,30 +365,39 @@ def concurrent_appends_serialise():
     the file's contents at READ time and the row index is max(existing) + 1, so
     without the lock every process that reads before any of them writes starts
     from the same index: records are lost and indices repeat. The workers
-    synchronise on a wall-clock deadline because process start-up jitter alone
-    would serialise them and the case would pass over a race it never ran.
+    synchronise on a barrier, because process start-up jitter alone would
+    serialise them and the case would pass over a race it never ran. The
+    barrier is the workers' own readiness files, not a wall-clock deadline: a
+    deadline is missed by a worker that starts late on a loaded machine, which
+    read as a race that never armed (LOTTO-0130).
     """
     bad = 0
     workers, per = 8, 15
     worker = (
-        "import sys, time\n"
+        "import os, sys, time\n"
         f"sys.path.insert(0, {ROOT!r})\n"
         "import watch_sms\n"
-        "base, path, go = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])\n"
+        "base, path, n = int(sys.argv[1]), sys.argv[2], int(sys.argv[3])\n"
         f"msgs = [('Std Bank', 1700000000000 + base * 1000 + i, {BODIES[0]!r})\n"
         f"        for i in range({per})]\n"
-        # Readiness is recorded BEFORE the barrier, so the parent can tell an
-        # overlap that happened from one it merely hoped for.
-        "open(path + '.ready.%d' % base, 'w').write(repr(time.time()))\n"
-        "time.sleep(max(0.0, go - time.time()))\n"
+        "open(path + '.ready.%d' % base, 'w').close()\n"
+        # The barrier: every worker's readiness file exists. A worker never
+        # released writes nothing, which the record count below reports.
+        "end = time.time() + 50\n"
+        "while not all(os.path.exists(path + '.ready.%d' % w) for w in range(n)):\n"
+        "    if time.time() > end:\n"
+        "        sys.exit(1)\n"
+        "    time.sleep(0.001)\n"
+        "go = time.time()\n"
         "watch_sms.append_new(msgs, path)\n"
+        # Released, then finished: the parent compares the two across workers.
+        "open(path + '.times.%d' % base, 'w').write('%r %r' % (go, time.time()))\n"
     )
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "dump.txt")
-        go = time.time() + 3.0
         running = [
             subprocess.Popen([sys.executable, "-c", worker, str(w), path,
-                              str(go)])
+                              str(workers)])
             for w in range(workers)
         ]
         try:
@@ -393,22 +414,29 @@ def concurrent_appends_serialise():
                     proc.kill()
                     proc.wait(timeout=5)
 
-        # Did the race actually ARM? Eight interpreters must each start, import
-        # watch_sms and reach the barrier within the window; on a loaded machine
-        # a late worker simply runs after the others and the appends serialise
-        # by accident. Every assertion below then passes and INV-38 reports
-        # green having never put two writers inside append_new() at once - a
-        # silent false pass, which no red run would surface.
-        ready = []
+        # Did the race actually ARM? Every worker must be released before any
+        # worker's append has finished; otherwise the appends serialised by
+        # accident, every assertion below passes, and INV-38 reports green
+        # having never put two writers inside append_new() at once - a silent
+        # false pass, which no red run would surface.
+        times = []
         for w in range(workers):
-            mark = f"{path}.ready.{w}"
-            ready.append(float(open(mark).read()) if os.path.exists(mark) else None)
-        raw = open(path, errors="replace").read()
+            mark = f"{path}.times.{w}"
+            times.append(tuple(map(float, open(mark).read().split()))
+                         if os.path.exists(mark) else None)
+        raw = open(path, errors="replace").read() if os.path.exists(path) else ""
 
-    late = [w for w, r in enumerate(ready) if r is None or r > go]
-    if late:
-        print(f"  CONCURRENT: worker(s) {late} reached the barrier after it "
-              f"opened, so their appends did not overlap - the race never armed")
+    if None in times:
+        missing = [w for w, t in enumerate(times) if t is None]
+        print(f"  CONCURRENT: worker(s) {missing} never finished an append")
+        bad += 1
+    elif sum(go < min(done for _go, done in times) for go, _done in times) < 2:
+        # Two writers inside append_new() at once is the race; measured
+        # 2026-12-04, all eight are released within a millisecond and an
+        # append takes about half of one, so "all before any finished" is
+        # stricter than the race needs and fails on a correct run.
+        print("  CONCURRENT: no second worker was released before the first "
+              "append finished, so the appends did not overlap - the race never armed")
         bad += 1
 
     records = tickets.rows(raw)

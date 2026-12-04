@@ -68,6 +68,20 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A ticket message claiming millions of draws could freeze the tray for
   seconds and then crash its check. A message claiming more than 100 draws is
   now treated as not a ticket.
+- **The re-buy warning's checks can be trusted again** (LOTTO-0128)
+  Several of the deliberate-fault runs that prove these checks can fail were
+  reporting themselves broken. One fault no longer failed anything at all. One
+  check would also have started failing after an ordinary new purchase.
+- **Two test files no longer depend on how they are started** (LOTTO-0129)
+  The page's checks failed, and could leave fake results in the push gate's
+  shared cache, when that cache was switched on. The commit-hook checks failed
+  when started from inside a git hook. The port check now watches the server
+  while it runs. The spending check now says it covers only how the figure is
+  shown, not how it is worked out.
+- **Several checks can now fail when what they guard breaks** (LOTTO-0130)
+  The message-writer check now compares the sender, and its two-writers test
+  no longer fails on a busy computer. The per-period check now catches lost
+  winnings. The prize-division probes no longer need the results website.
 - **Stopping KDE Connect on purpose keeps it stopped for a minute** (LOTTO-0120)
   The message reader used to start KDE Connect again five seconds after you
   stopped it; it now waits a minute, as designed. It also ignores messages
