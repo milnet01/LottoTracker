@@ -677,7 +677,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: review-fix.
   Source: review-tests-2026-11-28, review-readability-2026-11-28.
 
-- 📋 [LOTTO-0132] **Replay recorded results answers in the verifiers, keeping the source-comparison checks live.**
+- ✅ [LOTTO-0132] **Replay recorded results answers in the verifiers, keeping the source-comparison checks live.**
   Review: Test
   User ruling 2026-11-28 ("Mix"): checks comparing the two results
   sources stay live; every other verifier calling the live API replays
@@ -698,6 +698,21 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Decided by the user 2026-11-28: verify_pools' published-label drift
   check stays live (it compares the code with the live feed, so a saved
   answer could never see a change).
+  Fixed 2026-12-04. results.py replays from the folder named by
+  LOTTO_RESULTS_REPLAY (LOTTO-0019 INV-136): no request reaches the
+  site except inside results.live(); a request the recording lacks, or
+  any once the dump or archive changed, raises ReplayError, which no
+  caller reads as an empty or unreachable source.
+  tools/record_results.py records by running the five verifiers live
+  into a new folder; --if-stale, --check, --where. local-CI.sh records
+  when stale, replays the five, and re-records once if a replay lacks an
+  answer. verify_sources and verify_pools' division-label reach stay
+  live. Proof: with the network cut off below the cache, all five
+  failed before; replayed, all five pass and verify_pools' 12 requests
+  are all inside live(). Gate data block 64.9 s before, 32.0 s after
+  with a fresh recording. verify_page::replay_answers_from_recording
+  red under its three breaks, then green.
+  Open: a stale recording makes the gate as slow as before for that run.
   **Layman:** Most of the pre-publish checking time is spent waiting on the results website, so tests that do not compare the two results sources will use saved answers instead.
   Kind: perf.
   Source: review-tests-2026-11-28.

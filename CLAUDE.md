@@ -30,6 +30,8 @@ python3 backfill.py            # one-off: scrape pre-2026-06-01 results into
                                # per pool per year, backfill.FIRST_YEAR..today
 python3 check.py               # score every ticket, print claimable wins
 python3 results.py             # smoke-test the official API (prints 3 recent draws/game)
+python3 tools/record_results.py  # LOTTO-0132: record the results answers five data
+                               # verifiers replay in the gate; --if-stale, --check
 python3 find_lotto_sms.py      # INSPECT SMSes over KDE Connect: prints, writes
                                # nothing, wider keyword list than the pipeline
 python3 watch_sms.py           # the cable-free import (LOTTO-0003): listen over

@@ -549,6 +549,20 @@ here, not per-spec.
   two integers cannot contain a reference by construction and a test that
   merely looks for one is green before the rule exists (§7).
 
+- **INV-136** — With `results.REPLAY_ENV` (`LOTTO_RESULTS_REPLAY`) naming a
+  recording, `results.py::_post()` answers only from that recording and never
+  reaches the transport, except inside `results.live()`, which asks the site.
+  A request the recording lacks, or any request once a file its manifest lists
+  has changed, raises `results.ReplayError`, which is neither a
+  `RuntimeError` nor an `OSError`. Only the data verifiers set it
+  (LOTTO-0132); `tools/record_results.py` makes the recording.
+  *Test:* `tools/verify_page.py::replay_answers_from_recording`; breaks
+  `replay_goes_live`, `replay_gap_reads_empty` and `replay_ignores_change`.
+  *Breaks when:* a replayed run still asks the site, so the gate waits on it
+  again; a gap raises the error a down or empty source raises, which callers
+  catch and score as unchecked; or a recording made against an older dump keeps
+  answering after the dump changed.
+
 ## 6. Failure modes
 
 - **The API is down for the whole build.** All three attempts fail on the first
@@ -623,6 +637,7 @@ CLAUDE.md's "twenty-two breaks" both move.
 |---|---|---|
 | `post_retries_transport_failure` | INV-27 | `results._post`'s opener stubbed with scripts in turn: raise `URLError` twice then return a canned payload; raise on every attempt; a 503 then a payload; a 429 on every attempt; a 404. Asserts three attempts then success, two attempts after the 503, `ATTEMPTS` attempts then the original 429, one attempt then re-raise on the 404, and that the exception escaping after exhaustion is the *original* object. No socket. |
 | `build_progress_is_visible` | INV-28 | `serve.make_server()` on an ephemeral port, with the same transport stub plus a **stub builder that itself calls `results.draws()`** a known number of times and blocks on a `threading.Event` the case controls (LOTTO-0013's `serve_on()` shape). Driven twice through `serve.refresh()` + `wait_idle(5)`. Three assertions: `GET /status` read **while the second build is still blocked** reports 0, not the first build's total — which is what `reset_on_worker_thread` breaks and nothing else can see; the second build's finished figure equals the first's, not double it; and `page.render()` on a building view carries that figure in its `id="progress"` span, the *server-side* half of INV-28's rendering clause. |
+| `replay_answers_from_recording` | INV-136 | `results._post`'s opener stubbed as above, a throwaway recording holding one answer, and a manifest naming one throwaway input file. Asserts the recorded request is answered with no transport call; an unrecorded one raises `ReplayError` and neither `RuntimeError` nor `OSError`; inside `results.live()` the transport is called once; after the input file is rewritten the recorded request raises the stale-recording error. |
 | `no_comparison_is_not_no_wins` | INV-29 | `serve.make_server()` with a builder returning a scripted sequence of models; `wait_idle(5)` after each refresh. Asserts `found` is `null` after build 1 and an object after build 2, and that `supervise.refresh_message()` returns three distinct strings for `None`, `{"new_wins": 0, "new_cents": 0}` and a positive count. |
 | `notification_carries_no_ticket_data` | INV-30 | `supervise.refresh_message(REFRESH_DONE, found)` driven with `found` widened to carry a win record's fields beside the two integers; asserts the result still matches the fixed shape below, and therefore that no extra field reached it. Driven for all three DONE states, so the pattern covers the null sentence too. |
 
@@ -743,6 +758,7 @@ the poll `Supervisor.refresh()` already makes.
 | INV-28 | `tools/verify_page.py::build_progress_is_visible` |
 | INV-29 | `tools/verify_page.py::no_comparison_is_not_no_wins` |
 | INV-30 | `tools/verify_page.py::notification_carries_no_ticket_data` |
+| INV-136 | `tools/verify_page.py::replay_answers_from_recording` |
 | §4.1 the counter is safe without a lock (one writer) | **nothing** — the argument rests on `State.begin()`, which is checked, but no case asserts that only one thread writes the counter |
 | §4.2 `found` never takes a third shape (neither `{}` nor a zeroed object standing in for `null`) | **nothing** — INV-29's case asserts `null` against an object, so a malformed third shape would reach a cold reader and no further |
 | §4.4 the page's progress element being **updated by the poll** (its initial render is covered by INV-28's case) | **nothing** — `tools/verify_page.py` renders `page.render()` as a string and never executes its JavaScript. The same standing gap LOTTO-0002 §11's last row records for the poll itself; no roadmap id tracks it, and this item does not close it |
@@ -790,6 +806,7 @@ claimed a catcher which, checked, did not catch.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0132-fix | 2026-12-04 | **none dispatched** — amendment, not a review loop | — | — | — | — | LOTTO-0132, from review-tests 2026-11-28: INV-136 added, the replay mode the data verifiers now read the results site through. `replay_answers_from_recording` seen red under each of its three new breaks, then green. |
 | 0126-fix | 2026-12-04 | **none dispatched** — amendment, not a review loop | — | — | — | — | LOTTO-0126, from review-code 2026-11-28: INV-27 now retries an `HTTPError` whose status is in `RETRY_STATUS` (429, 502, 503, 504). `post_retries_transport_failure` gains a 503-then-payload and an always-429 script; seen red under the new break `no_retry_busy`, then green; the 404 one-attempt half stays green. |
 | impl | 2026-08-05 | **none dispatched** — implementation, not a review loop | — | — | — | — | Three clauses corrected by building them. (a) §4.2 said `work()`'s lazy `import results` stays alongside the new module-scope one; it cannot without being two names for one module, so the lazy import goes. (b) §7's `build_progress_is_visible` seam, as written, could not observe `count_per_call`: with a stub that never retries, attempts equal calls and the two implementations agree — the case now scripts one retry, so attempts (3) exceed calls (2). (c) The same case's stub blocked *after* fetching, which made both builds' figures converge and hid the reset defect; it now blocks before fetching, and the reset assertion is taken synchronously the instant `refresh()` returns rather than by polling, which removes the race entirely. All 4 cases green, all 8 new breaks observed red, and the 22 pre-existing breaks re-checked (30/30 red). |
 | 3 | 2026-08-05 | 3 (cold, identical packet) | 0 | 5 | 9 | 10 | **Converged by cap.** 24 verified, all fixed; 1 dismissed. Dimensions: dim4×8, dim5×5, dim10×4, dim7×3, dim15×3, dim1×3, dim2×3, dim6×2, dim12×1. Origin split ≈ 9 draft defects to 10 fix collateral — even for a second loop, so no split trigger fired. The sharpest finding was against loop 2's own reasoning: the reset-placement bullet justified itself with a page counting backwards, and `page.py::render()`'s building branch is `building and not built`, so it renders only during the *first* build and that symptom cannot occur — the defect is in `/status`'s wire value, and the bullet now says so. Two more collateral: §4.1 claimed five requests could exhaust their retries in one build, which contradicts its own re-raise and §6's first bullet (one exhaustion ends the build), and INV-28's third breaking input, added in loop 2, had no break name and no case that could see it — now `reset_on_worker_thread` plus a mid-build `/status` read, taking breaks from twenty-nine to thirty. Draft defects: the `do_GET` sketch silently dropped the `no_build` line one of the cardinal rule's three empty-page states depends on; §2 claimed *every* API request goes through `_post()` when `supervise.py` calls `urlopen` at three sites of its own; and §6 gained three failure modes nobody had written — a failed opening build freezing the counter under a live "Checking your tickets…" notice (which forces a `stale`-arm change in §4.4), a re-priced win being invisible by design, and the dump vanishing between builds. Dismissed for the third time: that LOTTO-0002 owns INV-19 — LOTTO-0013 line 118 says it owns it; the packet did not carry that passage, which is why lanes kept finding it. |

@@ -109,6 +109,21 @@ python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its d
                                   # verify_page
 ```
 
+In the gate, `verify_coverage`, `verify_pools`, `verify_periods`,
+`verify_payouts` and `verify_expiry` read the results site's answers from a
+recording, not the site (LOTTO-0132, LOTTO-0019 INV-136).
+`verify_sources` still asks the site, because it compares the two results
+sources. `verify_pools`' division-label reach check does too, because it
+compares the code with what the feed publishes today. To replay one by hand:
+
+```bash
+python3 tools/record_results.py --if-stale   # remake it when the dump or archive changed
+LOTTO_RESULTS_REPLAY="$(python3 tools/record_results.py --where)" python3 tools/verify_pools.py
+```
+
+Run without that variable, every verifier asks the site, as before. A
+replayed request the recording lacks fails naming `record_results.py`.
+
 `tools/verify_appimage.py` (INV-113, INV-114) is on **neither** lane. It runs
 the built AppImage in the desktop session against copies of the real dump and
 archive, with the phone unreachable, and is run by hand before a release:
@@ -152,6 +167,10 @@ pushed commit's files and message (LOTTO-0109). A push whose tip
 because the verifiers test the checked-out tree. A deletion-only push runs
 the secret scan and no gate. `./local-CI.sh --scope` prints the
 classification and runs nothing.
+
+Before the data verifiers it runs `record_results.py --if-stale`, which asks
+the site only when the recording is stale. A replayed verifier that fails
+for a missing answer is run once more, after one re-record.
 
 `verify_page.py`'s `--break <name>` flag applies one deliberate defect and
 asserts the named case goes red; `--list` shows the breaks. It is not a

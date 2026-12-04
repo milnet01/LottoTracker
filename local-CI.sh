@@ -314,23 +314,46 @@ if [ "$CI_ONLY" -eq 0 ]; then
     FETCH_CACHE=$(mktemp -d "$FETCH_PARENT/lotto-gate-fetch.XXXXXX") || exit 2
     trap 'rm -rf "$FETCH_CACHE"' EXIT
     cached() { LOTTO_GATE_FETCH_CACHE="$FETCH_CACHE" "$@"; }
+    # LOTTO-0132, the user's ruling of 2026-11-28: the five verifiers after
+    # verify_sources read the results site's answers from a recording, so the
+    # gate no longer waits on the site for them. verify_sources compares the
+    # two results sources and stays live, as does verify_pools' label-reach
+    # check (results.live()). The recording is remade first when the dump or
+    # archive has changed; a verifier that asks for an answer it lacks fails
+    # naming record_results.py, and is run once more after one re-record.
+    RECORDING=$(python3 tools/record_results.py --where) || exit 2
+    run "results recording"  cached python3 tools/record_results.py --if-stale
+    replayed() {  # replayed <verifier>
+        local out rc
+        out=$(LOTTO_RESULTS_REPLAY="$RECORDING" LOTTO_GATE_FETCH_CACHE="$FETCH_CACHE" \
+              python3 "$1" 2>&1); rc=$?
+        if [ "$rc" -ne 0 ] && [ ! -e "$FETCH_CACHE/rerecorded" ] \
+           && printf '%s' "$out" | grep -q 'record_results.py'; then
+            : > "$FETCH_CACHE/rerecorded"   # once per gate run: run() is a subshell
+            python3 tools/record_results.py > /dev/null 2>&1
+            out=$(LOTTO_RESULTS_REPLAY="$RECORDING" LOTTO_GATE_FETCH_CACHE="$FETCH_CACHE" \
+                  python3 "$1" 2>&1); rc=$?
+        fi
+        printf '%s\n' "$out"
+        return "$rc"
+    }
     run "verify_sources.py"  cached python3 tools/verify_sources.py
-    run "verify_coverage.py" cached python3 tools/verify_coverage.py
-    run "verify_pools.py"    cached python3 tools/verify_pools.py
+    run "verify_coverage.py" replayed tools/verify_coverage.py
+    run "verify_pools.py"    replayed tools/verify_pools.py
     # Needs the dump AND the archive: periods_reconcile recomputes every
     # bucket from TIER_PRICES and history.covered() over the real tickets
     # (LOTTO-0036 INV-57). Its other three cases are synthetic, but the file
     # fails as a whole without its inputs rather than reporting a weaker pass.
-    run "verify_periods.py"  cached python3 tools/verify_periods.py
+    run "verify_periods.py"  replayed tools/verify_periods.py
     # Needs the dump AND the archive: it reconciles the bank's own payout
     # SMSes against every computed win (LOTTO-0029). A public runner has
     # neither, and the payouts are the one thing that must never reach one.
-    run "verify_payouts.py"  cached python3 tools/verify_payouts.py
+    run "verify_payouts.py"  replayed tools/verify_payouts.py
     # Three of its eight cases need real data and not the same data: the merged
     # draw record for the calendar, and the dump of 561 mostly-finished tickets
     # for the case that proves an expired ticket is never warned about. It has
     # no weak mode on purpose (LOTTO-0034 §7).
-    run "verify_expiry.py"   cached python3 tools/verify_expiry.py
+    run "verify_expiry.py"   replayed tools/verify_expiry.py
 else
     echo "local-CI: --ci, so the six data-dependent verifiers and the"
     echo "          full-strength privacy assertion are NOT run. A green"

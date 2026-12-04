@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import check  # noqa: E402
 import clock  # noqa: E402
+import results  # noqa: E402
 from check import uncheckable_report  # noqa: E402
 from history import all_draws  # noqa: E402
 from tickets import GAME_MAP, load  # noqa: E402
@@ -464,7 +465,12 @@ def main(argv=()):
             for special in ((False, True) if game in ("lotto", "powerball") else (False,))
         }
         try:
-            published = check.paying_combinations(game, plus_flag, pool_id)
+            # Always the live site, even in a replayed run (LOTTO-0132, the
+            # user's decision of 2026-11-28): this compares the code with what
+            # the feed publishes today, and a recording could never see the
+            # feed change.
+            with results.live():
+                published = check.paying_combinations(game, plus_flag, pool_id)
         except RuntimeError as exc:
             # INV-26's runtime half got there first, which is the design. It is
             # reported rather than allowed to abort, so the remaining pools are

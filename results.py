@@ -7,6 +7,7 @@ which Sizekhaya rebuilt as a single-page app after taking over the licence on
 They need no login and no API key. Money values are in cents.
 """
 
+import contextlib
 import hashlib
 import http.client
 import json
@@ -51,18 +52,110 @@ requests_made = 0
 # from disk. Not a cache for the page: a served answer must be a live one.
 GATE_CACHE_ENV = "LOTTO_GATE_FETCH_CACHE"
 
+# Recorded answers for the data verifiers (LOTTO-0132, LOTTO-0019 INV-136).
+# With this set to a folder tools/record_results.py made, every answer comes
+# from that folder and the network is never asked - except inside live(),
+# which the checks comparing code or sources with today's feed open. Nothing
+# but the verifiers sets it: the page and check.py always ask the site.
+REPLAY_ENV = "LOTTO_RESULTS_REPLAY"
+MANIFEST = "manifest.json"
+
+
+class ReplayError(Exception):
+    """A replayed run asked for what its recording cannot answer.
+
+    Either the recording never held that request, or a file it was recorded
+    against has changed since, so it is stale. Deliberately NOT a RuntimeError
+    or an OSError: callers read those as a source that was down or empty, and
+    a gap in a recording must stop the check, never be scored.
+    """
+
+
+_live_depth = 0
+
+
+@contextlib.contextmanager
+def live():
+    """Ask the real site inside this block, even in a replayed run."""
+    global _live_depth
+    _live_depth += 1
+    try:
+        yield
+    finally:
+        _live_depth -= 1
+
+
+def _request_key(path, body):
+    return hashlib.sha256(
+        (path + "\0" + json.dumps(body, sort_keys=True)).encode()
+    ).hexdigest()
+
+
+def file_digest(path):
+    """sha256 of a file's bytes, or None when it does not exist."""
+    try:
+        with open(path, "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+# (path, size, mtime_ns) -> digest, so a run hashes each input once, and again
+# only if the file changes under it.
+_digests = {}
+
+
+def recording_stale(root):
+    """Why the recording in folder root cannot be used, or None when it can.
+
+    Its manifest lists the files it was recorded against with their digests:
+    a changed dump or archive asks for draws the recording never held.
+    """
+    try:
+        with open(os.path.join(root, MANIFEST), encoding="utf-8") as fh:
+            inputs = json.load(fh)["inputs"]
+        items = list(inputs.items())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return f"no readable recording in {root}"
+    for path, want in items:
+        try:
+            st = os.stat(path)
+            stamp = (path, st.st_size, st.st_mtime_ns)
+        except FileNotFoundError:
+            stamp = (path, None, None)
+        if stamp not in _digests:
+            _digests[stamp] = file_digest(path)
+        if _digests[stamp] != want:
+            return f"{os.path.basename(path)} has changed since it was recorded"
+    return None
+
+
+def _replayed(path, body):
+    """The recorded answer, or raise ReplayError. Never touches the network."""
+    root = os.environ[REPLAY_ENV]
+    why = recording_stale(root)
+    if why:
+        raise ReplayError(f"{why}; re-record with python3 tools/record_results.py")
+    try:
+        with open(os.path.join(root, _request_key(path, body) + ".json"),
+                  encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        raise ReplayError(
+            f"{path} {json.dumps(body, sort_keys=True)} is not in the recording; "
+            f"re-record with python3 tools/record_results.py") from None
+
 
 def _gate_cache_file(path, body):
     root = os.environ.get(GATE_CACHE_ENV)
     if not root:
         return None
-    key = hashlib.sha256(
-        (path + "\0" + json.dumps(body, sort_keys=True)).encode()
-    ).hexdigest()
-    return os.path.join(root, key + ".json")
+    return os.path.join(root, _request_key(path, body) + ".json")
 
 
 def _post(path, body):
+    if os.environ.get(REPLAY_ENV) and not _live_depth:
+        return _replayed(path, body)
     cached = _gate_cache_file(path, body)
     if cached and os.path.exists(cached):
         with open(cached, encoding="utf-8") as fh:

@@ -2381,6 +2381,73 @@ def post_retries_transport_failure():
         results.RETRY_STATUS = real_retry_status
 
 
+def replay_answers_from_recording():
+    """INV-136 (LOTTO-0132) - a replayed run answers from its recording alone.
+
+    A recorded request is answered with the transport never reached; one the
+    recording lacks, or any once an input file changed, raises ReplayError,
+    which is neither a RuntimeError nor an OSError, so no caller can score it
+    as an empty or unreachable source; inside results.live() the site is asked.
+    """
+    import results
+
+    root = tempfile.mkdtemp(prefix="lotto-replay-")
+    watched = os.path.join(root, "input.txt")
+    with open(watched, "w", encoding="utf-8") as fh:
+        fh.write("one")
+    with open(os.path.join(root, results.MANIFEST), "w", encoding="utf-8") as fh:
+        json.dump({"inputs": {watched: results.file_digest(watched)}}, fh)
+    with open(os.path.join(root, results._request_key("/x", {"a": 1}) + ".json"),
+              "w", encoding="utf-8") as fh:
+        json.dump({"list": ["recorded"]}, fh)
+    real = (results.REPLAY_ENV, results.ReplayError, results.recording_stale)
+    if broken("replay_goes_live"):
+        # RED-TEST: the variable is never read, so every request is live.
+        results.REPLAY_ENV = "LOTTO_NO_SUCH_VARIABLE"
+    if broken("replay_gap_reads_empty"):
+        # RED-TEST: a gap raised as the error a down source raises.
+        results.ReplayError = RuntimeError  # type: ignore[misc]
+    if broken("replay_ignores_change"):
+        # RED-TEST: the manifest is never compared with the files.
+        results.recording_stale = lambda r: None
+    restore, calls = _stub_transport()
+    os.environ["LOTTO_RESULTS_REPLAY"] = root
+    try:
+        got = results._post("/x", {"a": 1})
+        need(got == {"list": ["recorded"]} and not calls,
+             f"a recorded request got {got!r} after {len(calls)} transport call(s)")
+        try:
+            results._post("/x", {"a": 2})
+            raise Fail("a request the recording lacks was answered")
+        except Fail:
+            raise
+        except (RuntimeError, OSError) as exc:
+            raise Fail(f"a recording gap raised {type(exc).__name__}, which "
+                       "callers read as a source that was down or empty")
+        except Exception as exc:  # noqa: BLE001 - the type is the assertion
+            need(type(exc).__name__ == "ReplayError" and not calls,
+                 f"a recording gap raised {exc!r} after {len(calls)} call(s)")
+        with results.live():
+            got = results._post("/x", {"a": 1})
+        need(len(calls) == 1 and got == {"list": []},
+             f"inside live() the site was asked {len(calls)} time(s), got {got!r}")
+        with open(watched, "w", encoding="utf-8") as fh:
+            fh.write("changed")
+        try:
+            results._post("/x", {"a": 1})
+            raise Fail("a recording whose input changed still answered")
+        except Fail:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the message is the assertion
+            need("changed since it was recorded" in str(exc),
+                 f"a changed input raised {exc!r}, not the stale-recording error")
+    finally:
+        restore()
+        os.environ.pop("LOTTO_RESULTS_REPLAY", None)
+        shutil.rmtree(root, ignore_errors=True)
+        results.REPLAY_ENV, results.ReplayError, results.recording_stale = real
+
+
 class _CountingStub:
     """A builder that really reaches results._post(), and blocks until released.
 
@@ -4299,6 +4366,7 @@ CASES = [
     ("stop_never_raises_or_misses", "0118", stop_never_raises_or_misses),
     ("no_tray_ends_on_signal", "0118", no_tray_ends_on_signal),
     ("post_retries_transport_failure", "INV-27", post_retries_transport_failure),
+    ("replay_answers_from_recording", "INV-136", replay_answers_from_recording),
     ("build_progress_is_visible", "INV-28", build_progress_is_visible),
     ("no_comparison_is_not_no_wins", "INV-29", no_comparison_is_not_no_wins),
     ("notification_carries_no_ticket_data", "INV-30", notification_carries_no_ticket_data),
@@ -4423,6 +4491,9 @@ BREAKS = {
     "no_retry": "post_retries_transport_failure",
     "retry_http_error": "post_retries_transport_failure",
     "no_retry_busy": "post_retries_transport_failure",
+    "replay_goes_live": "replay_answers_from_recording",
+    "replay_gap_reads_empty": "replay_answers_from_recording",
+    "replay_ignores_change": "replay_answers_from_recording",
     "no_counter_reset": "build_progress_is_visible",
     "reset_on_worker_thread": "build_progress_is_visible",
     "count_per_call": "build_progress_is_visible",
@@ -4762,8 +4833,11 @@ def main(argv):
     # results._post answers from disk without reaching the stub, and a stub's
     # canned answer is written there for the gate's real verifiers to read.
     # Dropped for the whole run, so the children the cases spawn lose it too.
+    # Nor be answered from a recording (LOTTO-0132): the stubs would never be
+    # reached, and the case that sets the variable sets it itself.
     import results
     os.environ.pop(results.GATE_CACHE_ENV, None)
+    os.environ.pop(results.REPLAY_ENV, None)
     if BREAK:
         need_case = BREAKS.get(BREAK)
         if need_case is None:

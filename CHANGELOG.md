@@ -36,6 +36,16 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   free app installer, it installs and asks for SMS directly. The README's
   phone steps say how.
 
+### Changed
+
+- **The pre-push checks wait less on the results website** (LOTTO-0132)
+  Five checks now read the website's answers from a saved recording, so they
+  pass even when the site is down. The two checks that compare against the
+  site as it is today still ask it. Measured 2026-12-04 with a fresh
+  recording: those six checks took 32 s, down from 65 s. When new SMSes or
+  results arrive, the gate first makes a new recording, which takes as long
+  as the old way. `python3 tools/record_results.py` makes one by hand.
+
 ### Fixed
 
 - **A win whose claim date has passed is no longer offered** (LOTTO-0122)
