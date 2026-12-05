@@ -26,12 +26,21 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 import clock
 import paths
 import supervise
-import watch_sms  # for the dump's path only; nothing here imports dbus
 
 # From the bundle in the AppImage, the repository otherwise (LOTTO-0015 INV-106).
 ICON_RUNNING = paths.resource("icons", "tray-running.svg")
 ICON_STOPPED = paths.resource("icons", "tray-stopped.svg")
+# The menu's wording, named once. A busy item shows its "…ing" label until
+# _end() puts back the text it had. supervise.new_ticket_notice() names some
+# of these; verify_watch::notice_names_a_live_action reads them from here.
+OPEN_LABEL = "Open page"
+REFRESH_LABEL = "Refresh results now"
+REFRESHING_LABEL = "Refreshing…"
 FETCH_LABEL = "Fetch older results"
+FETCHING_LABEL = "Fetching older results…"
+STOP_LABEL = "Stop server"
+START_LABEL = "Start server"
+QUIT_LABEL = "Quit (stops the server)"
 POLL_MS = 5000  # bounds how long the icon can claim a dead server is running
 
 
@@ -172,7 +181,7 @@ def run_async(fn, on_done):
 def dump_size():
     """Bytes in the SMS dump, or 0. LOTTO-0003's growth signal."""
     try:
-        return os.path.getsize(watch_sms.DUMP)
+        return os.path.getsize(paths.DUMP)
     except OSError:
         return 0
 
@@ -185,6 +194,7 @@ class LottoTray(QSystemTrayIcon):
         self.running_icon = QIcon(ICON_RUNNING)
         self.stopped_icon = QIcon(ICON_STOPPED)
         self.busy = False  # one long action at a time
+        self.rest_label = ""  # the busy item's text before _begin()
         # The baseline for "has a new ticket arrived?". Taken before the
         # watcher is started, so the first thing it appends is noticed.
         self.dump_size = dump_size()
@@ -198,13 +208,13 @@ class LottoTray(QSystemTrayIcon):
         self.evening = supervise.EveningCheck(clock.now())  # LOTTO-0028
 
         menu = QMenu()
-        self.act_open = menu.addAction("Open page", self.open_page)
-        self.act_refresh = menu.addAction("Refresh results now", self.refresh)
+        self.act_open = menu.addAction(OPEN_LABEL, self.open_page)
+        self.act_refresh = menu.addAction(REFRESH_LABEL, self.refresh)
         self.act_fetch = menu.addAction(FETCH_LABEL, self.fetch_older)
         menu.addSeparator()
-        self.act_toggle = menu.addAction("Stop server", self.toggle)
+        self.act_toggle = menu.addAction(STOP_LABEL, self.toggle)
         menu.addSeparator()
-        menu.addAction("Quit (stops the server)", self.quit)
+        menu.addAction(QUIT_LABEL, self.quit)
         self.setContextMenu(menu)
 
         self.activated.connect(
@@ -241,7 +251,7 @@ class LottoTray(QSystemTrayIcon):
                 if on
                 else "Lotto Tracker — server stopped"
             )
-        self.act_toggle.setText("Stop server" if on else "Start server")
+        self.act_toggle.setText(STOP_LABEL if on else START_LABEL)
         # _begin() disabled it for a Start; nothing else turns it back on, and
         # the new-ticket notice names it while the server is stopped (LOTTO-0118).
         self.act_toggle.setEnabled(True)
@@ -356,14 +366,18 @@ class LottoTray(QSystemTrayIcon):
                 else QSystemTrayIcon.MessageIcon.Information)
         self.showMessage("Lotto Tracker", body, icon, 5000)
 
-    def _begin(self, action, doing):
+    def _begin(self, action, doing, busy_label=None):
         self.busy = True
         self.setToolTip(f"Lotto Tracker — {doing}…")
         action.setEnabled(False)
+        # What _end() puts back: the text the item had, never a copy of it.
+        self.rest_label = action.text()
+        if busy_label:
+            action.setText(busy_label)
 
-    def _end(self, action, label):
+    def _end(self, action):
         self.busy = False
-        action.setText(label)
+        action.setText(self.rest_label)
         self.sync()
 
     def open_page(self):
@@ -372,7 +386,7 @@ class LottoTray(QSystemTrayIcon):
         self._begin(self.act_open, "starting")
 
         def finished(ok, msg):
-            self._end(self.act_open, "Open page")
+            self._end(self.act_open)
             if not ok:
                 self.note(f"The server is not answering: {msg}", bad=True)
             elif msg == "no browser":
@@ -410,11 +424,10 @@ class LottoTray(QSystemTrayIcon):
         """One refresh, from the menu or the evening check; `report` says the result."""
         if self.busy:
             return
-        self._begin(self.act_refresh, "refreshing")
-        self.act_refresh.setText("Refreshing…")
+        self._begin(self.act_refresh, "refreshing", REFRESHING_LABEL)
 
         def finished(ok, msg):
-            self._end(self.act_refresh, "Refresh results now")
+            self._end(self.act_refresh)
             report(ok, msg)
 
         run_async(self.sup.refresh, finished)
@@ -428,11 +441,10 @@ class LottoTray(QSystemTrayIcon):
         """
         if self.busy:
             return
-        self._begin(self.act_fetch, "fetching older results")
-        self.act_fetch.setText("Fetching older results…")
+        self._begin(self.act_fetch, "fetching older results", FETCHING_LABEL)
 
         def finished(ok, msg):
-            self._end(self.act_fetch, FETCH_LABEL)
+            self._end(self.act_fetch)
             outcome = msg if ok else supervise.FETCH_FAILED
             self.note(supervise.FETCH_MESSAGE[outcome],
                       bad=outcome != supervise.FETCH_DONE)
@@ -453,7 +465,7 @@ class LottoTray(QSystemTrayIcon):
         self._begin(self.act_toggle, "starting")
 
         def finished(ok, msg):
-            self._end(self.act_toggle, "Stop server")
+            self._end(self.act_toggle)
             if ok:
                 self.note("Server started.")
             else:

@@ -19,11 +19,18 @@ import serve  # noqa: E402
 import verify_page  # noqa: E402
 
 
+# Each ticket's one bought date, which its entries and its ticket row share.
 BOUGHT = {"demo-lotto": "2026-07-04", "demo-powerball": "2026-07-25",
           "demo-daily": "2026-08-10"}
 
 
-def entry(ref, game, plus, cost, covered, remaining, won, boards, scorable=True, reason=None):
+def entry(ref, game, plus, *, cost, covered, remaining, won, boards,
+          scorable=True, reason=None):
+    """One entry row: the ticket `ref`'s tier `plus` (0 base, 1 Plus, 2 Plus 2).
+
+    An unscorable entry gets None for its won and draw figures, as the real
+    model does: "not checkable", never a zero.
+    """
     return {"ref": ref, "bought": BOUGHT[ref], "game": game, "plus_flag": plus, "pool_id": 0,
             "cost_cents": cost, "scorable": scorable, "reason": reason,
             "won_cents": won if scorable else None,
@@ -31,19 +38,34 @@ def entry(ref, game, plus, cost, covered, remaining, won, boards, scorable=True,
             "draws_remaining": remaining if scorable else None, "boards": boards}
 
 
-L = [{"line": "A", "numbers": [4, 11, 19, 27, 38, 52], "special": None},
-     {"line": "B", "numbers": [2, 9, 23, 31, 44, 50], "special": None}]
-P = [{"line": "A", "numbers": [7, 14, 22, 35, 41], "special": 12}]
-D = [{"line": "A", "numbers": [3, 8, 17, 25, 33], "special": None}]
+def ticket(ref, game, *, cost, boards, start):
+    """One ticket row. `start` is its first draw, which the Overview's
+    "running out" list counts ten draws on from; it is set so all three
+    tickets are still running on the demo day."""
+    return {"ref": ref, "game": game, "cost_cents": cost, "boards": boards,
+            "ndraws": 10, "resolved": True, "bought": BOUGHT[ref], "start": start}
+
+
+LOTTO_BOARDS = [{"line": "A", "numbers": [4, 11, 19, 27, 38, 52], "special": None},
+                {"line": "B", "numbers": [2, 9, 23, 31, 44, 50], "special": None}]
+POWERBALL_BOARDS = [{"line": "A", "numbers": [7, 14, 22, 35, 41], "special": 12}]
+DAILY_BOARDS = [{"line": "A", "numbers": [3, 8, 17, 25, 33], "special": None}]
 
 entries = [
-    entry("demo-lotto", "lotto", 0, 2000, 10, 0, 5000, L),
-    entry("demo-lotto", "lotto", 1, 1000, 10, 0, 0, L),
-    entry("demo-lotto", "lotto", 2, 1000, 10, 0, 0, L),
-    entry("demo-powerball", "powerball", 0, 1500, 6, 4, 1500, P),
-    entry("demo-powerball", "powerball", 1, 1000, 6, 4, 1200, P),
-    entry("demo-daily", "daily", 0, 1500, 3, 2, 0, D),
-    entry("demo-daily", "daily", 1, 750, 0, 0, 0, D, scorable=False,
+    entry("demo-lotto", "lotto", 0, cost=2000, covered=10, remaining=0,
+          won=5000, boards=LOTTO_BOARDS),
+    entry("demo-lotto", "lotto", 1, cost=1000, covered=10, remaining=0,
+          won=0, boards=LOTTO_BOARDS),
+    entry("demo-lotto", "lotto", 2, cost=1000, covered=10, remaining=0,
+          won=0, boards=LOTTO_BOARDS),
+    entry("demo-powerball", "powerball", 0, cost=1500, covered=6, remaining=4,
+          won=1500, boards=POWERBALL_BOARDS),
+    entry("demo-powerball", "powerball", 1, cost=1000, covered=6, remaining=4,
+          won=1200, boards=POWERBALL_BOARDS),
+    entry("demo-daily", "daily", 0, cost=1500, covered=3, remaining=2,
+          won=0, boards=DAILY_BOARDS),
+    entry("demo-daily", "daily", 1, cost=750, covered=0, remaining=0,
+          won=0, boards=DAILY_BOARDS, scorable=False,
           reason="predates all draw data for this pool (earliest 26 Sep 2025)"),
 ]
 
@@ -75,17 +97,18 @@ wins = [
      "accepted": True},
 ]
 
+# verify_page.fixture_model() is the hand-made model the page verifier
+# renders: every key page.render() reads, with invented values. This
+# replaces the parts a screenshot shows.
 model = verify_page.fixture_model()
 model.update({
     "wins": wins,
     "entries": entries,
     "tickets": [
-        {"ref": "demo-lotto", "game": "lotto", "cost_cents": 4000, "boards": 2,
-         "ndraws": 10, "resolved": True, "bought": "2026-09-05", "start": "2026-09-05"},
-        {"ref": "demo-powerball", "game": "powerball", "cost_cents": 2500, "boards": 1,
-         "ndraws": 10, "resolved": True, "bought": "2026-08-25", "start": "2026-08-25"},
-        {"ref": "demo-daily", "game": "daily", "cost_cents": 2250, "boards": 1,
-         "ndraws": 10, "resolved": True, "bought": "2026-09-21", "start": "2026-09-21"},
+        ticket("demo-lotto", "lotto", cost=4000, boards=2, start="2026-09-05"),
+        ticket("demo-powerball", "powerball", cost=2500, boards=1,
+               start="2026-08-25"),
+        ticket("demo-daily", "daily", cost=2250, boards=1, start="2026-09-21"),
     ],
     # The Bank's record tab: the Lotto win agrees, and two tickets differ. One
     # win has no payment; one payment has no win the app could score, because
@@ -115,6 +138,8 @@ model.update({
 model["running"] = serve.running_view(model, datetime.date(2026, 9, 25))
 
 out = sys.argv[1]
-with open(out, "w") as fh:
+# UTF-8 whatever the locale: the page holds non-ASCII text, and the page
+# declares UTF-8 (LOTTO-0141).
+with open(out, "w", encoding="utf-8") as fh:
     fh.write(page.render(model, "demo-token"))
 print("wrote", out)

@@ -1068,6 +1068,31 @@ def empty_list_is_not_finished():
     return bad
 
 
+def run_state_is_complete():
+    """LOTTO-0137: every field run() reads is set when its state is made.
+
+    run()'s state was a dict whose literal lacked started, water and known;
+    only begin_catchup() added them, so a read on any other path raised
+    KeyError. The fields read are scraped from run()'s source, so a new one
+    is checked the day it is added.
+    """
+    import inspect
+
+    read = set(re.findall(r"\bstate\.(\w+)", inspect.getsource(watch_sms.run)))
+    # Anti-vacuity: a scrape that finds nothing passes every check below.
+    if len(read) < 5:
+        print(f"  STATE: scraped only {sorted(read)} from run()")
+        return 1
+    bad = 0
+    for conv in (None, object()):
+        fresh = watch_sms.RunState(conv)
+        missing = sorted(n for n in read if not hasattr(fresh, n))
+        if missing:
+            print(f"  STATE: a fresh state (conv={conv!r}) lacks {missing}")
+            bad += 1
+    return bad
+
+
 def notice_names_a_live_action():
     """INV-37: the new-ticket notice names something the user can click.
 
@@ -1079,17 +1104,24 @@ def notice_names_a_live_action():
     Which items are disabled in that state is read out of tray.py rather than
     repeated here, so re-enabling one, or renaming it, moves this case with it
     instead of leaving the notice quietly wrong again. A scrape by regex over
-    the whole file, so it is not anchored to any position in it.
+    the whole file, so it is not anchored to any position in it. tray.py
+    names each label once as a *_LABEL constant (LOTTO-0140); an item's
+    labels are the constants its addAction(), setText() and _begin() calls
+    name, and any literal they still quote.
     """
     bad = 0
     src = open(os.path.join(ROOT, "tray.py"), errors="replace").read()
+    named = dict(re.findall(r'^(\w+_LABEL)\s*=\s*"([^"]+)"', src, flags=re.M))
 
     label_of = {}
     for pattern in (r"self\.(act_\w+)\s*=\s*menu\.addAction\((.*?)\)",
-                    r"self\.(act_\w+)\.setText\((.*?)\)"):
+                    r"self\.(act_\w+)\.setText\((.*?)\)",
+                    r"self\._begin\(self\.(act_\w+),(.*?)\)"):
         for var, call in re.findall(pattern, src, flags=re.S):
-            label_of.setdefault(var, set()).update(
-                re.findall(r'"([^"]+)"', call))
+            labs = label_of.setdefault(var, set())
+            labs.update(re.findall(r'"([^"]+)"', call))
+            labs.update(named[n] for n in re.findall(r"\b\w+_LABEL\b", call)
+                        if n in named)
     # Everything gated on the server running is unavailable while it is not.
     gated = set(re.findall(r"self\.(act_\w+)\.setEnabled\(on\)", src))
     dead = {lab for var in gated for lab in label_of.get(var, ())}
@@ -1338,6 +1370,7 @@ CASES = (
     ("history_requests_are_paced", history_requests_are_paced),
     ("idle_watcher_stops_its_timer", idle_watcher_stops_its_timer),
     ("history_replies_read_the_dump_once", history_replies_read_the_dump_once),
+    ("run_state_is_complete", run_state_is_complete),
     ("notice_names_a_live_action", notice_names_a_live_action),
     ("empty_list_is_not_finished", empty_list_is_not_finished),
     ("android_import", android_import),

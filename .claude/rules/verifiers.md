@@ -76,7 +76,9 @@ python3 tools/verify_watch.py     # INV-32..INV-39: the cable-free SMS path writ
                                   # INV-133/134: another device's signals and a
                                   # failed signal-path write are handled, and
                                   # history is asked a few threads per tick.
-                                  # LOTTO-0134: a caught-up watcher runs no timer
+                                  # LOTTO-0134: a caught-up watcher runs no timer.
+                                  # LOTTO-0137: run()'s state sets every field it
+                                  # reads when it is made
 python3 tools/verify_senders.py   # INV-72..INV-75: a lottery SMS from a sender
                                   # the bank is not known to use is KEPT and
                                   # flagged on the page and in check.py, never

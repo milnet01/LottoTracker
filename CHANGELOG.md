@@ -38,6 +38,13 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Three helper files tidied, with nothing you would notice** (LOTTO-0137, LOTTO-0140, LOTTO-0141)
+  The SMS watcher's main loop keeps its working state in one named object
+  that starts every field, so no path can read a field that is not there yet.
+  The tray names each menu label once and takes the SMS file's location from
+  the one place that decides it. The screenshot page generator reads more
+  plainly and writes its page as UTF-8 on any computer; before, it failed
+  where the system's text setting was plain ASCII.
 - **A refresh asks the results website less, and lets go of what it read** (LOTTO-0133)
   Each refresh now fetches each game's draw list once, not once per pool and
   again for the prize divisions: 3 list requests instead of 13, 27 requests

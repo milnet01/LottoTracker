@@ -374,7 +374,8 @@ Re-entering the catch-up re-reads **everything the bound depends on** — the
 high-water mark (the watcher wrote while the daemon was up), the known-thread
 set, and `pulled`, which has to forget what it asked the dead proxy for or the
 replacement asks for nothing. Closing those over once made the cycle run-once;
-they live in the state dict for that reason.
+they live in `run()`'s state object (`RunState`) for that reason, and that
+object sets every field when it is made (LOTTO-0137).
 
 ## 5. Invariants
 
@@ -596,7 +597,7 @@ snapshot entry**, 543 of them on this phone, on every start rather than only
 the first. Roughly 114 MB of reads inside the measured 21 seconds, which is why
 nobody noticed it.
 
-The filter and the WRITE are now separate: `accept()` decides and remembers the
+The filter and the WRITE are now separate: `accept_and_note_thread()` decides and remembers the
 thread, `record()` persists a whole batch in one `append_new()` and one
 `write_threads()`. **Measured after the change: 543 synthetic messages through
 `snapshot()` produce one `append_new()` call, and all 543 are still written.**

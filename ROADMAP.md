@@ -846,7 +846,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: optimize.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0137] **Give watch_sms.py's run loop a typed state object and clear names.**
+- ✅ [LOTTO-0137] **Give watch_sms.py's run loop a typed state object and clear names.**
   Review: Debt
   - watch_sms.py::run: about 200 lines of nested closures sharing an
     untyped state dict; started, water and known are missing from its
@@ -862,6 +862,16 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   loop.
   Check: verify_watch green; a fresh state object holds every key before
   begin_catchup.
+  Fixed 2026-12-05. run()'s state is watch_sms.RunState, a class with
+  __slots__ that sets every field when made; on HEAD the dict literal
+  lacked started, water and known (KeyError on a fresh state).
+  pull_targets()'s parameter is newest_held, no longer shadowing
+  high_water(). Watch.accept is accept_and_note_thread. The SystemExit
+  catches are gone: conversations_iface() raises RuntimeError since
+  LOTTO-0050, and nothing else connect() reaches calls sys.exit.
+  verify_watch::run_state_is_complete passes, and fails with a field's
+  starting value removed; the 23 cases that drive the real run() still
+  pass.
   **Layman:** The message reader's main loop is hard to follow and change safely, and this tidies it without changing what it does.
   Kind: refactor.
   Source: review-readability-2026-11-28.
@@ -907,7 +917,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: refactor.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0140] **Name the tray's menu labels once and import the dump path from paths.**
+- ✅ [LOTTO-0140] **Name the tray's menu labels once and import the dump path from paths.**
   Review: Debt
   - tray.py menu labels are hand-copied literals, and _end can restore an
     old text; verify_watch scrapes them, so update its anchors in the
@@ -916,11 +926,19 @@ Work this section before the rest of the roadmap. Each item comes from the four 
     verify_paths sets watch_sms.DUMP before importing tray, so check it
     first.
   Check: verify_watch's notice-vs-menu case and verify_paths green.
+  Fixed 2026-12-05. tray.py names each menu label once as a *_LABEL
+  constant; _begin() takes the busy label and _end() puts back the text
+  the item had, so no copy can go stale. dump_size() reads paths.DUMP and
+  tray.py no longer imports watch_sms; no verifier steered the tray
+  through watch_sms.DUMP. verify_watch::notice_names_a_live_action failed
+  on the new tray (scraped nothing), passes once its scrape resolves the
+  constants, and still fails on a notice naming a disabled item.
+  verify_paths 8 of 8.
   **Layman:** The tray's menu wording is typed out in several places, and this keeps one copy.
   Kind: refactor.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0141] **Tidy tools/demo_page.py and write its page as UTF-8.**
+- ✅ [LOTTO-0141] **Tidy tools/demo_page.py and write its page as UTF-8.**
   Review: Debt
   - tools/demo_page.py writes the page with no encoding (review-code).
   - tools/demo_page.py::entry takes eight positional arguments; its
@@ -928,6 +946,14 @@ Work this section before the rest of the roadmap. Each item comes from the four 
     dates; fixture_model's origin in verify_page is unstated.
   Check: run it under LC_ALL=C with non-ASCII text (red, then green); the
   demo page's tickets show one date each; output otherwise unchanged.
+  Fixed 2026-12-05. demo_page.py writes UTF-8: on HEAD, LC_ALL=C with
+  PYTHONUTF8=0 and PYTHONCOERCECLOCALE=0 raised UnicodeEncodeError (the
+  page holds a section sign); now it writes, identical to a UTF-8 run.
+  entry() takes keyword arguments, the boards are LOTTO_BOARDS,
+  POWERBALL_BOARDS and DAILY_BOARDS, a ticket() helper gives each ticket
+  the one bought date its entries show (start stays its first draw), and
+  fixture_model()'s origin is stated. The page is byte-identical to
+  HEAD's.
   **Layman:** The screenshot page generator is awkward to read and writes its file in whatever text encoding the computer uses.
   Kind: refactor.
   Source: review-readability-2026-11-28.
