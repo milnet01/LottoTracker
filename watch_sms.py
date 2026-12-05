@@ -215,7 +215,10 @@ KDECONNECT = "org.kde.kdeconnect"
 QUIET = 8.0     # seconds of silence that count as "the phone has finished"
 CATCHUP_CAP = 1200.0   # ceiling on the whole catch-up, in case it never quiets
 RETRY_EVERY = 60.0     # how often to reach for KDE Connect once it has gone
-# History requests sent per two-second tick. Sent all at once on a first run,
+# Seconds between ticks of run()'s timer. It runs only while there is work:
+# waiting, discovering or catching up. Listening needs none (LOTTO-0134).
+TICK_S = 2
+# History requests sent per tick. Sent all at once on a first run,
 # kdeconnectd crashed about a minute in (LOTTO-0121). Three is a guess, not a
 # measured safe rate: 543 threads then take about six minutes.
 PULL_PER_TICK = 3
@@ -228,7 +231,7 @@ def discovery_settled(count, still, elapsed):
     measured 2026-11-02, a cold daemon's list stays empty for the first seconds
     after the request and then grows for about ten minutes.
     """
-    return (count > 0 and still * 2 >= QUIET) or elapsed > CATCHUP_CAP
+    return (count > 0 and still * TICK_S >= QUIET) or elapsed > CATCHUP_CAP
 
 
 def decode(msg):
@@ -553,15 +556,25 @@ def run(once=False, path=DUMP, threads_path=THREADS):
     state = {"phase": "discovering" if conv else "waiting", "count": -1,
              "still": 0, "retry_at": 0.0, "conv": conv, "seen": None,
              # None means "not currently waiting"; tick() starts the clock.
-             "waiting_since": None}
+             "waiting_since": None,
+             # Whether tick()'s timer is running. It stops once listening.
+             "ticking": False}
+
+    def arm():
+        """Start tick()'s timer unless it runs already."""
+        if not state["ticking"]:
+            state["ticking"] = True
+            GLib.timeout_add_seconds(TICK_S, tick)
 
     def wait_again(retry_at=None):
         """Back to waiting. Live signals write straight away meanwhile; what
-        a catch-up held is flushed by the next one, or at exit."""
+        a catch-up held is flushed by the next one, or at exit. Re-arms the
+        timer, which a listening watcher has stopped."""
         state["phase"] = "waiting"
         watch.buffering = False
         if retry_at is not None:
             state["retry_at"] = retry_at
+        arm()
 
     # A signal's write failed: catch up again, at once (LOTTO-0120).
     watch.on_failure = lambda: wait_again(0.0)
@@ -620,19 +633,6 @@ def run(once=False, path=DUMP, threads_path=THREADS):
     )
 
     loop = GLib.MainLoop()
-    if conv:
-        # connect() only builds a proxy and calls nothing, so it succeeds
-        # against a daemon that is up but not ready. This is the FIRST call,
-        # and at boot it raised UnknownInterface: the device object was there
-        # before its conversations plugin was (LOTTO-0097). Unguarded, that
-        # left run() and stopped the watcher for the session - the INV-39
-        # breach the guard above exists to prevent. Same wait as tick()'s.
-        try:
-            begin_catchup()
-        except (Exception, SystemExit) as err:  # noqa: BLE001 - "not yet"
-            wait_again(time.monotonic() + RETRY_EVERY)
-            print(f"KDE Connect is not ready yet ({err.__class__.__name__}) "
-                  "- waiting for it.", flush=True)
 
     def tick():
         """Two seconds at a time: reconnect, fill, catch up, then idle."""
@@ -698,8 +698,12 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             print(f"catch-up failed: {type(exc).__name__} - retrying",
                   file=sys.stderr, flush=True)
             wait_again()
-        if once and state["phase"] == "listening":
-            loop.quit()
+        if state["phase"] == "listening":
+            # Nothing left to do on a timer: a live signal writes at once,
+            # and wait_again() re-arms for a reconnect or a failed write.
+            state["ticking"] = False
+            if once:
+                loop.quit()
             return False
         return True
 
@@ -739,7 +743,21 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             watch.buffering = False
             state["phase"] = "listening"
 
-    GLib.timeout_add_seconds(2, tick)
+    # Below tick(), because a failure here arms the timer that runs it.
+    if conv:
+        # connect() only builds a proxy and calls nothing, so it succeeds
+        # against a daemon that is up but not ready. This is the FIRST call,
+        # and at boot it raised UnknownInterface: the device object was there
+        # before its conversations plugin was (LOTTO-0097). Unguarded, that
+        # left run() and stopped the watcher for the session - the INV-39
+        # breach the guard above exists to prevent. Same wait as tick()'s.
+        try:
+            begin_catchup()
+        except (Exception, SystemExit) as err:  # noqa: BLE001 - "not yet"
+            wait_again(time.monotonic() + RETRY_EVERY)
+            print(f"KDE Connect is not ready yet ({err.__class__.__name__}) "
+                  "- waiting for it.", flush=True)
+    arm()
     if not once:
         print("listening for new lottery SMSes over KDE Connect "
               f"(known threads: {len(watch.threads)})", flush=True)

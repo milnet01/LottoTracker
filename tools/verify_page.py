@@ -1846,9 +1846,17 @@ else:
 supervise.read_settings = lambda: {{"autostart": False, "open_on_start": False}}
 tray.dump_size = lambda: 0
 tray.QSystemTrayIcon.isSystemTrayAvailable = staticmethod(lambda: True)
+# Nothing else may run Python on a timer, so only the signal's own wake can
+# get it noticed (LOTTO-0134): the state poll waits past the case's deadline,
+# and the watcher's early-death check answers at once.
+tray.POLL_MS = 10 ** 7
+real_watch.died_early = lambda self: False
 
 if os.environ.get("LOTTO_BREAK") == "signal_orphans_children":
     tray.quit_on_signals = lambda app: None
+if os.environ.get("LOTTO_BREAK") == "signal_not_woken":
+    import signal
+    signal.set_wakeup_fd = lambda fd: -1
 
 raise SystemExit(tray.main())
 '''
@@ -4526,6 +4534,7 @@ BREAKS = {
     "tray_icon_when_managed": "tray_headless_when_managed",
     "headless_stops_server": "tray_headless_when_managed",
     "signal_orphans_children": "tray_signal_reaps_children",
+    "signal_not_woken": "tray_signal_reaps_children",
     "tray_shown_blank": "tray_has_icon_before_show",
     "no_retry": "post_retries_transport_failure",
     "retry_http_error": "post_retries_transport_failure",

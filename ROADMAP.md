@@ -762,7 +762,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: optimize.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0134] **Cut the tray's and watcher's idle wakeups.**
+- ✅ [LOTTO-0134] **Cut the tray's and watcher's idle wakeups.**
   Review: Codebase
   - tray.py::quit_on_signals: a 250 ms wake timer all session; use
     signal.set_wakeup_fd with a QSocketNotifier (INV-99 must stay green).
@@ -782,11 +782,31 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   re-runs a catch-up by setting the waiting phase. Stopping the tick
   after catch-up must re-arm it in both cases. verify_watch's
   history_requests_are_paced and signal_write_failure_is_caught hold it.
+  Fixed 2026-12-05. tray.quit_on_signals() wakes through
+  signal.set_wakeup_fd and a QSocketNotifier instead of a 250 ms timer.
+  sync() sets the icon and tooltip only when the running state changes.
+  watch_sms.run()'s tick (now TICK_S, which discovery_settled uses)
+  stops once listening; wait_again() re-arms it, so a daemon going away
+  and a failed signal-path write both restart it. Idle wakeups, context
+  switches a second over 30 s on test copies: tray 4.03 to 0.23, watcher
+  0.53 to 0.03 (live before: tray 4.92, watcher 0.60; perf's sched
+  tracepoints need root, so /proc counts).
+  verify_watch::idle_watcher_stops_its_timer red on HEAD (tick never
+  stops, never re-armed), green after; with arm() removed from
+  wait_again() it goes red on both re-arm checks.
+  tray_signal_reaps_children now pushes the state poll past its
+  deadline, so only the wake can end the tray; --break signal_not_woken
+  goes red. Not changed, measured: check_expiring_tickets takes 17 ms
+  once a day (570 tickets), so it stays on the GUI thread as LOTTO-0034
+  section 10 records; a new ticket's refresh costs 27 requests and 0.19
+  s CPU replayed, about once every two days (15 records in 30 days), so
+  no re-score-only route (it would hold results between builds, which
+  LOTTO-0133 chose not to).
   **Layman:** The tray and message reader wake the computer several times a second while doing nothing, and this lets them sleep.
   Kind: perf.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0135] **Measure and trim the page's repeated script and paint work.**
+- ✅ [LOTTO-0135] **Measure and trim the page's repeated script and paint work.**
   Review: Codebase
   - page.py script: data-label is set on every cell of every card table on
     each load.
@@ -797,6 +817,18 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   fix only what shows.
   Check: a browser performance profile (headless) of load and scroll,
   before and after.
+  Fixed 2026-12-05. Measured in headless Chrome with the CPU slowed 4x,
+  the real page, at 1400 and 400 px. Only one suspect showed: between
+  36rem and 90rem every card row was masked to cut its notches, and
+  scroll raster work fell 2,869 to 659 ms (slow frames 18 to 7, p95 33
+  to 17 ms) once the notches became two discs in the page colour on a
+  row :before, with overflow:hidden keeping the rounded corners the mask
+  gave. Screenshots at seven scroll points per tab: 400 px identical;
+  1000 and 1400 px the same shapes, only text anti-aliasing inside cards
+  differs. Left alone, measured: the label script is 16 ms once per load
+  (4x slowed); the header blur showed no repeatable cost; making the
+  slips' drop-shadow its own layer saved about 90 ms of raster once per
+  opening for a permanent extra layer.
   **Layman:** The page does some drawing and set-up work again and again that may slow scrolling on a slow machine.
   Kind: optimize.
   Source: review-code-2026-11-28.

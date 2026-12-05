@@ -1629,8 +1629,13 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
     line, notches where the tear meets the edge, the facts on the body. */
  .cards tr[data-game]{--stub:13rem;position:relative;display:grid;gap:0;padding:0;border:0;
   grid-template-columns:var(--stub) repeat(auto-fill,minmax(13rem,1fr));border-radius:.8rem;
-  mask:radial-gradient(circle .7rem at var(--stub) 0,transparent 97%,#000),
-   radial-gradient(circle .7rem at var(--stub) 100%,transparent 97%,#000);mask-composite:intersect}
+  overflow:hidden}
+ /* The notches are discs in the page's colour, not a mask: a mask on every row made
+    scrolling redraw about five times the pixels (LOTTO-0135, measured 2026-12-05). */
+ .cards tr[data-game]:before{content:"";position:absolute;z-index:2;top:0;bottom:0;
+  left:calc(var(--stub) - .7rem);width:1.4rem;pointer-events:none;
+  background:radial-gradient(circle .7rem at 50% 0,var(--bg) 97%,transparent),
+   radial-gradient(circle .7rem at 50% 100%,var(--bg) 97%,transparent)}
  .cards tr[data-game] td,#wins tr[data-game] td,#paid tr[data-game] td,#accepted tr[data-game] td{padding:.8rem 1.1rem .2rem}
  .cards tr[data-game] td:last-child{padding-bottom:1rem}
  .cards tr[data-game] td.game,#bank tr[data-game] td.ref{order:-1;grid-column:1;grid-row:1/span 6;
@@ -1671,7 +1676,8 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
 @media(max-width:36rem){
  .burn{padding:.9rem 1.2rem;gap:.25rem}
  .burn .ball{min-width:1.7rem;height:1.7rem}
- .cards tr[data-game]{grid-template-columns:1fr;mask:none;padding-right:0}
+ .cards tr[data-game]{grid-template-columns:1fr;padding-right:0;overflow:visible}
+ .cards tr[data-game]:before{display:none}
  .cards tr[data-game] td.game,#bank tr[data-game] td.ref{grid-row:auto;border-right:0;
   border-bottom:4px dotted var(--bg)}
  #wins td.money,#paid td.money,#accepted td.money{grid-column:auto;grid-row:auto;color:inherit;

@@ -46,6 +46,21 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   prize page that is not out yet is asked for once per refresh, not once per
   winning line. Nothing is held in memory between refreshes. The page shows
   exactly what it showed before.
+- **The tray and the message reader let the computer sleep when idle** (LOTTO-0134)
+  The tray woke about four times a second to listen for a shutdown request;
+  it now wakes only when one arrives. It no longer redraws its icon every five
+  seconds when nothing changed. The message reader stops its two-second timer
+  once it has caught up, and starts it again only to reconnect or retry.
+  Measured 2026-12-05 on idle test copies: the tray from 4.03 to 0.23 wakeups
+  a second, the reader from 0.53 to 0.03.
+- **The ticket cards scroll more smoothly in a laptop-sized window** (LOTTO-0135)
+  Between 576 and 1440 pixels wide, each card's two notches were cut with a
+  mask, which made the browser redraw far more while scrolling. They are now
+  drawn as two small discs, and the cards look the same. Measured 2026-12-05
+  in headless Chrome at 1400 pixels with the CPU slowed four times: scroll
+  drawing work fell from 2,869 to 659 ms, and slow frames from 18 to 7.
+  The other suspects were measured and left alone: the header's blur, the
+  slips' shadow and the card labels' script.
 
 - **The pre-push checks wait less on the results website** (LOTTO-0132)
   Five checks now read the website's answers from a saved recording, so they

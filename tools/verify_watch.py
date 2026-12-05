@@ -577,13 +577,15 @@ def deliver(receivers, signal, *args, path=None):
         fn(*args, **extra)
 
 
-def _run_with_fakes(connect, drive, once=False, folder=None, now=None):
+def _run_with_fakes(connect, drive, once=False, folder=None, now=None,
+                    timeouts=None):
     """Run the real watch_sms.run() against stand-in dbus, GLib and clock.
 
     Needs no phone, no KDE Connect and no dbus-python. `drive(tick, now,
     receivers)` plays the main loop: it advances `now[0]`, calls `tick()` and
     stops when it returns False, and can emit signals through `receivers`
-    (signal name -> [(handler, keyword arguments)]).
+    (signal name -> [(handler, keyword arguments)]). `timeouts`, if given,
+    gets one entry per timer run() starts, so a case can count them.
     """
     import contextlib
     import io
@@ -605,9 +607,13 @@ def _run_with_fakes(connect, drive, once=False, folder=None, now=None):
     def add_signal_receiver(fn, **kw):
         receivers.setdefault(kw.get("signal_name"), []).append((fn, kw))
 
+    def timeout_add_seconds(_n, fn):
+        ticks[0] = fn
+        if timeouts is not None:
+            timeouts.append(fn)
+
     glib = types.SimpleNamespace(
-        MainLoop=MainLoop,
-        timeout_add_seconds=lambda _n, fn: ticks.__setitem__(0, fn))
+        MainLoop=MainLoop, timeout_add_seconds=timeout_add_seconds)
     bus = types.SimpleNamespace(add_signal_receiver=add_signal_receiver)
     # Namespaces rather than ModuleType: the import system takes any object
     # already in sys.modules, and a namespace lets the checkers see the names.
@@ -862,6 +868,70 @@ def history_requests_are_paced():
     last = max((i for i, n in enumerate(per_tick) if n), default=-1)
     if not ended or ended[0] - last < watch_sms.QUIET / 2:
         print("  PACED: --once ended before the last request's quiet window")
+        bad += 1
+    return bad
+
+
+def idle_watcher_stops_its_timer():
+    """LOTTO-0134: a listening watcher runs no timer, and a reconnect re-arms it.
+
+    Once caught up, a live signal writes at once, so the two-second tick has
+    nothing to do. It must stop (return False, which GLib reads as "remove
+    me"), and both ways back to work must start one again: KDE Connect going
+    away, and a failed write on the signal path.
+    """
+    phone = FakePhone(threads=[conv_msg(BODIES[2], 1700000000000, 3)])
+    timeouts, stopped, armed = [], [], []
+    real_append = watch_sms.append_new
+    fail = [False]
+
+    def append_new(messages, path=watch_sms.DUMP):
+        if fail[0]:
+            fail[0] = False
+            raise OSError(28, "No space left on device")
+        return real_append(messages, path)
+
+    def until_stopped(tick, clock):
+        for _ in range(200):
+            clock[0] += getattr(watch_sms, "TICK_S", 2)
+            if tick() is False:
+                return True
+        return False
+
+    def drive(tick, clock, receivers):
+        stopped.append(until_stopped(tick, clock))
+        before = len(timeouts)
+        deliver(receivers, "NameOwnerChanged", watch_sms.KDECONNECT,
+                ":1.1", "")
+        armed.append(len(timeouts) > before)
+        # Back, caught up, and idle again; then a write fails.
+        clock[0] += watch_sms.RETRY_EVERY
+        stopped.append(until_stopped(tick, clock))
+        before = len(timeouts)
+        fail[0] = True
+        deliver(receivers, "conversationUpdated",
+                conv_msg(BODIES[0], 1700000000009, 4), path=phone.object_path)
+        armed.append(len(timeouts) > before)
+
+    watch_sms.append_new = append_new
+    try:
+        got = _run_with_fakes(lambda: phone, drive, timeouts=timeouts)
+    finally:
+        watch_sms.append_new = real_append
+    if got["died"] or len(armed) < 2:
+        print(f"  IDLE: the run did not reach the test ({got['died']})")
+        return 1
+    bad = 0
+    if not all(stopped):
+        print("  IDLE: the tick kept running after the catch-up "
+              f"(stopped per round: {stopped})")
+        bad += 1
+    if not armed[0]:
+        print("  IDLE: KDE Connect going away started no timer to reconnect")
+        bad += 1
+    if not armed[1]:
+        print("  IDLE: a failed signal-path write started no timer to "
+              "catch up again")
         bad += 1
     return bad
 
@@ -1266,6 +1336,7 @@ CASES = (
     ("torn_tail_is_not_swallowed", torn_tail_is_not_swallowed),
     ("signal_write_failure_is_caught", signal_write_failure_is_caught),
     ("history_requests_are_paced", history_requests_are_paced),
+    ("idle_watcher_stops_its_timer", idle_watcher_stops_its_timer),
     ("history_replies_read_the_dump_once", history_replies_read_the_dump_once),
     ("notice_names_a_live_action", notice_names_a_live_action),
     ("empty_list_is_not_finished", empty_list_is_not_finished),

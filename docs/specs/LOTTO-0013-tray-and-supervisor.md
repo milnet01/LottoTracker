@@ -1161,9 +1161,11 @@ unqualified, so the numbers do not move on a split.
   *Test:* `tools/verify_page.py`, case `tray_signal_reaps_children` — runs the
   real `tray.main()` on Qt's offscreen platform with a real server and a stand-in
   watcher, sends each signal to the tray's pid alone, and asserts both children
-  are gone and the tray exited 0.
+  are gone and the tray exited 0. Its state poll is pushed past the deadline,
+  so only the signal's own wake (`signal.set_wakeup_fd`) can end the tray.
   *Breaks when:* `tray.py::quit_on_signals()` is not called
-  (`--break signal_orphans_children`).
+  (`--break signal_orphans_children`), or the signal does not wake the event
+  loop (`--break signal_not_woken`).
 
 - **INV-102** — The evening check is due once a `CHECK_AT` has passed since the
   last check, and not again until the next one. Starting the tray counts as a

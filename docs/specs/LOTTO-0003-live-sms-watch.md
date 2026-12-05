@@ -583,7 +583,9 @@ request per thread that has moved, usually zero or one (§4.5). **The exception
 is a first run against an empty dump, which asks every matching thread once —
 543 on this phone** (§4.5), sent three per tick, so about six minutes, with
 one dump read per tick for the replies (LOTTO-0121). Steady state is one D-Bus signal per incoming message and one 210 KB
-file read per accepted message. The tray's growth check is two integers every
+file read per accepted message, and no timer: the two-second tick stops once
+the catch-up ends, and a reconnect or a failed write starts it again
+(LOTTO-0134; `verify_watch::idle_watcher_stops_its_timer`). The tray's growth check is two integers every
 five seconds on a timer that already existed.
 
 **The dominant startup cost WAS the dump, and is not any more** — fixed

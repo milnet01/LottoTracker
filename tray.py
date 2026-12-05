@@ -15,9 +15,11 @@ rather than stylistic - see the comments at their sites.
 
 import os
 import signal
+import socket
 import time
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
+from PySide6.QtCore import (QObject, QRunnable, QSocketNotifier, QThreadPool,
+                            QTimer, Signal)
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
@@ -31,7 +33,6 @@ ICON_RUNNING = paths.resource("icons", "tray-running.svg")
 ICON_STOPPED = paths.resource("icons", "tray-stopped.svg")
 FETCH_LABEL = "Fetch older results"
 POLL_MS = 5000  # bounds how long the icon can claim a dead server is running
-SIGNAL_WAKE_MS = 250  # bounds how long a shutdown signal waits to be noticed
 
 
 def managed():
@@ -90,18 +91,37 @@ def quit_on_signals(app):
     arrive that early.
 
     Python runs a signal's handler only when it next runs Python code, and
-    inside app.exec() it runs none unless something calls back into it. That is
-    the only job of the timer. run_headless() must not call this: the managed
-    path never stops the server (INV-25).
+    inside app.exec() it runs none unless something calls back into it. So the
+    signal also writes a byte to a socket (set_wakeup_fd) that Qt watches: the
+    event loop wakes only when a signal arrives, where a polling timer woke it
+    four times a second all session (LOTTO-0134). run_headless() must not call
+    this: the managed path never stops the server (INV-25).
     """
     def on_signal(_signum, _frame):
         QTimer.singleShot(0, app.quit)
 
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, on_signal)
-    wake = QTimer(app)
-    wake.timeout.connect(lambda: None)
-    wake.start(SIGNAL_WAKE_MS)
+    reader, writer = socket.socketpair()
+    for end in (reader, writer):
+        end.setblocking(False)
+    signal.set_wakeup_fd(writer.fileno())
+    notifier = QSocketNotifier(reader.fileno(), QSocketNotifier.Type.Read, app)
+
+    def drain():
+        # Running this Python is what lets the queued handler run.
+        try:
+            reader.recv(64)
+        except OSError:
+            pass
+
+    notifier.activated.connect(drain)
+    # Held for the process's life: a collected socket closes the fd Python
+    # writes to, and a collected notifier stops watching it.
+    _signal_wake[:] = [reader, writer, notifier]
+
+
+_signal_wake: list = []
 
 
 # ------------------------------------------------------------ background jobs
@@ -198,6 +218,11 @@ class LottoTray(QSystemTrayIcon):
         # Stopped is the truth here, because the server is started after show().
         self.setIcon(self.stopped_icon)
 
+        # What sync() last showed. Each setIcon() or setToolTip() is a message
+        # to the panel, which redraws, so they are sent only on a change
+        # (LOTTO-0134). None so the first sync() always sets both.
+        self.shown_on = None
+
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.sync)
         self.timer.start(POLL_MS)
@@ -208,12 +233,14 @@ class LottoTray(QSystemTrayIcon):
         if self.busy:
             return
         on = self.sup.is_running()
-        self.setIcon(self.running_icon if on else self.stopped_icon)
-        self.setToolTip(
-            f"Lotto Tracker — running on {self.sup.url}"
-            if on
-            else "Lotto Tracker — server stopped"
-        )
+        if on != self.shown_on:
+            self.shown_on = on
+            self.setIcon(self.running_icon if on else self.stopped_icon)
+            self.setToolTip(
+                f"Lotto Tracker — running on {self.sup.url}"
+                if on
+                else "Lotto Tracker — server stopped"
+            )
         self.act_toggle.setText("Stop server" if on else "Start server")
         # _begin() disabled it for a Start; nothing else turns it back on, and
         # the new-ticket notice names it while the server is stopped (LOTTO-0118).
