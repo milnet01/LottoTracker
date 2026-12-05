@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=154 -->
+<!-- ants-roadmap-id-high-water: LOTTO=155 -->
 
 # ROADMAP — LottoTracker
 
@@ -28,7 +28,9 @@ Work this section before the rest of the roadmap. Each item comes from the four 
 17. Documents: LOTTO-0147, LOTTO-0148, LOTTO-0149, LOTTO-0150.
 18. Run ./local-CI.sh --force, run close-findings' sweep over the whole batch, then make the one push.
 19. Rewrite the public history to remove old real SMS content: LOTTO-0154 (user ruling 2026-11-28).
-Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 wait on LOTTO-0106.
+20. Prize tables a few at a time: LOTTO-0155.
+21. Page caching: LOTTO-0136.
+22. Android app fixes: LOTTO-0151, LOTTO-0152, LOTTO-0153 (user ruling 2026-12-05; the release steps stay paused).
 
 - ✅ [LOTTO-0107] **Stop the adb import from emptying the SMS dump.**
   Review: Codebase
@@ -799,14 +801,15 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: optimize.
   Source: review-code-2026-11-28.
 
-- 💭 [LOTTO-0136] **Decide whether the page's font and theme styles may be cached between loads.**
+- 📋 [LOTTO-0136] **Let the browser keep the page's font and theme styles between loads.**
   Review: Codebase
   - page.py / serve.py::do_GET: the base64 font and all theme CSS are
     re-sent and re-decoded on every GET under no-store. INV-21, INV-87
     and INV-96 require the inline, no-store form today, so a cacheable
-    static route or a font subset is a contract change. Considered until
-    that decision is made.
+    static route or a font subset is a contract change. 
   Check: `curl -s http://127.0.0.1:4322/ | wc -c` before and after.
+  Decided by the user 2026-12-05: the browser may keep the font and
+  theme styles between loads. INV-21, INV-87 and INV-96 change with it.
   **Layman:** Every time the page opens it re-sends its whole typeface and colour styles, and stopping that needs a design decision first.
   Kind: optimize.
   Source: review-code-2026-11-28.
@@ -1044,10 +1047,9 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: doc-fix.
   Source: user-request-2026-11-28.
 
-- 💭 [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
+- 📋 [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
   Review: Codebase
-  Blocked on LOTTO-0106 (paused for the Play Store decision); not work
-  for the fix sessions.
+
   - MainActivity.kt::onRequestPermissionsResult: any result with SMS
     allowed opens a fresh server and download, ignoring metered networks
     (INV-130). Open fresh only when READ_SMS was just granted.
@@ -1064,14 +1066,15 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   - android_entry.py public functions lack type hints.
   Check: verifier cases for the Python halves; Kotlin unit tests or a
   read-through for the rest.
+  Decided by the user 2026-12-05: fix these now; the release steps stay
+  paused.
   **Layman:** Several bugs in the paused phone app, to fix before it is ever released.
   Kind: fix.
   Source: review-code-2026-11-28.
-  Blocked-by: LOTTO-0106.
 
-- 💭 [LOTTO-0152] **Tighten the APK build and its checks.**
+- 📋 [LOTTO-0152] **Tighten the APK build and its checks.**
   Review: Test
-  Blocked on LOTTO-0106 (paused); not work for the fix sessions.
+
   - tools/verify_apk.py data check matches exact basenames, so a renamed
     copy of a data file passes (INV-124).
   - tools/verify_apk.py permission check reads only
@@ -1083,14 +1086,15 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     android_entry.py's imports (review-readability).
   Check: an APK carrying a renamed data file fails verify_apk; a fake
   import missing from the list fails the new check.
+  Decided by the user 2026-12-05: fix these now; the release steps stay
+  paused.
   **Layman:** The phone app's build and its safety checks have gaps that could let a private file into the app package.
   Kind: audit-fix.
   Source: review-tests-2026-11-28, review-code-2026-11-28.
-  Blocked-by: LOTTO-0106.
 
-- 💭 [LOTTO-0153] **Correct the Android spec and comments.**
+- 📋 [LOTTO-0153] **Correct the Android spec and comments.**
   Review: Document
-  Blocked on LOTTO-0106 (paused); not work for the fix sessions.
+
   - LOTTO-0106 section 3 says the phone's re-buy notice names the game
     and date; section 4.6, INV-132 and the code say REMINDER. Section 4.1
     says Kotlin stops the server; it never does.
@@ -1101,10 +1105,11 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
     check and replaces same-text notices, both unstated;
     MainActivity.kt's resumed == null means two things.
   Check: check-doc-facts on LOTTO-0106.
+  Decided by the user 2026-12-05: fix these now; the release steps stay
+  paused.
   **Layman:** The phone app's design notes and code comments say a few things that are not true.
   Kind: doc-fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
-  Blocked-by: LOTTO-0106.
 
 - 📋 [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
   Found 2026-11-28 by running the new per-commit privacy scan over all
@@ -1123,6 +1128,20 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   **Layman:** Old versions of a few files on GitHub still hold copies of real lottery messages, even though today's files are clean.
   Kind: security.
   Source: LOTTO-0109-history-scan-2026-11-28.
+
+- 📋 [LOTTO-0155] **Ask the results site for prize tables a few at a time.**
+  From LOTTO-0133's measurement: a refresh's 24 getIssueDrawResultDetail
+  requests took 28.7 s one at a time and 8.0 s four at a time, live
+  (2026-12-05), and are now most of a build's wait. Decided by the user
+  2026-12-05: plan it, at most 4 at once. Keep results._post_live's retry
+  and backoff per request; the memo, requests_made and the replay mode
+  must stay correct under threads.
+  Check: wall time of one refresh before and after; the model
+  byte-identical; verify_page's transport cases still red under their
+  breaks.
+  **Layman:** A refresh spends most of its time waiting for prize tables one by one, and asking for four at a time makes it about 20 seconds faster.
+  Kind: optimize.
+  Source: user-decision-2026-12-05.
 
 ## Core
 
@@ -2880,9 +2899,10 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: feature.
   Source: user-request-2026-10-15.
 
-- 💭 [LOTTO-0080] **Support lotteries in countries other than South Africa — not before 1.0.0.**
-  Decided by the user 2026-10-15: focus only on South Africa until 1.0.0
-  is out; revisit after. Each country would need its own results source
+- 💭 [LOTTO-0080] **Support lotteries in countries other than South Africa.**
+  Decided by the user 2026-12-05: start once a country's results source
+  and real ticket SMSes from it can be had; until then it stays
+  considered. Each country would need its own results source
   (today results.py and backfill.py), game map and price table (GAME_MAP,
   TIER_PRICES), draw calendar (expiry.DRAW_DAYS), time zone (clock.py),
   claim rule (check.CLAIM_DAYS) and bank SMS formats, and real tickets to
