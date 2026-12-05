@@ -38,6 +38,15 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **A refresh asks the results website less, and lets go of what it read** (LOTTO-0133)
+  Each refresh now fetches each game's draw list once, not once per pool and
+  again for the prize divisions: 3 list requests instead of 13, 27 requests
+  in all instead of 37 (measured 2026-12-05). The SMS file is read once, not
+  three times, and the results archive once, not seven times. A Daily Lotto
+  prize page that is not out yet is asked for once per refresh, not once per
+  winning line. Nothing is held in memory between refreshes. The page shows
+  exactly what it showed before.
+
 - **The pre-push checks wait less on the results website** (LOTTO-0132)
   Five checks now read the website's answers from a saved recording, so they
   pass even when the site is down. The two checks that compare against the

@@ -558,9 +558,21 @@ def daily_priced_from_its_page():
     with tempfile.TemporaryDirectory() as tmp:
         backfill.CACHE, backfill.time.sleep = tmp, lambda _s: None
         try:
-            urllib.request.urlopen = lambda *a, **k: Reply(b"<p>not out yet</p>")
+            fetched = [0]
+
+            def unpublished(*_a, **_k):
+                fetched[0] += 1
+                return Reply(b"<p>not out yet</p>")
+
+            urllib.request.urlopen = unpublished
             assert backfill.payouts("daily", 0, "2026-07-01") == {}
             assert not os.listdir(tmp), "a page with no prizes was cached"
+            # LOTTO-0133: asked again in the same build, once per winning line,
+            # it is not fetched again; the next build (memo cleared) asks anew.
+            assert backfill.payouts("daily", 0, "2026-07-01") == {}
+            assert fetched[0] == 1, (
+                f"an unpublished page was fetched {fetched[0]} times in one build")
+            backfill._pages.clear()
             urllib.request.urlopen = lambda *a, **k: Reply(row)
             assert backfill.payouts("daily", 0, "2026-07-01") == {"3": 19.4}
             assert len(os.listdir(tmp)) == 1, "a page with prizes was not cached"

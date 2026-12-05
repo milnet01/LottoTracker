@@ -97,11 +97,13 @@ def feed_before_handover_is_ignored():
         history.ARCHIVE = path
         history.api_draws = fake_feed
         history._cache.clear()
+        history._feed.clear()  # a memoised real feed would answer for fake_feed
         try:
             got = {d["date"]: d for d in history.all_draws("daily", 0)}
         finally:
             history.ARCHIVE, history.api_draws = saved[0], saved[1]
             history._cache.clear()
+            history._feed.clear()
             history._cache.update(saved[2])
     ok = True
     if got.get(early, {}).get("source") != "archive":
@@ -233,12 +235,14 @@ def feed_rows_checked():
     history.ARCHIVE = os.path.join(os.path.dirname(ARCHIVE), "no-such-archive.json")
     history.api_draws = fake_feed
     history._cache.clear()
+    history._feed.clear()  # a memoised real feed would answer for fake_feed
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             got = {d["date"]: d for d in history.all_draws("daily", 0)}
     finally:
         history.ARCHIVE, history.api_draws = saved[0], saved[1]
         history._cache.clear()
+        history._feed.clear()
         history._cache.update(saved[2])
     ok = True
     if "2027-12-31" in got:

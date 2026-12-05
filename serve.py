@@ -465,7 +465,8 @@ def build_model():
         return {"no_dump": True, "data_dir": paths.DATA,
                 "settings": _settings_snapshot()}
 
-    all_tickets = tickets.load(DUMP)
+    recs = tickets.records(DUMP)  # the dump read once per build (LOTTO-0133)
+    all_tickets = tickets.load(DUMP, recs)
     if not all_tickets:
         # A dump with no ticket in it would build R0.00 totals and an empty
         # wins list, which read as "you won nothing" (LOTTO-0002 s6).
@@ -485,11 +486,14 @@ def build_model():
             f"Refusing to render the merge (LOTTO-0002 s4.1)."
         )
     wins = check.check(all_tickets)
-    bank_paid = tickets.load_payouts(DUMP)
+    bank_paid = tickets.load_payouts(DUMP, recs)
     _lines, counts = check.uncheckable_report(all_tickets)
     today = clock.today()
 
     entries, spend_life, spend_cmp, unresolved_cents, unresolved_n = [], 0, 0, 0, 0
+    # Each entry's covered draw dates, or None when it is not scorable: worked
+    # out once here and read again by period_buckets() below.
+    drawn = {}
     won_by_entry = {}
     for w in wins:
         won_by_entry.setdefault(
@@ -524,9 +528,11 @@ def build_model():
             if ok and t.resolved:
                 spend_cmp += cost_cents
             reason = entry_reason(t, history.all_draws(t.game, plus_flag))
-            covered = len(history.covered(t, plus_flag)) if ok else None
-            # covered() re-runs scorable() and re-walks the pool's draw list,
-            # so it is called once here rather than twice.
+            dates = covered = None
+            if ok:
+                dates = [d["date"] for d in history.covered(t, plus_flag)]
+                covered = len(dates)
+            drawn[(id(t), plus_flag)] = dates
             entries.append(
                 {
                     "ref": t.ref,
@@ -606,7 +612,7 @@ def build_model():
             "wholly": len(counts["wholly"]),
             "partly": len(counts["partly"]),
         },
-        # LOTTO-0036. The scorable gate is written out at the call site rather
+        # LOTTO-0036. The scorable gate is the entries loop's `ok` rather
         # than inferred from an empty date list: covered() returns [] both for
         # an unscorable entry and for a scorable one whose draws have not
         # happened, and those two must not be conflated (INV-60 vs the residue).
@@ -614,11 +620,7 @@ def build_model():
             period_buckets(
                 all_tickets,
                 wins,
-                lambda t, pf: (
-                    [d["date"] for d in history.covered(t, pf)]
-                    if history.scorable(t, pf)
-                    else None
-                ),
+                lambda t, pf: drawn[(id(t), pf)],
                 tier_increments,
             ),
             today,
@@ -641,7 +643,7 @@ def build_model():
         "division_gaps": check.division_gaps(all_tickets),
         # LOTTO-0083. The date, not a verdict: sms_quiet_view() judges it each
         # time the page is shown, because a quiet phone triggers no rebuild.
-        "newest_sms": _iso(tickets.newest_record_date(today, DUMP)),
+        "newest_sms": _iso(tickets.newest_record_date(today, DUMP, recs)),
         # LOTTO-0015 INV-111: older tickets are "not checkable" until the tray's
         # "Fetch older results" has written the archive, and the page says so.
         "no_archive": not os.path.exists(paths.ARCHIVE),
@@ -845,13 +847,33 @@ class State:
             return self._idle.wait_for(lambda: not self.building, timeout)
 
 
+def _clear_memos():
+    """Forget every per-build memo of results, archive and payout pages."""
+    import backfill
+    import check
+    import history
+
+    history._cache.clear()
+    history._feed.clear()
+    history._archive.clear()
+    history._date_index.clear()
+    results._divisions_cache.clear()
+    backfill._pages.clear()
+    check._struct.clear()
+    # Both read _struct, so a stale answer would outlive the set it compared.
+    check._retired.clear()
+    check._drifted.clear()
+
+
 def refresh(state, build_model_fn):
-    """Rebuild on a worker thread. Clears the memos FIRST.
+    """Rebuild on a worker thread. Clears the memos FIRST, and again after.
 
     Clearing before is the contract: a second build in the same process makes
     zero requests and returns an identical result, so a refresh that skipped
-    this would redraw the same numbers and report success. Worse, clearing two
-    of the three would price new draws from the previous run's division tables.
+    this would redraw the same numbers and report success. Worse, clearing some
+    but not all would price new draws from the previous run's division tables.
+    Clearing after frees them: the finished model holds everything the page
+    reads, so the memos would only sit in memory until the next build.
     """
     if not state.begin():
         return False
@@ -865,17 +887,16 @@ def refresh(state, build_model_fn):
     results.requests_made = 0
 
     def work():
-        import check
-        import history
-
-        history._cache.clear()
-        results._divisions_cache.clear()
-        check._struct.clear()
-        # Both read _struct, so a stale answer would outlive the set it compared.
-        check._retired.clear()
-        check._drifted.clear()
         try:
-            state.finish(build_model_fn())
+            _clear_memos()
+            # Cleared again BEFORE finish() or fail(): either one lets the next
+            # refresh begin, and a clear landing inside that build would drop
+            # its memos half way through.
+            try:
+                model = build_model_fn()
+            finally:
+                _clear_memos()
+            state.finish(model)
         except BaseException as exc:  # noqa: BLE001 - any failure keeps the model
             # BaseException, not Exception: SystemExit, KeyboardInterrupt and
             # MemoryError are none of them, and one escaping here leaves

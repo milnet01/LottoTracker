@@ -929,7 +929,9 @@ in the project, not the next free number in this file.
   the feed's figure with `estimate: True`, and the page says *estimate* beside
   it. With neither source a known win still raises (INV-22). A page that lists
   prizes but not the won row raises too: it has answered, and the feed's figure
-  is not what the draw paid. A page with no prizes is never cached. Lotto and PowerBall stay on the feed. Added 2026-11-02
+  is not what the draw paid. A page with no prizes is never cached on disk;
+  it is held in memory for the rest of that build only, so the next build asks
+  again (LOTTO-0133). Lotto and PowerBall stay on the feed. Added 2026-11-02
   (LOTTO-0084).
   *Test:* `tools/verify_payouts.py::daily_priced_from_its_page`, with break
   `daily_from_feed`; `empty_source_is_not_a_loss`, with break
@@ -1147,7 +1149,7 @@ run.
 
 - **ResultsZA API** — R149/month for 300 calls. Rejected: the user requires
   zero cost. Recomputed 2026-09-28 from §10's request model (LOTTO-0007 (e)):
-  a weekly check is four `check.py` runs a month, each costing §10's thirteen
+  a weekly check is four `check.py` runs a month, each costing §10's three
   structural requests plus one per distinct win lookup — over 50 a month, not
   the ~30 this line first said. The rejection stands on cost alone: the
   official feed is free, and ResultsZA would charge R1,788/year.
@@ -1200,31 +1202,27 @@ one payout page per draw a winning ticket touches — 3.7 MB measured
 2026-08-01 (`du -sh archive_cache`). Gitignored and regenerable, as is
 `archive_results.json`.
 
-**Network, per `check.py` run:** `results.py::draws()` is **not** memoised, so
-`issueWinPoolInfoPageQuery` is called once per pool by `history.all_draws()`
-and once per pool by `check.paying_combinations()` — **7 + 6 = 13 requests**
-regardless of how many entries score, given at least one scorable entry per
-pool; with a partial archive the 6 falls with the pools that have none. **All thirteen are lazy and interleaved**,
-issued from inside the same loop in `check.py::check()`: `all_draws()` fires
-through `scorable()` as each pool's first *entry* is reached and the paying-set
-query as its first *scorable* entry is, so the two sequences interleave rather
-than one preceding the other. Both are memoised, which is what holds the total
-at thirteen. Seven for `all_draws()`, one per pool; six for the
-paying sets, because the always-empty `daily/1` is never asked for one (no
-entry in it is scorable). **`paying_combinations()` is itself memoised** in
-`check.py::_struct`, keyed `(game, plus_flag, pool_id)` — without that it would
-fire once per *scorable entry*, 259 of them, against a free public endpoint.
-Establishing each paying set costs one `getIssueDrawResultDetail`, and then one
-more per distinct `(game, issue, pool, plusFlag)` a win
-lands on. `divisions()` **is** memoised, so a 7-line Multiplay ticket over 10
-draws costs at most 10 detail requests, not 70. Archive payout pages are
-cached to disk; only a first run fetches them. **27 requests measured** for a
-whole run on 2026-08-01 with the archive cache warm (13 + 14); LOTTO-0009 §10
-carries the breakdown and the before/after. **That measurement predates
-LOTTO-0027 and has not been retaken.** Only the 13 is structural; the other 14
-is one lookup per distinct `(game, issue, pool, plusFlag)` a *win* lands on,
-and LOTTO-0027 restored 53 PowerBall wins that had been scored as losses, so
-the figure is a lower bound until it is re-measured.
+**Network, per build** (a `check.py` run or a page refresh): the feed list
+`issueWinPoolInfoPageQuery` is asked once per game at `history.FEED_PAGE`
+rows, and `history.feed_rows()` memoises it for the build — **3 requests**,
+more only once a game's draws since the handover outgrow one page.
+`history.all_draws()` builds every pool of a game from that one read, and
+`check.paying_combinations()` takes each pool's newest rows from it too.
+Measured 2026-12-05: each game's 50-row page was exactly the first 50 rows of
+its 400-row page, so the paying sets read the same rows as before.
+**`paying_combinations()` is itself memoised** in `check.py::_struct`, keyed
+`(game, plus_flag, pool_id)`; without that it would ask once per *scorable
+entry*. Each paying set costs one `getIssueDrawResultDetail`, and then one
+more per distinct `(game, issue, pool, plusFlag)` a win lands on.
+`divisions()` **is** memoised, so a 7-line Multiplay ticket over 10 draws
+costs at most 10 detail requests, not 70. Archive payout pages are cached to
+disk once they carry prizes, and `backfill.payouts()` holds every answer in
+memory for the build, an empty one included, so an unpublished page is fetched
+once per build however many lines ask (INV-90). **27 requests measured
+2026-12-05** for one page refresh with the archive cache warm: 3 list and 24
+detail, against 13 and 24 before LOTTO-0133. Only the 3 is structural; the
+detail count grows with the draws wins land on. `serve.py::refresh()` clears
+every memo before a build and again after it (LOTTO-0002 §4.2).
 
 ## 11. What checks this
 
@@ -1285,6 +1283,7 @@ README.md (usage), ROADMAP.md (LOTTO-0002 onward), CHANGELOG.md, and:
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §10's request model rewritten for one feed read per game per build (13 list requests became 3), §8's "thirteen" with it; INV-90's empty page is held for the rest of its build. |
 | 0130-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0130, from review-tests 2026-11-28: INV-31's and INV-121's probes in `tools/verify_pools.py` run on stub tables. Built from the live `paying_combinations()`, they fetched again after the memo was cleared, and with the feed unreachable the INV-121 probes ended the run in a traceback; they now pass with `results._post` raising. |
 | 0105-fix | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** Origin: LOTTO-0105 (c), the user's choice of 2026-11-21. Adds INV-121, the feed-era sibling of INV-31, with its §11 row. Seen red under a stubbed detector before it was believed. |
 | amend-0098 | 2026-11-11 | none | — | — | — | — | **Not a review loop: no reviewer was dispatched.** Origin: LOTTO-0098. §4.3 now states the API is read only from 2026-06-01, after the feed began listing misdated pre-handover Daily Lotto rows; INV-3's `EXPECTED_EMPTY` wording and the pool table follow. No invariant added. |

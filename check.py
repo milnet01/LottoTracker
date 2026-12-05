@@ -14,8 +14,8 @@ from datetime import datetime, timedelta
 
 import clock
 from backfill import payouts
-from history import ARCHIVE_ONLY, POOL_NAMES, all_draws, covered, scorable
-from results import divisions, draws
+from history import ARCHIVE_ONLY, POOL_NAMES, all_draws, covered, feed_rows, scorable
+from results import divisions
 from tickets import load, load_payouts, terminal_safe
 
 CLAIM_DAYS = 365  # SA prizes expire a year after the draw
@@ -48,9 +48,10 @@ def paying_combinations(game, plus_flag=0, pool_id=100):
     if key not in _struct:
         # ONE pool selector for the project. history.py picks the same rows out
         # of the same feed by winPoolName; a second encoding here on plusFlag
-        # was two answers nothing asserted agree.
+        # was two answers nothing asserted agree. The same feed read, too:
+        # history's memo answers it, newest first (LOTTO-0133).
         want = POOL_NAMES[(game, plus_flag)].upper()
-        rows = [x for x in draws(game, 50) if x["winPoolName"].upper() == want]
+        rows = [x for x in feed_rows(game) if x["winPoolName"].upper() == want]
         if not rows:
             # Returning {} here would score every line in the pool as a loss
             # with no diagnostic - the "no data reads as no win" failure this

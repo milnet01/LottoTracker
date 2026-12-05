@@ -17,6 +17,7 @@ Every draw is normalised to:
 payout lookup needs, which is why archive-era wins cannot price themselves.
 """
 
+import bisect
 import json
 import os
 
@@ -80,8 +81,26 @@ def in_feed_era(row):
     return date is not None and date >= FEED_FROM
 
 
+# Per build, cleared by serve.py::refresh(): one feed read per game serves every
+# pool of that game here and check.paying_combinations()'s newest rows too.
+_feed: dict = {}
+
+
+# The fields of a feed record anything here reads. The memo keeps these alone:
+# whole records held about 1.4 MB through a build (measured 2026-12-05).
+FEED_KEYS = ("drawTime", "wagerIssue", "winNumList", "winPoolName")
+
+
 def feed_rows(game):
-    """Every feed record for `game` back to the handover, newest first."""
+    """Every feed record for `game` back to the handover, newest first,
+    holding FEED_KEYS only."""
+    if game not in _feed:
+        _feed[game] = [{k: r[k] for k in FEED_KEYS if k in r}
+                       for r in _feed_rows(game)]
+    return _feed[game]
+
+
+def _feed_rows(game):
     rows = []
     for page in range(1, FEED_PAGES_MAX + 1):
         got = api_draws(game, FEED_PAGE, page=page)
@@ -94,6 +113,20 @@ def feed_rows(game):
 
 _cache: dict = {}
 
+# The archive file parsed once per build, keyed by its path, not once per pool.
+_archive: dict = {}
+
+
+def archive_pools():
+    """The archive's {"game:plus_flag": {date: row}}, or {} with no archive."""
+    if ARCHIVE not in _archive:
+        if os.path.exists(ARCHIVE):
+            with open(ARCHIVE, encoding="utf-8") as fh:
+                _archive[ARCHIVE] = json.load(fh)
+        else:
+            _archive[ARCHIVE] = {}
+    return _archive[ARCHIVE]
+
 
 def all_draws(game, plus_flag):
     """Every known draw for one game/pool, oldest first."""
@@ -103,17 +136,14 @@ def all_draws(game, plus_flag):
 
     by_date = {}
 
-    if os.path.exists(ARCHIVE):
-        with open(ARCHIVE, encoding="utf-8") as fh:
-            archive = json.load(fh).get(f"{game}:{plus_flag}", {})
-        for date, row in archive.items():
-            by_date[date] = {
-                "date": date,
-                "main": row["main"],
-                "special": row["special"],
-                "issue": None,
-                "source": "archive",
-            }
+    for date, row in archive_pools().get(f"{game}:{plus_flag}", {}).items():
+        by_date[date] = {
+            "date": date,
+            "main": row["main"],
+            "special": row["special"],
+            "issue": None,
+            "source": "archive",
+        }
 
     want = POOL_NAMES[key]
     for r in feed_rows(game):
@@ -157,6 +187,8 @@ def all_draws(game, plus_flag):
         }
 
     _cache[key] = sorted(by_date.values(), key=lambda d: d["date"])
+    if all(k in _cache for k in POOL_NAMES):
+        _archive.clear()  # every pool is built from it, so free it now
     return _cache[key]
 
 
@@ -194,6 +226,19 @@ def covered(ticket, plus_flag):
     """
     if not scorable(ticket, plus_flag):
         return []
-    start = ticket.start.strftime("%Y-%m-%d")
-    rows = [d for d in all_draws(ticket.game, plus_flag) if d["date"] >= start]
-    return rows[: ticket.ndraws]
+    rows = all_draws(ticket.game, plus_flag)
+    first = bisect.bisect_left(_dates(ticket.game, plus_flag, rows),
+                               ticket.start.strftime("%Y-%m-%d"))
+    return rows[first:first + ticket.ndraws]
+
+
+# (game, plus_flag) -> (rows, their dates), for covered()'s bisect. The rows are
+# kept and compared by identity because verifiers seed _cache with their own.
+_date_index: dict = {}
+
+
+def _dates(game, plus_flag, rows):
+    held = _date_index.get((game, plus_flag))
+    if held is None or held[0] is not rows:
+        held = _date_index[(game, plus_flag)] = (rows, [d["date"] for d in rows])
+    return held[1]

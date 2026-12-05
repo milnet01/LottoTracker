@@ -557,8 +557,8 @@ def refresh(state, build_model_fn):
 ```
 
 **`wait_idle()` exists for the tests, and they do not work without it.**
-`refresh()` starts a daemon thread and returns at once, so INV-17's "all three
-memos are empty afterwards" and INV-18's "`stale: true`" are both races against
+`refresh()` starts a daemon thread and returns at once, so INV-17's "every
+memo is empty afterwards" and INV-18's "`stale: true`" are both races against
 a build that may not have started, let alone finished. Every case that refreshes
 calls `refresh()`, then blocks on `wait_idle(5)` **before asserting**, and fails
 on a timeout rather than proceeding. Otherwise the suite passes or
@@ -575,8 +575,12 @@ lands — which is what `GET /status` reports while the opening build runs.
 `results._divisions_cache` is the one that is easy to miss and the one that
 matters most: it holds the prize breakdown per draw, so a refresh that skipped
 it would fetch new draws and price them from the previous run's division
-tables. `backfill.py` needs no clearing — it caches to `archive_cache/` on
-disk, and archive-era draws are historic and immutable.
+tables. LOTTO-0133 added more per-build memos: `history._feed`,
+`history._archive` and `history._date_index`, and `backfill._pages`, which
+holds payout pages, an unpublished one included (LOTTO-0001 INV-90).
+`serve.py::_clear_memos()` empties every one, before the build and again after
+it, ahead of `finish()` or `fail()`, so no memo is held between builds and
+none is cleared inside the next one.
 
 **Bind the port before the first build, not after** — the pattern the user's
 own `Ants_Projects_Hub_Website/serve.mjs` already uses ("Listen before
@@ -1175,13 +1179,15 @@ them unqualified.
   R25,592.90 on the page; or an unresolved ticket is folded into the compared
   spend, where its name-derived single tier cannot sum to what it cost (§4.6).
 
-- **INV-17** — A refresh empties **all three** of §4.2's memos before rebuilding,
-  which is what makes it re-fetch rather than redraw.
+- **INV-17** — A refresh empties **every** memo §4.2 names before rebuilding,
+  which is what makes it re-fetch rather than redraw, and again after the build,
+  so none is held between builds.
   *Test:* `tools/verify_page.py`, case `refresh_refetches` — puts a sentinel
-  entry in each of `history._cache`, `results._divisions_cache` and
-  `check._struct`, runs a refresh with a stub builder that **records whether all
-  three were empty at the moment it was called**, and asserts on that recording —
-  plus that the builder was called exactly once.
+  entry in each memo `build_memos()` lists, runs a refresh with a stub builder
+  that **records whether all were empty at the moment it was called** and then
+  fills each, and asserts on that recording, that the builder was called exactly
+  once, and that every memo is empty once the build is done. Breaks
+  `clear_after_build`, `feed_kept` and `memos_held_after` each redden it.
   **Asserting they are empty *afterwards* does not test this invariant.** The
   contract is that the memos are cleared *before* the rebuild; an implementation
   that builds first and clears second satisfies "empty afterwards" perfectly
@@ -1195,8 +1201,8 @@ them unqualified.
   never pass, let alone fail for the right reason. Asserting the memos are
   empty tests the contract §4.2 actually states, and it is the assertion that
   distinguishes clearing three from clearing two.
-  *Breaks when:* any of the three memos in §4.2 is not cleared —
-  `history._cache`, `results._divisions_cache` or `check._struct`. Measured: a
+  *Breaks when:* any memo §4.2 names is not cleared, before the build or after
+  it. Measured: a
   second build in the same process makes 0 requests and returns an identical
   result, so this failure is invisible from the page. Clearing two of the three
   is the likelier bug than clearing none, and it is worse: the page would show
@@ -1982,6 +1988,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §4.2 names the memos LOTTO-0133 added, and `refresh()` clears every memo before the build and again after it. INV-17 covers all of them; breaks `feed_kept` and `memos_held_after` added. |
 | 0129-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0129, from review-tests 2026-11-28: INV-16's test clause and §11 say `spend_over_checkable` holds the rendering half only, and the derivation is checked by nothing; INV-24's third child is probed while it lives, after a stand-in child that bound the port and exited passed the old probe. |
 | 0105-fix-c | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0105 (c): §4.1 gains `division_gaps`; when it is non-empty, a notice above the tabs names each pool and division and says its wins are not losses. LOTTO-0001 INV-121 owns the rule and names this page's case. |
 | 0105-fix | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0105 (d): §4.5's too-old reason writes its earliest draw as the page writes dates. INV-68's *Test:* clause and §11 row name the new case `early_reason_reads_as_a_date`, seen red on the old code and under `--break reason_iso_date`. |

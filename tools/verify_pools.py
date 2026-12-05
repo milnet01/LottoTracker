@@ -508,7 +508,7 @@ def main(argv=()):
     # Driven with doubles for the same reason the unpriceable-win probes above
     # are: the live feed is healthy, so real data cannot exercise any of it.
     unguarded = 0
-    real_draws, real_divs = check.draws, check.divisions
+    real_draws, real_divs = check.feed_rows, check.divisions
     reach_probes = [
         # The state that actually shipped until 2026-08-03: api_label() built
         # "MATCH 5 + PB" against a feed paying "MATCH 5 + PowerBall", and 53
@@ -530,7 +530,7 @@ def main(argv=()):
             # The double has to carry every field paying_combinations reads.
             # It selects the pool by winPoolName - the one selector history.py
             # also uses - so a row without that key is not a feed row.
-            check.draws = lambda *a, _g=game, **k: [
+            check.feed_rows = lambda *a, _g=game, **k: [
                 {"winPoolName": check.POOL_NAMES[(_g, 0)],
                  "plusFlag": 0, "wagerIssue": 1}
             ]
@@ -547,7 +547,7 @@ def main(argv=()):
                 print(f"  {'NO RAISE' if want_raise else 'FALSE RAISE'}: {name}")
                 unguarded += 1
     finally:
-        check.draws, check.divisions = real_draws, real_divs
+        check.feed_rows, check.divisions = real_draws, real_divs
         check._struct.clear()
 
     print(
@@ -561,7 +561,7 @@ def main(argv=()):
     undrawn = 0
     tables = {2: [], 1: [{"matches": "MATCH 6", "winLevelName": "DIV 1"}]}
     try:
-        check.draws = lambda *a, **k: [
+        check.feed_rows = lambda *a, **k: [
             {"winPoolName": check.POOL_NAMES[("lotto", 0)], "plusFlag": 0, "wagerIssue": i}
             for i in (2, 1)]
         check.divisions = lambda _g, issue, *a, **k: tables[issue]
@@ -582,7 +582,7 @@ def main(argv=()):
         except RuntimeError:
             pass
     finally:
-        check.draws, check.divisions = real_draws, real_divs
+        check.feed_rows, check.divisions = real_draws, real_divs
         check._struct.clear()
     unguarded += undrawn
     print(f"undrawn-row guard: 2 probes, {undrawn} unguarded")
@@ -603,7 +603,7 @@ def main(argv=()):
     named_wrong = 0
     try:
         check.all_draws = lambda *a: [{"date": "2026-05-31", "source": "archive"}]
-        check.draws = lambda *a, **k: []
+        check.feed_rows = lambda *a, **k: []
         for name, (game, plus_flag, pool_id), page, want_raise in page_probes:
             check.payouts = lambda *a, _p=page: _p
             check._struct.clear()
@@ -618,7 +618,7 @@ def main(argv=()):
                 named_wrong += 1
     finally:
         check.all_draws, check.payouts = real_all, real_payouts
-        check.draws = real_draws
+        check.feed_rows = real_draws
         check._struct.clear()
     print(f"archive-page divisions: {len(page_probes)} probes, {named_wrong} wrong")
 

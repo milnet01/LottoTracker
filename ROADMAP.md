@@ -717,7 +717,7 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Kind: perf.
   Source: review-tests-2026-11-28.
 
-- 📋 [LOTTO-0133] **Fetch and parse each results source once per build.**
+- ✅ [LOTTO-0133] **Fetch and parse each results source once per build.**
   Review: Codebase
   - results.py::draws is not memoised: 13 list POSTs per build. User
     ruling: memoise per build. LOTTO-0001 section 10's "not memoised" is
@@ -736,6 +736,26 @@ Not scheduled: LOTTO-0136 waits on a design decision; LOTTO-0151 to LOTTO-0153 w
   Then measure whether parallel requests are worth it.
   Check: results.requests_made, cProfile of build_model and VmRSS before
   and after; the model byte-identical.
+  Fixed 2026-12-05. history.feed_rows() reads each game's feed once per
+  build, keeping the four fields read, and check.paying_combinations()
+  takes its newest rows from it (live: each game's 50-row page was the
+  first 50 rows of its 400-row page). history.archive_pools() parses the
+  archive once and drops it once every pool is built. tickets.records()
+  reads the dump once for load(), load_payouts() and
+  newest_record_date(). backfill.payouts() holds each answer, empty
+  included, for the build. covered() bisects, and build_model() reuses
+  its dates for the periods. serve.refresh() clears every memo before
+  the build and again before finish() or fail(). Proof, one real refresh
+  before then after: list requests 13 to 3, all requests 37 to 27, dump
+  reads 3 to 1, archive parses 7 to 1, no memo held after; the model
+  byte-identical. Replayed: build CPU 0.47 s to 0.28 s, covered() 0.188
+  s to 0.019 s, peak RSS 35.1 to 35.7 MB (the dump's records held for
+  the build). verify_payouts::daily_priced_from_its_page red (an
+  unpublished page fetched twice in one build), then green;
+  verify_page::refresh_refetches red under new breaks feed_kept and
+  memos_held_after. Parallel requests measured live: the 24 detail
+  requests took 28.7 s one at a time, 8.0 s four at a time; building it
+  is put to the user.
   **Layman:** Each refresh downloads and reads the same results several times over, and doing it once makes refreshing faster and less likely to fail.
   Kind: optimize.
   Source: review-code-2026-11-28.

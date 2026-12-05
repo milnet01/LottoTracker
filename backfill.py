@@ -282,13 +282,27 @@ PAYOUT_SLUG = {
 }
 
 
+# Every answer payouts() gave in this build, an empty one included, so a page
+# is read or fetched once per build however many winning lines ask for it.
+# Memory only, and cleared by serve.py::refresh() before and after each build.
+_pages = {}
+
+
 def payouts(game, plus_flag, date):
     """{'3': 19.40, '2 + Bonus': 30.00, ...} in rands, for one draw.
 
-    Only a page that has prizes on it is kept. A draw's page can be fetched before
-    its prizes are published, and caching that would freeze it empty for good, so
-    an empty answer is fetched again next time (LOTTO-0001 INV-90).
+    Only a page that has prizes on it is kept on disk. A draw's page can be
+    fetched before its prizes are published, and caching that would freeze it
+    empty for good, so an empty answer is fetched again by the next build, never
+    twice in one (LOTTO-0001 INV-90).
     """
+    key = (game, plus_flag, date)
+    if key not in _pages:
+        _pages[key] = _payouts(game, plus_flag, date)
+    return dict(_pages[key])
+
+
+def _payouts(game, plus_flag, date):
     y, m, d = date.split("-")
     slug = PAYOUT_SLUG[(game, plus_flag)]
     month = [k for k, v in MONTHS.items() if v == int(m)][0]

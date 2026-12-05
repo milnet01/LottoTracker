@@ -405,10 +405,15 @@ def terminal_safe(s):
     )
 
 
-def load(path="lotto_sms_raw.txt"):
+def records(path="lotto_sms_raw.txt"):
+    """-> [(address, received, body)], the dump read once for all three loaders.
+
+    `received` is the SAST datetime of Android's SMS timestamp. Pass the list
+    as `recs` to load(), load_payouts() and newest_record_date() to read the
+    dump once per build (LOTTO-0133). Raises OSError on a missing dump.
+    """
     out = []
-    raw = read_dump(path)
-    for address, date_ms, body in rows(raw):
+    for address, date_ms, body in rows(read_dump(path)):
         # Android's SMS timestamp, in milliseconds since the epoch. SAST on
         # both sides of the era comparison: HANDOVER is a naive SAST
         # datetime, and reading this as UTC - or as the machine's own zone,
@@ -417,12 +422,18 @@ def load(path="lotto_sms_raw.txt"):
         # one case this field exists to get right (clock.py, INV-64).
         # `date=(\d+)` is unbounded, so a skewed phone clock or a shifted
         # KDE Connect struct can carry a value clock.from_ms() cannot
-        # represent. Skipping the record keeps the other 557 tickets; letting
+        # represent. Skipping the record keeps the other tickets; letting
         # it raise loses all of them.
         try:
-            bought = clock.from_ms(date_ms)
+            out.append((address, clock.from_ms(date_ms), body))
         except (ValueError, OverflowError, OSError):
             continue
+    return out
+
+
+def load(path="lotto_sms_raw.txt", recs=None):
+    out = []
+    for address, bought, body in records(path) if recs is None else recs:
         if t := parse(body, bought):
             # Kept whatever the sender: a filter here would turn a bank
             # renaming its sender into imports silently stopping (INV-74).
@@ -432,7 +443,7 @@ def load(path="lotto_sms_raw.txt"):
     return out
 
 
-def newest_record_date(today, path="lotto_sms_raw.txt"):
+def newest_record_date(today, path="lotto_sms_raw.txt", recs=None):
     """-> The SAST date of the dump's newest record of ANY kind, or None.
 
     Every kind counts, because this answers "is the phone still reaching us?",
@@ -441,17 +452,11 @@ def newest_record_date(today, path="lotto_sms_raw.txt"):
     silence the stale-data notice for as long as that date stays in the future.
     Raises OSError on a missing dump, as load() does.
     """
-    raw = read_dump(path)
-    days = []
-    for _address, date_ms, _body in rows(raw):
-        try:  # load()'s reason, same unbounded date field
-            days.append(clock.from_ms(date_ms).date())
-        except (ValueError, OverflowError, OSError):
-            continue
+    days = [r[1].date() for r in (records(path) if recs is None else recs)]
     return max((d for d in days if d <= today), default=None)
 
 
-def load_payouts(path="lotto_sms_raw.txt"):
+def load_payouts(path="lotto_sms_raw.txt", recs=None):
     """-> [Payout], every prize the bank says it paid.
 
     Reads through rows() - the dump format's ONE reader (LOTTO-0003 INV-34) -
@@ -459,12 +464,7 @@ def load_payouts(path="lotto_sms_raw.txt"):
     drifts later, and this file now has two message kinds to keep in step.
     """
     out = []
-    raw = read_dump(path)
-    for address, date_ms, body in rows(raw):
-        try:  # load()'s reason, same unbounded date field
-            paid = clock.from_ms(date_ms)
-        except (ValueError, OverflowError, OSError):
-            continue
+    for address, paid, body in records(path) if recs is None else recs:
         if p := parse_payout(body, paid):
             p.sender = normalise_sender(address)        # kept either way, as
             p.sender_known = sender_known(address, paid)  # load() keeps tickets

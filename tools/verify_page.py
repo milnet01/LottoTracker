@@ -200,25 +200,42 @@ def fixture_model(**over):
     return m
 
 
+def build_memos():
+    """{name: dict} for every per-build memo serve.refresh() must clear."""
+    import backfill
+    import check
+    import history
+    import results
+
+    return {
+        "history._cache": history._cache, "history._feed": history._feed,
+        "history._archive": history._archive,
+        "history._date_index": history._date_index,
+        "results._divisions_cache": results._divisions_cache,
+        "backfill._pages": backfill._pages, "check._struct": check._struct,
+        "check._retired": check._retired, "check._drifted": check._drifted,
+    }
+
+
 class Stub:
     """A builder stub. Records whether the memos were empty WHEN IT WAS CALLED —
-    which is the only moment that can distinguish clear-before from clear-after."""
+    which is the only moment that can distinguish clear-before from clear-after.
+    With `fills`, it then leaves a sentinel in each, as a real build would."""
 
-    def __init__(self, model=None, raises=False):
+    def __init__(self, model=None, raises=False, fills=False):
         self.model = model if model is not None else fixture_model()
         self.raises = raises
+        self.fills = fills
         self.calls = 0
         self.memos_empty_at_call = None
 
     def __call__(self):
-        import check
-        import history
-        import results
-
         self.calls += 1
-        self.memos_empty_at_call = not (
-            history._cache or results._divisions_cache or check._struct
-        )
+        memos = build_memos()
+        self.memos_empty_at_call = not any(memos.values())
+        if self.fills:
+            for memo in memos.values():
+                memo["sentinel"] = ["built"]
         if self.raises:
             raise RuntimeError("stub builder failure")
         return self.model
@@ -959,18 +976,36 @@ def spend_over_checkable():
 
 
 def refresh_refetches():
-    """INV-17 — a refresh empties all three memos BEFORE rebuilding."""
+    """INV-17 — a refresh empties every memo BEFORE rebuilding, and again
+    after it (LOTTO-0133), so none is held between builds."""
     temp_home()
     import check
     import history
     import results
 
-    history._cache[("sentinel", 0)] = ["stale"]
-    results._divisions_cache[("sentinel", 1, 100, 0)] = ["stale"]
-    check._struct[("sentinel", 0, 100)] = {"stale": "stale"}
+    for memo in build_memos().values():
+        memo["sentinel"] = ["stale"]
+
+    real_clear = serve._clear_memos
+    if broken("feed_kept"):
+        # RED-TEST: one memo forgotten. A stale feed redraws old draws as new.
+        def keeps_feed():
+            feed = dict(history._feed)
+            real_clear()
+            history._feed.update(feed)
+        serve._clear_memos = keeps_feed
+    elif broken("memos_held_after"):
+        # RED-TEST: cleared before the build only, so its memos stay in memory.
+        cleared = [0]
+
+        def before_only():
+            cleared[0] += 1
+            if cleared[0] == 1:
+                real_clear()
+        serve._clear_memos = before_only
 
     state = serve.State()
-    stub = Stub()
+    stub = Stub(fills=True)
     if broken("clear_after_build"):
         # RED-TEST: clear AFTER building. "Empty afterwards" is satisfied
         # perfectly while the build reads the previous run's division tables.
@@ -994,7 +1029,10 @@ def refresh_refetches():
         need(late(state, stub), "refresh was declined")
     else:
         need(serve.refresh(state, stub), "refresh was declined")
-    need(state.wait_idle(5), "the build did not finish within 5s")
+    try:
+        need(state.wait_idle(5), "the build did not finish within 5s")
+    finally:
+        serve._clear_memos = real_clear
 
     need(stub.calls == 1, f"the builder ran {stub.calls} times, expected 1")
     need(
@@ -1002,9 +1040,8 @@ def refresh_refetches():
         "the memos were NOT empty when the builder was called — a build that "
         "clears afterwards prices new draws from the previous run's tables",
     )
-    need(not history._cache, "history._cache is not empty")
-    need(not results._divisions_cache, "results._divisions_cache is not empty")
-    need(not check._struct, "check._struct is not empty")
+    held = [name for name, memo in build_memos().items() if memo]
+    need(not held, f"held after the build: {', '.join(held)}")
 
 
 def failed_refresh_keeps_model():
@@ -4469,6 +4506,8 @@ BREAKS = {
     "drop_unscorable_rows": "uncheckable_not_a_loss",
     "spend_is_lifetime": "spend_over_checkable",
     "clear_after_build": "refresh_refetches",
+    "feed_kept": "refresh_refetches",
+    "memos_held_after": "refresh_refetches",
     "clear_model_on_failure": "failed_refresh_keeps_model",
     "stale_says_nothing_checked": "failed_refresh_keeps_model",
     "first_failure_no_button": "first_failure_offers_refresh",
