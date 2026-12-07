@@ -8,9 +8,9 @@ exit-code script.
     python3 tray.py
     LWSM_MANAGED=1 python3 tray.py   # no icon; the server, logged to stdout
 
-Four details are copied from the user's existing stats tray
-(Ants_Projects_Hub_Website/tray/ants-stats-tray.py), and each is load-bearing
-rather than stylistic - see the comments at their sites.
+Details copied from the user's existing stats tray
+(Ants_Projects_Hub_Website/tray/ants-stats-tray.py) are listed in LOTTO-0013
+§4.3. Each is load-bearing rather than stylistic.
 """
 
 import os

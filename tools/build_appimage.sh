@@ -52,6 +52,8 @@ fetch "$RUNTIME_URL" "$RUNTIME_SHA256" "$TOOLS/runtime-$RUNTIME_VERSION-x86_64"
 # Rootless podman maps the container's root to the user, so build/ stays theirs.
 # label=disable, not :Z: relabelling would strip the files' own SELinux label
 # (on this machine, the Samba share's).
+# The tag follows packaging/Containerfile's base image: change both together,
+# or podman reuses the old image under the old tag.
 IMAGE=localhost/lottotracker-build:22.04
 podman build -q -t "$IMAGE" -f packaging/Containerfile packaging >/dev/null
 podman run --rm --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \

@@ -2,9 +2,9 @@
 #
 # local-CI.sh - the pre-push gate. Run this before every `git push`.
 #
-#   ./local-CI.sh            full gate: the CI lane plus the four checks a
-#                            runner cannot do (see below). This is the one to
-#                            run before pushing.
+#   ./local-CI.sh            full gate: the CI lane plus the checks a runner
+#                            cannot do (see below). This is the one to run
+#                            before pushing.
 #   ./local-CI.sh --ci       the CI lane ONLY. This is what
 #                            .github/workflows/ci.yml invokes, so the runner
 #                            and this machine execute the same lines rather
@@ -24,16 +24,6 @@
 # verify_watch, verify_hooks, verify_senders, verify_boards, verify_paths and
 # verify_privacy - are the CI lane.
 #
-# This paragraph said "three of the five" until 2026-08-20, and had said it
-# since before verify_payouts.py existed. It was found by the review-contract
-# gate on CLAUDE.md, in all three of its loops, and matters more than a stale
-# count usually would: CLAUDE.md points the reader HERE as the authoritative
-# statement of the asymmetry, so someone adding a fifth data-dependent verifier
-# would have reasoned from a comment that was already wrong. verify_expiry.py
-# (LOTTO-0034) is that fifth verifier, added 2026-08-22, and the counts above
-# were moved with it. verify_periods.py (LOTTO-0036) is the sixth, added
-# 2026-08-27, and the counts above were moved with it again.
-#
 # The privacy check is the one that matters most. tools/verify_privacy.py compares tracked
 # files against the dump's actual text; with no dump it falls back to pattern
 # checks alone and says so ("pattern only (no dump present)"). That mode still
@@ -42,10 +32,8 @@
 # here the dump IS present and a degraded run means something is wrong.
 #
 # Hence: the runner gets the checks it can honestly perform, this machine gets
-# all of them, and the overlap is one shared implementation rather than a copy.
-# (The project already learned this the expensive way - serve.py once imported
-# read_settings() and redefined it twenty lines down; two identical readers are
-# indistinguishable from one until somebody edits one of them.)
+# all of them, and the overlap is one shared implementation rather than a copy:
+# two identical lists are indistinguishable from one until somebody edits one.
 
 set -uo pipefail
 cd "$(dirname "$0")" || exit 2
@@ -59,7 +47,8 @@ for a in "$@"; do
         --force) FORCE=1 ;;
         --scope) SCOPE_ONLY=1 ;;
         -h|--help)
-            sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+            # The header down to "WHY THERE ARE TWO LANES" is the help text.
+            sed -n '2,/^# WHY THERE ARE TWO LANES/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
             exit 0 ;;
         *) echo "local-CI.sh: unknown option: $a" >&2; exit 2 ;;
     esac
@@ -139,10 +128,9 @@ fi
 # A documentation-only push is NOT unchecked. verify_privacy.py's subject is
 # prose - CLAUDE.md says never paste real message content into code, DOCS or
 # commit messages, and records two leaks that got past weaker checks, one per
-# review loop. Skipping it on exactly the push class it was written for left
-# INV-4 unenforced, and ci.yml's paths-ignore closed the same hole on the
-# runner, so a docs-only push ran no privacy check anywhere. It needs only the
-# dump and git, and is the cheapest of the nine.
+# review loop. Skipping it here would leave INV-4 unenforced on the one push
+# class it was written for. It needs only the dump and git, and is the cheapest
+# check in this script.
 if [ "$FORCE" -eq 0 ] && [ "$SCOPE" = docs ]; then
     echo "local-CI: documentation only ($(printf '%s\n' "$changed" | wc -l) file(s), all .md)."
     echo "          Running the privacy check anyway - prose is its subject."
@@ -211,11 +199,9 @@ fail() {  # fail <label> <reason>
 # --- the CI lane -----------------------------------------------------------
 # Everything here runs identically on a runner and on this machine.
 #
-# The versions are printed because the first local-vs-runner comparison
-# disagreed on exactly this: ruff 0.15.11 here against 0.16.1 there, whose
-# wider default rule set reported 71 errors that no one had opted into.
-# ruff.toml pins the RULES so the verdict no longer depends on the release,
-# and this line makes the remaining difference visible rather than latent.
+# The versions are printed because a ruff release can change the verdict.
+# ruff.toml pins the RULES so it no longer does, and this line keeps the
+# remaining difference visible rather than latent.
 echo "local-CI: CI lane   [$(ruff --version 2>/dev/null || echo 'ruff MISSING'), $(python3 -V 2>&1)]"
 run "ruff check"        ruff check .
 run "syntax (compileall)" python3 -m compileall -q .

@@ -156,7 +156,7 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
   It also owns **reading** the two settings (`config_home()`, `autostart_path()`,
   `settings_path()`, `read_settings()`), because `tray.py` needs them and may
   not import `serve`; **`serve.py` imports them from here** and owns only the
-  *writing*, behind `POST /settings`'s lock. One reader, three callers — do not
+  *writing*, behind `POST /settings`'s lock. One reader for every caller — do not
   add a second, however local it looks: two readers that agree today pass every
   check and diverge later (LOTTO-0013 §4.1).
   It also owns the **re-buy warning** (LOTTO-0034): `expiry_notice()` for the

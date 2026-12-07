@@ -18,13 +18,9 @@ on:
     branches: [master]
   workflow_dispatch:
 
-# No paths-ignore. It used to mirror local-CI.sh's documentation-only skip,
-# and between them a docs-only push ran NO privacy check anywhere - on the one
-# push class whose subject is prose, in a repository intended to be public
-# that holds real SMS content. local-CI.sh now runs verify_privacy.py before
-# it skips; here the whole CI lane simply runs, which is five checks and about
-# forty seconds. Linux minutes are unlimited on a public repository, so the
-# saving was never worth what it cost.
+# No paths-ignore: a docs-only push must still run the privacy check, since
+# prose is its subject. Here the whole CI lane simply runs; Linux minutes are
+# unlimited on a public repository.
 
 # The gate reads the repository and nothing else: it pushes no commit, opens no
 # issue and uploads no artifact. Stating that here means a later job cannot
@@ -95,8 +91,9 @@ jobs:
         # ruff is PINNED and PySide6 is not, and the split is deliberate. Ruff
         # decides a verdict, and ruff.toml's own header records what an
         # unpinned one cost: 0.15.11 here against 0.16.1 there reported 0
-        # errors and 71 for the same tree. PySide6 only has to import for
-        # verify_page.py's one subprocess case, so its version decides nothing
+        # errors and 71 for the same tree. PySide6 only has to import, for
+        # verify_page.py's tray_headless_when_managed and verify_paths.py's
+        # resources_from_bundle, which load tray.py; its version decides nothing
         # and pinning it would just age. Bumping the pin is
         # `check-dependencies`' question, with its own diff.
         #

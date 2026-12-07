@@ -970,7 +970,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: refactor.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0143] **Correct the stale comments and docstrings in the scoring modules.**
+- ✅ [LOTTO-0143] **Correct the stale comments and docstrings in the scoring modules.**
   Review: Document
   - check.py: "ONE pool selector" (history.all_draws filters too); "Both
     are cached" (only payout pages are on disk); several comments say
@@ -990,7 +990,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0144] **Correct the stale comments and docstrings in page.py and serve.py.**
+- ✅ [LOTTO-0144] **Correct the stale comments and docstrings in page.py and serve.py.**
   Review: Document
   - page.py: "two POSTs" (there are three); browser storage holds more
     than the theme name (also check INV-63's "one browser key"); the JS
@@ -1007,7 +1007,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0145] **Correct the stale comments in the app shells and the SMS watcher.**
+- ✅ [LOTTO-0145] **Correct the stale comments in the app shells and the SMS watcher.**
   Review: Document
   - supervise.py: check_due says aware datetimes (clock.now is naive); the
     module docstring says no state and misses an import; "tables below"
@@ -1024,7 +1024,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0146] **Correct the gate, CI and packaging comments.**
+- ✅ [LOTTO-0146] **Correct the gate, CI and packaging comments.**
   Review: Document
   - .github/workflows/ci.yml: a stale "five checks" count, though the same
     file says no count is kept (both reviews); the PySide6 comment misses

@@ -6,7 +6,7 @@ Prize lookup differs by era, which is the only real complexity here:
   - archive draws do not, so the payout page for that date is scraped instead
   - Daily Lotto takes the page in both eras, as the feed's prizes are wrong (INV-90)
 
-Both are cached, so a re-run is cheap.
+Payout pages are cached on disk; feed divisions are memoised for one run only.
 """
 
 from collections import Counter
@@ -28,7 +28,8 @@ MAINS = {"lotto": 6, "powerball": 5, "daily": 5}
 # three pools change on this draw.
 PLAIN_TWO_FROM = "2025-09-24"
 
-# Memos, cleared by serve.py::_clear_memos() before and after each build.
+# Memos, cleared by serve._clear_memos() before and after each build; a new
+# memo must be added there.
 _paying = {}  # paying_combinations(): {(game, plus_flag, pool_id): {label: division}}
 _retired = {}
 _drifted = {}
@@ -48,10 +49,10 @@ def paying_combinations(game, plus_flag=0, pool_id=100):
     if key not in _paying and (game, plus_flag) in ARCHIVE_ONLY:
         _paying[key] = archive_divisions(game, plus_flag)
     if key not in _paying:
-        # ONE pool selector for the project. history.py picks the same rows out
-        # of the same feed by winPoolName; a second encoding here on plusFlag
-        # was two answers nothing asserted agree. The same feed read, too:
-        # history's memo answers it, newest first (LOTTO-0133).
+        # ONE pool-name table, history.POOL_NAMES, and two filters that read
+        # it: this one and history.all_draws(), both on winPoolName. Change how
+        # feed rows are picked in one and change the other. The same feed read,
+        # too: history's memo answers it, newest first (LOTTO-0133).
         want = POOL_NAMES[(game, plus_flag)].upper()
         rows = [x for x in feed_rows(game) if x["winPoolName"].upper() == want]
         if not rows:
@@ -97,6 +98,9 @@ def archive_divisions(game, plus_flag):
     Read from the results page of the pool's newest draw, so the divisions are
     still read and never hardcoded (INV-5). The page lists them best first,
     which is their division number. Raises for paying_combinations()'s reasons.
+
+    Builds labels with no special ball only, which fits daily/1, the one pool
+    in ARCHIVE_ONLY. A Lotto or PowerBall pool added there would raise here.
     """
     rows = all_draws(game, plus_flag)
     page = payouts(game, plus_flag, rows[-1]["date"]) if rows else {}
@@ -230,7 +234,7 @@ def retired_divisions(game, plus_flag=0, pool_id=100):
         if not table:
             # INV-31's own named break mode. An empty table misses every
             # site_label lookup below, so the gap comes back empty and the run
-            # reads clean - the silence this report exists to prevent. amount()
+            # reads clean - the silence this report exists to prevent. priced()
             # raises on the identical condition.
             raise RuntimeError(
                 f"{game}/{plus_flag} pool {pool_id}: the archive payout page "
@@ -574,9 +578,9 @@ def reconcile(tickets, wins, payouts):
     So `computed_cents` never answers "did it win?" - `first_win` does.
 
     NOTE the `payouts` parameter shadows `backfill.payouts` (the archive price
-    scraper this module imports and amount() calls) for the length of this
-    function. Nothing here needs it, so there is no bug; the name is the one
-    LOTTO-0029 §4.3 fixes. Reach for a price inside here and you get a list.
+    scraper this module imports and priced() calls) for the length of this
+    function. Nothing here needs it, so there is no bug; LOTTO-0029 §4.3 sets
+    the name. Reach for a price inside here and you get a list.
     """
     # No payout parsed at all means the bank's wording moved, and every scored
     # reference would otherwise satisfy `unpaid` - announcing prizes nobody was
@@ -604,7 +608,7 @@ def reconcile(tickets, wins, payouts):
         if w["ref"] == "?":
             continue
         ref_wins.setdefault(w["ref"], []).append(w)
-        # Whole cents. amount() returns float rands, and a sum of divisions
+        # Whole cents. priced() returns float rands, and a sum of divisions
         # compared in rands can miss its equal by one part in 10^13 (INV-42).
         won[w["ref"]] = won.get(w["ref"], 0) + round(w["amount"] * 100)
         if w["ref"] not in first or w["date"] < first[w["ref"]]:

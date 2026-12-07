@@ -30,7 +30,7 @@ HEADERS = {
 GAMES = {"lotto": 11101, "powerball": 11201, "daily": 11001}
 
 
-ATTEMPTS = 3    # >= 1; at 0 the loop body never runs and _post() raises unsent
+ATTEMPTS = 3    # >= 1; at 0 _post_live() never sends and raises "expected a JSON object"
 BACKOFF = 1.0   # seconds; doubled per retry, so 1 s then 2 s
 # HTTP answers that say "busy, try again" rather than "no": rate limiting and
 # a gateway or server briefly down. Retried like a transport failure (INV-27);
@@ -238,6 +238,7 @@ def draws(game, count=10, page=1):
     )["list"]
 
 
+# Cleared by serve._clear_memos() before and after each build.
 _divisions_cache = {}
 
 

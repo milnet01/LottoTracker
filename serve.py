@@ -45,11 +45,8 @@ if TYPE_CHECKING:
 Record = Dict[str, Any]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# ONE answer for where the dump is, and it is paths.py's (LOTTO-0015 INV-105).
-# build_model()'s guard and tickets.load() once resolved it two different ways,
-# so started from anywhere else the page reported "the first build failed" for
-# a dump that is merely missing - two named states of the cardinal rule
-# collapsed into one.
+# ONE answer for where the dump is, and it is paths.py's (LOTTO-0015 INV-105),
+# so a missing dump never reads as a failed build.
 DUMP = paths.DUMP
 # The accepted-wins store (LOTTO-0104 §4.2). Looked up at each call, so a test
 # can point it into a temporary folder; this file is its one reader and writer.
@@ -334,6 +331,9 @@ def entry_reason(ticket: Ticket, rows: list[Record]) -> str | None:
     draws - checking the pool first would blame a pool for what the board
     caused. The labels are line letters, never numbers, so the reason carries
     no ticket data.
+
+    The reverse of history.scorable(): a branch added to one must be added to
+    the other in the same change, or an unscorable entry shows no reason.
     """
     if getattr(ticket, "oversized", None):
         labels = ", ".join(ticket.oversized)
@@ -1113,8 +1113,10 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                 return None, 400
             return obj, 200
 
-        # Set per request, before any handler runs, so _send() can tell a
-        # response that consumed the body from one that did not.
+        # Set per request, before any handler runs. True once _read_body() has
+        # been called, read or refused, so it means "a body read was
+        # attempted": after a 400 or 413 nothing was read. The `code >= 400`
+        # close in _send() is what keeps those connections safe.
         _body_read = False
 
         def _path(self) -> str:

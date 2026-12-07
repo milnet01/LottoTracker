@@ -154,8 +154,7 @@ def append_new(messages, path=DUMP):
         if out:
             # One append, opened and closed around it. serve.py may read the
             # dump at any moment - its rebuild is on a timer the user can also
-            # click. A torn record is NOT dropped by the reader, which is what
-            # this comment used to claim: rows() matches `body=(.*)` under
+            # click. A torn record is NOT dropped by the reader: rows() matches `body=(.*)` under
             # re.S, so a truncated tail parses as a COMPLETE record with a
             # mutilated body, and that record is then scored like any other.
             # Keeping the write to a single call is what makes it unlikely;
@@ -213,7 +212,10 @@ BODY, ADDRS, DATE, THREAD = 1, 2, 3, 6
 KDECONNECT = "org.kde.kdeconnect"
 
 QUIET = 8.0     # seconds of silence that count as "the phone has finished"
-CATCHUP_CAP = 1200.0   # ceiling on the whole catch-up, in case it never quiets
+# Ceiling on the whole catch-up, in case it never quiets. A cold daemon's
+# conversation list grows for about ten minutes (measured 2026-11-02), so the
+# cap leaves room above that.
+CATCHUP_CAP = 1200.0
 RETRY_EVERY = 60.0     # how often to reach for KDE Connect once it has gone
 # Seconds between ticks of run()'s timer. It runs only while there is work:
 # waiting, discovering or catching up. Listening needs none (LOTTO-0134).
@@ -228,8 +230,8 @@ def discovery_settled(count, still, elapsed):
     """True once the conversation list has finished filling (INV-88).
 
     An empty list has not started, so it is never "finished" before the cap:
-    measured 2026-11-02, a cold daemon's list stays empty for the first seconds
-    after the request and then grows for about ten minutes.
+    a cold daemon's list stays empty for the first seconds after the request
+    and then grows for the time noted at CATCHUP_CAP.
     """
     return (count > 0 and still * TICK_S >= QUIET) or elapsed > CATCHUP_CAP
 
@@ -357,7 +359,7 @@ class Watch:
 
     The completion problem §4.1 warns about is still real and is answered by
     watching the snapshot STOP GROWING rather than by sleeping on it: a cold
-    daemon fills the list over ~12 minutes, a warm one is complete on the first
+    daemon fills the list over the time noted at CATCHUP_CAP, a warm one is complete on the first
     read, and neither case needs a guessed wait.
     """
 
@@ -742,7 +744,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
     def discover():
         """Wait for the snapshot to stop GROWING, then consume it once.
 
-        A cold daemon fills it over ~12 minutes; a warm one is already
+        A cold daemon fills it slowly (see CATCHUP_CAP); a warm one is already
         complete, and both end here without a guessed sleep. The snapshot is
         read for its length only until it settles - consuming a half-filled
         list would be harmless but pointless.

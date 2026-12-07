@@ -1,16 +1,16 @@
 """Own the server child process: its token, its port, its life and its death.
 
 No Qt at any depth (LOTTO-0013 INV-19), and otherwise the standard library
-plus `expiry` and `tickets` - the two project imports LOTTO-0034 §4.7 adds, so
-that the re-buy warning's selection and wording sit where a headless script can
-reach them. `expiry` itself imports nothing from the project (INV-50). That is
+plus `paths`, `expiry` and `tickets`, and `backfill` inside fetch_older().
+`expiry` and `tickets` are LOTTO-0034 §4.7's, so that the re-buy warning's
+selection and wording sit where a headless script can reach them. `expiry` itself imports nothing from the project (INV-50). That is
 the whole reason this is a separate module from tray.py: putting the spawn-and-reap
 contract in the tray would make INV-20's check need a QApplication and a running
 display, inside a script that has to sit beside four headless tools/verify_*.py.
 Splitting it out costs one small module and buys a testable lifecycle.
 
-Importing this module spawns nothing and mints nothing. Module scope holds the
-imports and HERE and no state.
+Importing this module spawns nothing and mints nothing. Its one piece of
+module state is _warn_state_unsaved, the re-buy warning's pause flag.
 """
 
 import contextlib
@@ -337,7 +337,7 @@ def sms_quiet_notices(today, path=None):
 def check_due(last, now):
     """Has a CHECK_AT passed since `last`? LOTTO-0013 INV-102.
 
-    Both are aware datetimes in South African time. The newest CHECK_AT at or
+    Both are naive South African times, as clock.now() returns. The newest CHECK_AT at or
     before `now` is yesterday's until tonight's arrives, so an evening the
     machine slept through is caught up on waking, not a day later.
     """
@@ -404,7 +404,8 @@ def expiry_notice(game_name, final_draw, draws_left):
 
     The date is formatted by hand rather than with %-d: the zero-padded %d
     reads as a serial number in a sentence, and %-d is glibc-only. The day and
-    month names come from the tables below rather than %a and %b, which go
+    month names come from day_label() and the tables above it rather than %a
+    and %b, which go
     through LC_TIME - and Qt calls setlocale() when QApplication is built, so
     those two words would arrive in the desktop's language inside an otherwise
     English sentence.
@@ -533,16 +534,11 @@ def expiry_notices(today, tickets=None, state_path=None):
     LOTTO-0034 §4.7; INV-52, INV-53, INV-55, INV-56, INV-65, INV-66.
 
     This owns loading, selection and the state file; tray.py owns none of them
-    and holds no decision, which is what makes those four invariants reachable
+    and holds no decision, which is what makes those invariants reachable
     from a headless script. `tickets` and `state_path` are injectable so a
     verifier can supply constructed tickets and a temporary file.
 
-    A ticket qualifies when BOTH hold: 0 < draws_left <= WARN_AT, and its
-    reference is not already recorded. The LOWER bound is not decoration - it
-    is what stops a first run against a dump of 561 mostly-finished tickets
-    firing hundreds of notices, and an expired ticket must never be warned
-    about however recently it expired, because "two draws remain" would then be
-    false (INV-52).
+    Which tickets qualify is _qualifies()'s rule, and its docstring says why.
 
     The unit is the TICKET, not the entry: a Lotto ticket is entered in up to
     three pools sharing one start and one ndraws, so all three expire together
@@ -633,8 +629,9 @@ def _expiry_notices(today, tickets, path):
 #
 # These live here rather than in serve.py because tray.py needs to READ them and
 # may not import serve (LOTTO-0013 §4.1's one-way arrow), while serve.py owns
-# WRITING them because POST /settings is a server route. One reader, three
-# callers - the tray at startup, the model builder, and the settings route.
+# WRITING them because POST /settings is a server route. One reader, called
+# by the tray at startup, serve.py (the model builder and the settings route)
+# and android_entry.py.
 # LOTTO-0002 §4.7 owns the format: the paths, the key, the default and the
 # fallback below.
 
@@ -671,9 +668,9 @@ def read_settings():
     """The settings as currently stored.
 
     A missing, unreadable or malformed settings.json yields the default rather
-    than raising. All three readers share that rule, because each fails
+    than raising. Every caller shares that rule, because each fails
     differently otherwise - the tray never appears, the build dies, or a toggle
-    500s - and all three would be caused by one corrupt file that should simply
+    500s - and all would be caused by one corrupt file that should simply
     have been ignored.
 
     open_on_start defaults to False (LOTTO-0095): the tray autostarts at login,
@@ -700,8 +697,9 @@ def read_settings():
 
 # The phone's one setting (LOTTO-0106 §4.4): how often returning to the app on
 # Wi-Fi downloads results again, with the page's label for each. The interval
-# behind each choice is android_entry's decision. The desktop stores the
-# default and reads nothing from it.
+# behind each choice is android_entry's decision: every key here but "off"
+# needs a row in android_entry.WIFI_INTERVAL_S, or the phone treats it as
+# "off". The desktop stores the default and reads nothing from it.
 WIFI_REFRESH = {
     "always": "Every time I open the app",
     "hourly": "At most once an hour",

@@ -619,9 +619,8 @@ def _expires_cell(w):
     if d == 0:
         return "today", f'<td class="stack" data-sort="{_e(w.get("expires"))}">today</td>'
     if d is not None and d < 0:
-        # Past its claim date. Not "today" - and s4.5 requires every
-        # win to name its date, which the old `d <= 0` branch threw
-        # away along with the distinction.
+        # Past its claim date: not "today", and still dated, because
+        # s4.5 requires every win to name its date.
         return "today", _date_cell(
             w.get("expires"), ' <span class="muted">(claim date passed)</span>', "stack")
     return cls, _date_cell(
@@ -877,10 +876,8 @@ def _entries_section(model):
     opts = "".join(
         f'<option value="{_e(g)}">{_e(GAME_NAMES.get(g, g))}</option>' for g in games
     )
-    # §4.5 item 3 promises the table is filterable by game AND pool. Every row
-    # has carried data-pool since it was written, with nothing reading it -
-    # the attribute looked wired and had no consumer at all. Same client-side
-    # shape as the game filter, so INV-21 is untouched: no query parameter, no
+    # §4.5 item 3 promises the table is filterable by game AND pool; this
+    # filter reads each row's data-pool. Same client-side shape as the game filter, so INV-21 is untouched: no query parameter, no
     # fragment, no history entry, only visibility on rows already present.
     pools = sorted({(e["game"], e["plus_flag"]) for e in model.get("entries", [])})
     popts = "".join(
@@ -1406,9 +1403,11 @@ THEME_BOOT = (
     'if(t&&/^[a-z0-9-]{1,32}$/.test(t))'
     'document.documentElement.setAttribute("data-theme",t)}catch(e){}'
 )
-# Colour is stated once, as the eleven roles above; every rule below reads a
-# variable rather than a hex. That is what makes a new theme a table row instead
-# of a second copy of this stylesheet.
+# Theme colour is stated once, as the eleven roles above, and every rule below
+# reads it through a variable. That is what makes a new theme a table row
+# instead of a second copy of this stylesheet. The game colours (--g, --gs),
+# the white text on them and the grey fallbacks are fixed hex, the same in
+# every theme.
 BASE_CSS = """
 body{font:1.125rem/1.55 "Atkinson Hyperlegible Next",system-ui,sans-serif;margin:0;
  color:var(--fg);background:var(--bg)}
@@ -1700,12 +1699,17 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
 
 CSS = _themes_css() + BASE_CSS
 
-# Eight jobs and no others (LOTTO-0002 §4.1): the two POSTs (custom header, so a
-# cross-origin form post cannot forge them), filtering and sorting (must never
+# Eight jobs and no others (LOTTO-0002 §4.1): the three POSTs, /settings,
+# /refresh and /accept (custom header, so a cross-origin form post cannot forge
+# them), filtering and sorting (must never
 # touch the URL - INV-21), the headings copied onto a phone's card rows, switching
 # tabs (the same rule, INV-89), applying a colour theme (INV-63), remembering
 # which sections are folded (INV-115), and polling /status while a build is in
 # flight.
+#
+# A %-format template, filled in render(): four %s slots in order (the token,
+# the tab-switch wiring, the built stamp, the building flag). Write every
+# literal % in the script as %%.
 JS = """
 var TOKEN=%s;
 function post(path,body,done){
@@ -1837,8 +1841,7 @@ if(plf)plf.addEventListener("change",applyEntryFilter);
 if(yf)yf.addEventListener("change",applyEntryFilter);
 if(cf)cf.addEventListener("change",applyEntryFilter);
 // Sorting moves rows already in the document, under the same rule (INV-21). It
-// stores nothing: browser storage holds the theme name alone (INV-63), so a
-// reload returns to latest first. A cell with no value goes last in BOTH
+// stores nothing, so a reload returns to latest first. A cell with no value goes last in BOTH
 // directions: "not checkable" must never sort among the zeroes as if it had lost.
 function sortKey(row,col,kind){
  var t=row.cells[col]?row.cells[col].textContent.trim():"";
@@ -1955,9 +1958,8 @@ if(pf)pf.addEventListener("change",function(){
 // terminate on FAILURE: a failed refresh leaves `built` unchanged, so a poll
 // watching only `built` would wait for a change that never comes.
 var BUILT=%s;
-// Write a sentence where the reader will actually see it. #progress exists on
-// the opening-build page and #settings-msg on a built one; neither exists on
-// both, and msg() targeted only the second.
+// Write a sentence where the reader will actually see it: #progress exists on
+// the opening-build page and #settings-msg on a built one, never both.
 function say(t){
  var p=document.getElementById("progress");
  if(p){p.textContent=t;return}
@@ -1968,12 +1970,9 @@ function poll(){
  x.onreadystatechange=function(){
   if(x.readyState!==4)return;
   // The STATUS, before the body. status 0 is "the request did not complete"
-  // - the server is gone. Without this the empty responseText fell through
-  // the catch into s={}, every branch below missed, and the tail re-armed
-  // the poll forever under a notice still reading "Checking your tickets..."
-  // - a build asserted to be in flight that had already stopped. Saying the
-  // connection was lost is the whole point (LOTTO-0002 s6), and nothing
-  // mechanical checks this because it is browser-side.
+  // - the server is gone - and an empty body must not read as "still
+  // building". Saying the connection was lost is the whole point (LOTTO-0002
+  // s6); nothing mechanical checks this because it is browser-side.
   if(x.status===0||x.status>=500){say("The tracker is no longer running - "+
     "the connection was lost. Nothing below is being updated.");return}
   // Any other answer that is not 200 - a 403 once the phone's cookie is gone,
@@ -1988,10 +1987,8 @@ function poll(){
   if(s.built&&s.built!==BUILT){location.reload();return}
   if(s.stale){
               // A FIRST build that failed leaves `built` null, so the reload
-              // test above never fires and #settings-msg does not exist on
-              // this page - msg() silently dropped the sentence and the tab
-              // sat on "Checking your tickets..." permanently. Reload once so
-              // the server can serve s6's results-unavailable state instead.
+              // test above never fires. Reload once so the server can serve
+              // s6's results-unavailable state.
               // location.reload() changes no URL, so INV-21 is untouched.
               if(!BUILT){location.reload();return}
               var b=document.getElementById("refresh");
@@ -2088,8 +2085,7 @@ def render(model, token):
         # won nothing", which is this project's cardinal failure arriving
         # through the network layer. The notice alone is not a discharge:
         # _spend_section reaches R0.00 three times off an absent record and
-        # _wins_section says "No unexpired winning lines" while pointing at a
-        # banner that is not there. §6 also records this as the COMMON path -
+        # _wins_section's empty state points at a banner that is not there. §6 also records this as the COMMON path -
         # four of seven measured build attempts failed.
         #
         # `and not built` on the error arm is load-bearing: a refresh that

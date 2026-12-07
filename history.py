@@ -81,7 +81,7 @@ def in_feed_era(row):
     return date is not None and date >= FEED_FROM
 
 
-# Per build, cleared by serve.py::refresh(): one feed read per game serves every
+# Per build, cleared by serve._clear_memos(): one feed read per game serves every
 # pool of that game here and check.paying_combinations()'s newest rows too.
 _feed: dict = {}
 
@@ -111,6 +111,8 @@ def _feed_rows(game):
         f"the {game} feed did not reach back to {FEED_FROM} in {FEED_PAGES_MAX} "
         f"pages of {FEED_PAGE}; refusing a draw list with its oldest draws missing")
 
+# Every per-build memo here (_feed, _cache, _archive, _date_index) is cleared
+# by serve._clear_memos(); a new one must be added there.
 _cache: dict = {}
 
 # The archive file parsed once per build, keyed by its path, not once per pool.
@@ -208,6 +210,9 @@ def scorable(ticket, plus_flag):
     in every tier its price paid for, and one of them can be checkable while
     another is not. A Daily Lotto Plus ticket older than daily/1's first listed
     draw is exactly that: its daily/0 entry still scores normally.
+
+    serve.entry_reason() states the reason for each False here; a branch added
+    to one must be added to the other.
     """
     # A board too big for one line of its game makes every entry of the
     # ticket unscorable, whatever its draws (LOTTO-0001 INV-67). getattr, so a

@@ -44,7 +44,8 @@ DAY_MS = 24 * 60 * 60 * 1000
 
 # Seconds since the last build after which returning to the app on Wi-Fi
 # rebuilds, per supervise.WIFI_REFRESH choice. None: every return. "off" is
-# absent: never. Each build downloads results; on mobile data no return
+# absent: never. Kept by hand beside supervise.WIFI_REFRESH: a key added there
+# needs a row here. Each build downloads results; on mobile data no return
 # rebuilds (the user, 2026-11-23).
 WIFI_INTERVAL_S = {
     "always": None,

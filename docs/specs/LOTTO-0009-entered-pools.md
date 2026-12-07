@@ -351,10 +351,10 @@ for t in tickets:
 rather than reading `ticket.plus_flag`. A ticket has no single answer to "is
 this scorable?" any more — that is now a property of an entry.
 
-**`check.py::amount()` takes the entry's pool as arguments and must stop reading
-it off the ticket.** Its signature becomes
-`amount(ticket, plus_flag, pool_id, draw, hits, special)`, and *both* of its
-branches change: the API branch calls
+**`check.py::priced()` takes the entry's pool as arguments and must stop reading
+it off the ticket.** Its signature is
+`priced(ticket, plus_flag, pool_id, draw, hits, special)`; `amount()` is its
+rands-only wrapper. *Both* of its branches change: the API branch calls
 `divisions(ticket.game, draw["issue"], pool_id, plus_flag)` and the archive
 branch calls `payouts(ticket.game, plus_flag, draw["date"])`. Left reading
 `ticket.pool_id` / `ticket.plus_flag`, every one of the 675 entries this fix
@@ -721,7 +721,7 @@ Zero archive fetches in either run, as LOTTO-0001 §10 describes.
 | §4.2 price table fitting every ticket in the dump | `tools/verify_pools.py` |
 | §4.2 price table matching the operator's published prices | **nothing** — a table wrong in a way the dump cannot distinguish would pass |
 | §4.3 era taken from the purchase timestamp, not the start date | `tools/verify_pools.py` — it re-reads each SMS's epoch from the dump and fails any ticket whose `bought` differs, so a `load()` that stopped passing it (falling back to the start date, which is later on 319 of 558) is caught. `--era-audit` prints both figures |
-| §4.5 `amount()` pricing each win from its **entry's** pool | **nothing** — a win priced from the wrong pool's division table is a plausible-looking number, and nothing compares it against the right one |
+| §4.5 `priced()` pricing each win from its **entry's** pool | **nothing** — a win priced from the wrong pool's division table is a plausible-looking number, and nothing compares it against the right one |
 | §4.6 partly-uncheckable never counted as wholly uncheckable | `tools/verify_pools.py` (INV-11) |
 | §4.6 `odd_board` decided before `too_old` and `no_pool` | `tools/verify_boards.py::odd_board_counted_first` (LOTTO-0001 INV-67) |
 | INV-7's oversized half: an oversized ticket is never counted `unresolved` | **Partial:** `tools/verify_boards.py::oversized_not_unresolved` locks `price_counts()`; `main()` taking its figures from it, and its `continue` for an oversized ticket, are code review only — the dump holds no oversized ticket |
@@ -754,7 +754,7 @@ Fifteen rows, four `nothing`.
   is 79%, where the old per-ticket 437/558 was 78%, so the floor keeps roughly
   the same headroom and still fires on a missing `archive_results.json`.
 - **`lotto/1` must already exist on the *archive* side, not only the API side.**
-  §10 accounts for the extra API calls this pool costs, but `check.py::amount()`
+  §10 accounts for the extra API calls this pool costs, but `check.py::priced()`
   prices an archive-era win through `backfill.py::payouts()`, which looks the
   pool up in `PAYOUT_SLUG` — a missing key is a `KeyError` on a money path.
   Verified 2026-08-01: `PAYOUT_SLUG[("lotto", 1)]` is `lotto-plus-1`, `SLUGS`

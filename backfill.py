@@ -6,8 +6,8 @@ tickets bought before that cannot be checked against it. This scrapes an
 archive that still carries the Ithuba era.
 
 One page fetch per pool per year, cached to disk so a re-run costs nothing.
-Prize amounts are NOT scraped here: per-draw payout pages are fetched later,
-only for draws a ticket actually won, rather than for every draw.
+build() scrapes the drawn numbers only. payouts() scrapes one draw's prize
+page on demand, when check.py asks for it.
 
 Ball roles come from the CSS class, not position:
     class="... ball"        main number
@@ -103,7 +103,7 @@ SHAPE = {
 # from a good one: a truncated LISTING page yields fewer draws, which
 # history.covered() then scores an entry over (INV-6 breached with no count
 # going wrong), and a truncated PAYOUT page yields a partial table, which
-# sends amount() down its plain-tier fallback and prices a win from the wrong
+# sends priced() down its plain-tier fallback and prices a win from the wrong
 # division rather than raising under INV-22.
 
 
@@ -241,7 +241,7 @@ def build(years=None):
                 got, why = year_rows(slug, y)
             except urllib.error.HTTPError as e:
                 # Collected rather than raised on the spot, so one 404 does not
-                # hide the state of the other five pools. NOT skipped either: a
+                # hide the state of the other pools. NOT skipped either: a
                 # missing middle year is a hole in the draw list, and covered()
                 # takes the first N draws on or after a start date - so it
                 # would score an entry straight across the gap, against real
@@ -281,7 +281,7 @@ PAYOUT_SLUG = {
 
 # Every answer payouts() gave in this build, an empty one included, so a page
 # is read or fetched once per build however many winning lines ask for it.
-# Memory only, and cleared by serve.py::refresh() before and after each build.
+# Memory only, and cleared by serve._clear_memos() before and after each build.
 _pages = {}
 
 

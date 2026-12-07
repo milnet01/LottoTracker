@@ -27,8 +27,9 @@ this does not, so it names a LATE date instead - too late to buy. A draw moved
 earlier, or an extra draw, does the same.
 
 INV-51 asserts that sign and an exactness floor. Enumerated over the whole
-archive there are seven irregularities: five Christmas cancellations and one
-draw moved from a Wednesday to a Thursday. Nothing projects late TODAY only
+archive there are seven irregular dates: five Christmas cancellations, and
+one draw moved from a Wednesday to a Thursday, which shows as a missing date
+plus an extra one (LOTTO-0034 §4.2). Nothing projects late TODAY only
 because no ticket starts in that one gap - a fact about the dump, not about
 this module. LOTTO-0034 §4.2 and §6 carry it as a live exposure.
 """

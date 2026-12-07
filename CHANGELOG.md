@@ -38,6 +38,13 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Notes inside the code corrected, with nothing you would notice** (LOTTO-0143, LOTTO-0144, LOTTO-0145, LOTTO-0146)
+  Comments in the scoring, page, server, tray, message-reader, pre-push
+  check and packaging files said things that were no longer true: wrong
+  counts, old function names, and long stories of past bugs. They now say
+  what the code does today. `./local-CI.sh --help` finds its text by a
+  heading rather than by line numbers, so it no longer cuts off when the
+  header changes. No program behaves differently.
 - **The scoring, page and server code tidied, with nothing you would notice** (LOTTO-0138, LOTTO-0139, LOTTO-0142)
   Rules that were written out in two or three places now live in one: the
   price era, the set of possible matches, each game's ball colours and the

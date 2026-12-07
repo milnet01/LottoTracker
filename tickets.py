@@ -19,12 +19,10 @@ entries with three prize pools, not one. The name states only the highest tier
 - and after the 2026-06-01 handover the bank stopped printing even that - so
 the tiers are derived from what the ticket cost. See entered_pools().
 
-Prize divisions are read from the API rather than hardcoded, so a rule change
-upstream doesn't silently produce wrong answers here.
-
 This file reads TWO message kinds, and they are disjoint. parse() reads a
 purchase; parse_payout() reads the bank's own statement of a prize it paid
-(LOTTO-0029). Both go through rows(), and neither accepts the other's shape -
+(LOTTO-0029). Their loaders, load() and load_payouts(), both split the dump
+with rows(). Neither parser accepts the other's shape -
 a purchase debit names a game, a payout names none, and counting one as the
 other turns money spent into money won.
 """
@@ -49,14 +47,11 @@ GAME_MAP = {
     "lotto plus 2": ("lotto", 2, 102),
     "powerball": ("powerball", 0, 100),
     "powerball plus": ("powerball", 1, 101),
-    # The June 2026 rebrand renamed Lotto Plus 2 -> Lotto 5 Max and PowerBall
-    # Plus -> XTRA. Three tables were updated at the time (`PAYOUT_SLUG` in
-    # backfill.py, `POOL_NAMES` in history.py, and the README's game list);
-    # this one was not, because no SMS had used the new wording yet. The first
-    # arrived 2026-08-08 and parsed to None, so the ticket was silently never
-    # scored - the failure class this project exists to prevent. Aliases, not
-    # replacements: the old names are still all over the archive era.
-    # LOTTO-0031.
+    # The June 2026 rebrand's names (LOTTO-0031). Aliases, not replacements:
+    # the old names are still all over the archive era. A rename touches every
+    # per-pool table: this one, TIER_PRICES, history.POOL_NAMES,
+    # backfill.SLUGS, SHAPE and PAYOUT_SLUG, page.POOL_NAMES, and the README's
+    # game list. Missing this one left a ticket silently never scored.
     "lotto 5 max": ("lotto", 2, 102),
     "powerball xtra": ("powerball", 1, 101),
     "daily lotto": ("daily", 0, 100),
@@ -197,7 +192,7 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
 
     # The regexes settle the SHAPE, never the values: `(\w{3})` admits
     # "Xyz", `(\d{2})/(\d{2})` admits 32/13, and `[\d,.]+` admits "1.2.3".
-    # Each of those raises ValueError out of parse(), and §4.1 promises the
+    # Each of those raises ValueError out of parse(), and LOTTO-0001 §4.1 promises the
     # opposite - "if they are not, tickets.py::parse() returns None and they
     # are inert". Nothing upstream catches it, so one malformed record took
     # out the whole ledger: every ticket, on the page and in the terminal.
@@ -249,7 +244,7 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
                     (label, [int(n) for n in nums[:-1]], int(nums[-1].lstrip("-")))
                 )
             elif game == "lotto" and len(nums) > 6:
-                # Multiplay: 7 picks played as every 6-number combination of
+                # Multiplay: more than 6 picks, played as every 6-number combination of
                 # them, each a separate paid line that wins independently.
                 picks = [int(n) for n in nums]
                 for i, combo in enumerate(combinations(picks, 6), 1):
