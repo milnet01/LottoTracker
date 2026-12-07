@@ -70,7 +70,7 @@ TODAY = datetime.date(2026, 8, 22)
 def ticket(game="powerball", start=datetime.datetime(2026, 8, 1), ndraws=10,
            ref=SENTINEL):
     """A Ticket carrying only what the warning reads. No real data anywhere."""
-    return Ticket(game, 0, 100, start, ndraws, [[1, 2, 3, 4, 5]], ref,
+    return Ticket(game, 0, 100, start, ndraws, [("A", [1, 2, 3, 4, 5], None)], ref,
                   60.0, [(0, 100)], start, True)
 
 

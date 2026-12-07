@@ -175,7 +175,7 @@ MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
-def _long_date(iso):
+def long_date(iso):
     """9 May 2026, from 2026-05-09. Anything else comes back as it was."""
     try:
         d = date.fromisoformat(iso)
@@ -191,7 +191,7 @@ def _date_cell(iso, after="", cls=""):
         # In words, as _bought_cell() says it: str(None) printed "None".
         return f'<td class="{" ".join(filter(None, ("notcheckable", cls)))}">not recorded{after}</td>'
     attr = f' class="{cls}"' if cls else ""
-    return f'<td{attr} data-sort="{_e(iso)}">{_e(_long_date(iso))}{after}</td>'
+    return f'<td{attr} data-sort="{_e(iso)}">{_e(long_date(iso))}{after}</td>'
 
 
 def _bought_cell(entry):
@@ -536,13 +536,14 @@ def _accepted_payment_cell(w):
             f'<span class="muted">{said}</span></td>')
 
 
-def _waiting(wins):
+def waiting_wins(wins):
     """The wins section 1 lists (LOTTO-0011, INV-70).
 
     A win the bank paid carries no deadline anywhere on the page. Every other
     unexpired win is here, "unknown" included - which is what keeps the
     empty-state sentence true when no payout data parsed at all - unless the
-    user accepted it (LOTTO-0104).
+    user accepted it (LOTTO-0104). serve.accept_target() reads it too: what this
+    lists is what POST /accept may accept (INV-118).
     """
     return [w for w in wins
             if not w.get("expired") and w.get("payment", "unknown") != "paid"
@@ -566,6 +567,13 @@ ACCEPT_KEY = ("ref", "game", "plus_flag", "pool_id", "line", "date")
 ACCEPTED_EMPTY = "No win is waiting on the bank that you have not accepted."
 
 
+def _none_waiting(wins):
+    """The empty-state sentence Not yet paid and the Overview share, without
+    its ending: each place finishes it in its own words."""
+    first = ACCEPTED_EMPTY if _accepted(wins) else "No unexpired win is waiting on the bank."
+    return f"{first} This counts only the entries that could be checked"
+
+
 def _choice_cell(w, accept):
     """Accept or Undo. The key goes in one data-win attribute, as JSON, and the
     script posts it unchanged (LOTTO-0104 §4.4)."""
@@ -579,6 +587,7 @@ def _choice_cell(w, accept):
 WIN_COLUMNS = [("Game", "text"), ("Your numbers", None), ("Drawn", None),
                ("Division", "text"), ("Matched", "text"), ("Draw", "date"),
                ("Amount", "num")]
+WIN_SORT = [name for name, _kind in WIN_COLUMNS].index("Draw")
 
 
 def _win_cells(w):
@@ -628,7 +637,7 @@ WAIT_COLUMNS = WIN_COLUMNS + [("Payment", "text"), ("Expires", "date"), ("", Non
 
 def _wins_section(model):
     wins = model.get("wins", [])
-    live = _waiting(wins)
+    live = waiting_wins(wins)
     # Latest draw first, the user's call of 2026-11-02 (INV-85). A deadline
     # within 30 days stays marked, and the Expires heading sorts by it.
     live = _newest_first(live, "date")
@@ -638,13 +647,7 @@ def _wins_section(model):
         unread = ('<p class="notcheckable">Your accepted wins could not be read, '
                   "so they show here again.</p>")
     if not live:
-        first = (ACCEPTED_EMPTY if _accepted(wins)
-                 else "No unexpired win is waiting on the bank.")
-        body = (
-            f'<p class="muted">{first} This '
-            "counts only the entries that could be checked &mdash; see the "
-            "banner above.</p>"
-        )
+        body = f'<p class="muted">{_none_waiting(wins)} &mdash; see the banner above.</p>'
     else:
         rows = []
         for w in live:
@@ -657,7 +660,7 @@ def _wins_section(model):
                 + _choice_cell(w, accept=True)
                 + "</tr>"
             )
-        body = _sorted_table("wins", WAIT_COLUMNS, "".join(rows), 5)
+        body = _sorted_table("wins", WAIT_COLUMNS, "".join(rows), WIN_SORT)
     gist = (f"{_count(len(live), 'win', 'wins')} waiting on the bank" if live
             else "None waiting")
     return _fold("wins", "Not yet paid", gist, unread + body)
@@ -679,7 +682,7 @@ def _accepted_section(model):
         for w in accepted
     )
     return _fold("accepted", "Accepted by you", _count(len(accepted), "win", "wins"),
-                 _sorted_table("accepted", WAIT_COLUMNS, rows, 5))
+                 _sorted_table("accepted", WAIT_COLUMNS, rows, WIN_SORT))
 
 
 def _paid_section(model):
@@ -701,7 +704,7 @@ def _paid_section(model):
                 f'<tr data-game="{_e(w["game"])}">{_win_cells(w)}</tr>'
                 for w in _newest_first(paid, "date")
             ),
-            5,
+            WIN_SORT,
         )
     return _fold("paid", "Paid by the bank",
                  _count(len(paid), "win", "wins") if paid else "None yet", body)
@@ -984,11 +987,9 @@ def _go(tab, words):
 
 def _glance_wins(model):
     wins = model.get("wins", [])
-    waiting = _waiting(wins)
+    waiting = waiting_wins(wins)
     if not waiting:
-        first = (ACCEPTED_EMPTY if _accepted(wins)
-                 else "No unexpired win is waiting on the bank.")
-        said = f"{first} This counts only the entries that could be checked."
+        said = f"{_none_waiting(wins)}."
     else:
         # A win with no claim date is counted in words, never sorted last
         # under a made-up year: "9999" reached the page as a deadline.
@@ -996,7 +997,7 @@ def _glance_wins(model):
         undated = len(waiting) - len(dated)
         said = (
             f"<strong>{_count(len(waiting), 'win', 'wins')}</strong> waiting on the bank."
-            + (f" The first claim deadline is {_e(_long_date(min(dated)))}." if dated else "")
+            + (f" The first claim deadline is {_e(long_date(min(dated)))}." if dated else "")
             + (f" {_count(undated, 'win has', 'wins have')} no known claim deadline."
                if undated else "")
         )
@@ -1060,7 +1061,7 @@ def _overview_section(model):
 
 
 def _spend_section(model):
-    s, w = model.get("spend", {}), model.get("won", {})
+    s, won = model.get("spend", {}), model.get("won", {})
     unresolved = ""
     if s.get("unresolved_tickets"):
         unresolved = (
@@ -1077,7 +1078,7 @@ def _spend_section(model):
         f'<tr><td>Spent on entries that could be scored</td><td class="money">'
         f'{_e(_rands(s.get("compared_cents", 0)))}</td><td class="muted">the comparison</td></tr>'
         f'<tr><td>Won on those same entries</td><td class="money">'
-        f'{_e(_rands(w.get("compared_cents", 0)))}</td><td class="muted">the comparison</td></tr>'
+        f'{_e(_rands(won.get("compared_cents", 0)))}</td><td class="muted">the comparison</td></tr>'
         f'<tr><td>Lifetime spend, every entry</td><td class="money">'
         f'{_e(_rands(s.get("lifetime_cents", 0)))}</td>'
         '<td class="muted">separate figure &mdash; never subtracted from the line above</td></tr>'
@@ -1391,8 +1392,7 @@ def _themes_css():
     out = [_theme_block(":root", _PALETTES[DEFAULT_THEME])]
     for tid, _label, colours in THEMES:
         out.append(_theme_block('html[data-theme="%s"]' % tid, colours))
-    return "\
-".join(out)
+    return "".join(out)
 
 
 # Applied in <head>, before the body exists, so a stored choice is in force at
@@ -1477,14 +1477,14 @@ td.stack .muted{display:block}
  box-shadow:inset -1px -3px 5px rgba(0,0,0,.35)}
 .ball.special{background:#6a1b9a;color:#fff}
 .runname{background:#4a5568}
-[data-game="lotto"] .ball,[data-game="lotto"] .runname,[data-game="lotto"] .pip{background:#c62828}
-[data-game="lotto"] .ball.special{background:#6a1b9a}
-[data-game="powerball"] .ball,[data-game="powerball"] .runname,[data-game="powerball"] .pip{background:#1565c0}
-[data-game="powerball"] .ball.special{background:#bf360c}
-[data-game="daily"] .ball,[data-game="daily"] .runname,[data-game="daily"] .pip{background:#2e7d32}
+/* Each game's colours, stated once: --g its balls, --gs its special ball. */
 [data-game="lotto"]{--g:#c62828;--gs:#6a1b9a}
 [data-game="powerball"]{--g:#1565c0;--gs:#bf360c}
 [data-game="daily"]{--g:#2e7d32}
+[data-game="lotto"] .ball,[data-game="lotto"] .runname,[data-game="lotto"] .pip,
+[data-game="powerball"] .ball,[data-game="powerball"] .runname,[data-game="powerball"] .pip,
+[data-game="daily"] .ball,[data-game="daily"] .runname,[data-game="daily"] .pip{background:var(--g)}
+[data-game="lotto"] .ball.special,[data-game="powerball"] .ball.special{background:var(--gs)}
 /* A number that did not match is a ring, not a dimmer disc: the difference has to
    survive low vision, so it is filled against empty rather than one colour against
    another. Its figure takes the theme's foreground, which INV-62 holds readable. */
@@ -2138,7 +2138,7 @@ def render(model, token):
             )
             + "<footer>"
             + (
-                f"Results last checked: {_e(_long_date(str(built)[:10]))} "
+                f"Results last checked: {_e(long_date(str(built)[:10]))} "
                 f"at {_e(str(built)[11:16])}."
                 if built
                 else "No successful build yet."

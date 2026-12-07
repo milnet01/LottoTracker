@@ -876,7 +876,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: refactor.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0138] **Remove duplicated tables and rules from the scoring code.**
+- ✅ [LOTTO-0138] **Remove duplicated tables and rules from the scoring code.**
   Review: Debt
   - check.py __main__: the category print tuple and CATEGORY_NOTE are two
     hand-kept lists.
@@ -897,7 +897,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: refactor.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0139] **Remove copied values and private cross-calls from page.py and serve.py.**
+- ✅ [LOTTO-0139] **Remove copied values and private cross-calls from page.py and serve.py.**
   Review: Debt
   - page.py game colours are written twice (literal backgrounds and
     --g/--gs); keep verify_page's .ball rule check working.
@@ -958,7 +958,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: refactor.
   Source: review-readability-2026-11-28.
 
-- 📋 [LOTTO-0142] **Add type hints to the public functions of tickets.py and serve.py.**
+- ✅ [LOTTO-0142] **Add type hints to the public functions of tickets.py and serve.py.**
   Review: Debt
   - tickets.py and serve.py public functions lack the type hints
     python.md asks for (android_entry.py is in the Android item).

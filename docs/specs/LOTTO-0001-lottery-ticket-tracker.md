@@ -1210,7 +1210,7 @@ more only once a game's draws since the handover outgrow one page.
 `check.paying_combinations()` takes each pool's newest rows from it too.
 Measured 2026-12-05: each game's 50-row page was exactly the first 50 rows of
 its 400-row page, so the paying sets read the same rows as before.
-**`paying_combinations()` is itself memoised** in `check.py::_struct`, keyed
+**`paying_combinations()` is itself memoised** in `check.py::_paying`, keyed
 `(game, plus_flag, pool_id)`; without that it would ask once per *scorable
 entry*. Each paying set costs one `getIssueDrawResultDetail`, and then one
 more per distinct `(game, issue, pool, plusFlag)` a win lands on.

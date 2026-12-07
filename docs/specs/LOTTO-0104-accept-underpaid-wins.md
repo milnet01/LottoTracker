@@ -27,7 +27,7 @@ the app worked out stay exactly as they are.
 
 ## 2. Problem
 
-`page.py::_waiting()` lists every unexpired win whose `payment` is not
+`page.py::waiting_wins()` lists every unexpired win whose `payment` is not
 `paid` — `unpaid`, `partly paid` and `unknown` — under *Not yet paid*, and
 `page.py::_glance_wins()` counts the same list on the Overview. A win stays
 there until it is paid or its claim date passes, `check.CLAIM_DAYS` after the
@@ -149,7 +149,7 @@ changed. It sets `accepted_unreadable: true` when the file exists but cannot
 be read; an absent file is an empty store. `page.py` stays pure and reads
 only those two keys:
 
-- `_waiting()` leaves out accepted wins, so *Not yet paid* and the Overview
+- `waiting_wins()` leaves out accepted wins, so *Not yet paid* and the Overview
   count both drop them. Where *Not yet paid* is empty and *Accepted by you*
   is not, both empty states read "No win is waiting on the bank that you have not
   accepted." LOTTO-0002 §4.5's sentence would be false there.

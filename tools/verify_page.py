@@ -212,7 +212,7 @@ def build_memos():
         "history._archive": history._archive,
         "history._date_index": history._date_index,
         "results._divisions_cache": results._divisions_cache,
-        "backfill._pages": backfill._pages, "check._struct": check._struct,
+        "backfill._pages": backfill._pages, "check._paying": check._paying,
         "check._retired": check._retired, "check._drifted": check._drifted,
     }
 
@@ -1019,7 +1019,7 @@ def refresh_refetches():
                 finally:
                     history._cache.clear()
                     results._divisions_cache.clear()
-                    check._struct.clear()
+                    check._paying.clear()
 
             import threading
 
@@ -3115,9 +3115,9 @@ def dates_read_as_words():
     need('data-sort="2026-07-01"' in tables, "a date cell carries no sort key")
     need('getAttribute("data-sort")' in page.JS,
          "the table sort does not read the sort key, so it would order by the words")
-    need(page._long_date("not a date") == "not a date",
+    need(page.long_date("not a date") == "not a date",
          "text that is not a date did not come back unchanged")
-    need(page._long_date(None) is None, "a missing date was turned into something")
+    need(page.long_date(None) is None, "a missing date was turned into something")
 
 
 def latest_first_and_sortable():
@@ -4629,7 +4629,7 @@ def apply_render_breaks():
         page._newest_first = lambda items, key: sorted(
             items, key=lambda i: i.get(key) or "")
     if broken("iso_dates_shown"):
-        page._long_date = lambda iso: iso
+        page.long_date = lambda iso: iso
     if broken("sort_reads_the_words"):
         page.JS = page.JS.replace('.getAttribute("data-sort")', ".textContent")
     if broken("no_sort_dropdown"):
@@ -4784,7 +4784,7 @@ def apply_render_breaks():
         page._entries_section = only_scorable
     if broken("deadline_on_paid_win"):
         # The "Claimable now" page INV-70 replaces: section 1 on expiry alone.
-        page._waiting = lambda wins: [w for w in wins if not w.get("expired")]
+        page.waiting_wins = lambda wins: [w for w in wins if not w.get("expired")]
     if broken("plural_ignored"):
         page._count = lambda n, one, many: f"{n:,} {many}"
     if broken("unscored_month_shows_zero"):

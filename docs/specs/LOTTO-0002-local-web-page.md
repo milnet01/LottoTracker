@@ -548,7 +548,7 @@ def refresh(state, build_model_fn):
         import check, history, results
         history._cache.clear()            # {(game, plus_flag): [draw, ...]}
         results._divisions_cache.clear()  # {(game, issue, pool_id, plus_flag): [...]}
-        check._struct.clear()             # {(game, plus_flag, pool_id): {label: div}}
+        check._paying.clear()             # {(game, plus_flag, pool_id): {label: div}}
         try:
             state.finish(build_model_fn())  # atomic swap; readers never see a half-built model
         except Exception as exc:
@@ -749,7 +749,7 @@ def entry_reason(ticket, rows) -> str | None:     # in serve.py
     # 2. not rows -> "no results source carries this pool"
     # 3. ticket.start before rows[0]["date"]
     #    -> "predates all draw data for this pool (earliest 1 Jan 2019)",
-    #       the date written as page.py::_long_date() writes it
+    #       the date written as page.py::long_date() writes it
     # 4. otherwise None
 ```
 
@@ -1321,7 +1321,7 @@ them unqualified.
   banner alone, so each half is seen failing on its own; and
   `pool_before_board`, which checks the pool first.
   Case `early_reason_reads_as_a_date` pins the too-old reason's wording:
-  its earliest draw is written as `page._long_date()` writes it, so the
+  its earliest draw is written as `page.long_date()` writes it, so the
   page shows a date and not a stored `YYYY-MM-DD`. Break `reason_iso_date`.
   *Breaks when:* the oversized branch is missing, so an oversized ticket in a
   carried pool returns `None` and renders as not checkable with nothing after

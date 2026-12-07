@@ -177,7 +177,7 @@ def year_rows(slug, year):
     return None, "the page lists no draws"
 
 
-def parse_page(html, slug=None):
+def parse_page(html, slug):
     """-> {'YYYY-MM-DD': {'main': [...], 'special': int|None}}"""
     out = {}
     for row in html.split("<tr>")[1:]:
@@ -206,18 +206,15 @@ def parse_page(html, slug=None):
                 main.append(int(val))
         if not main:
             continue
-        # SHAPE is keyed on the PAGE slug, which is why parse_page takes one.
-        # The argument was accepted and never used, so nothing checked that a
-        # row looked like the game it was filed under.
-        want = SHAPE.get(slug) if slug is not None else None
-        if want is not None:
-            n_main, want_special = want
-            if len(main) != n_main or (special is not None) != want_special:
-                print(f"  SKIPPED {slug} {date}: {len(main)} main ball(s), "
-                      f"special={special!r} - expected {n_main} and "
-                      f"{'a' if want_special else 'no'} special. The site's"
-                      " ball markup has changed; do not trust this page.")
-                continue
+        # SHAPE is keyed on the PAGE slug, which is why parse_page requires
+        # one: a slug SHAPE does not hold raises rather than skip the check.
+        n_main, want_special = SHAPE[slug]
+        if len(main) != n_main or (special is not None) != want_special:
+            print(f"  SKIPPED {slug} {date}: {len(main)} main ball(s), "
+                  f"special={special!r} - expected {n_main} and "
+                  f"{'a' if want_special else 'no'} special. The site's"
+                  " ball markup has changed; do not trust this page.")
+            continue
         out[date] = {"main": main, "special": special}
     return out
 

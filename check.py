@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 import clock
+import paths
 from backfill import payouts
 from history import ARCHIVE_ONLY, POOL_NAMES, all_draws, covered, feed_rows, scorable
 from results import divisions
@@ -27,7 +28,8 @@ MAINS = {"lotto": 6, "powerball": 5, "daily": 5}
 # three pools change on this draw.
 PLAIN_TWO_FROM = "2025-09-24"
 
-_struct = {}
+# Memos, cleared by serve.py::_clear_memos() before and after each build.
+_paying = {}  # paying_combinations(): {(game, plus_flag, pool_id): {label: division}}
 _retired = {}
 _drifted = {}
 
@@ -43,9 +45,9 @@ def paying_combinations(game, plus_flag=0, pool_id=100):
     the divisions from, and a division read but unnameable (INV-26).
     """
     key = (game, plus_flag, pool_id)
-    if key not in _struct and (game, plus_flag) in ARCHIVE_ONLY:
-        _struct[key] = archive_divisions(game, plus_flag)
-    if key not in _struct:
+    if key not in _paying and (game, plus_flag) in ARCHIVE_ONLY:
+        _paying[key] = archive_divisions(game, plus_flag)
+    if key not in _paying:
         # ONE pool selector for the project. history.py picks the same rows out
         # of the same feed by winPoolName; a second encoding here on plusFlag
         # was two answers nothing asserted agree. The same feed read, too:
@@ -85,8 +87,8 @@ def paying_combinations(game, plus_flag=0, pool_id=100):
                 f"project builds can equal: the feed's division grammar moved, "
                 f"so every win in those divisions would be scored as a loss"
             )
-        _struct[key] = table
-    return _struct[key]
+        _paying[key] = table
+    return _paying[key]
 
 
 def archive_divisions(game, plus_flag):
@@ -141,21 +143,22 @@ def api_label(game, hits, special):
     return "MATCH POWERBALL" if hits == 0 else f"MATCH {hits} + POWERBALL"
 
 
-def buildable_labels(game):
-    """Every division label api_label() can return for this game (INV-26).
+def match_domain(game):
+    """Every (hits, special) pair match() can return for this game.
 
     The domain is bounded on purpose, and both bounds carry weight: sweeping
-    wider than the game's main-ball count weakens the guard silently, and
-    trying a special hit for Daily Lotto would too - match() returns
-    special=False for it unconditionally, so "MATCH 3 + POWERBALL" is a label
-    daily can never produce in production and must not count as buildable.
+    wider than the game's main-ball count weakens the guards that read it
+    silently, and trying a special hit for Daily Lotto would too - match()
+    returns special=False for it unconditionally, so "MATCH 3 + POWERBALL" is a
+    label daily can never produce in production and must not count.
     """
     specials = (False, True) if game in ("lotto", "powerball") else (False,)
-    return {
-        api_label(game, hits, special)
-        for hits in range(MAINS[game] + 1)
-        for special in specials
-    }
+    return [(hits, special) for hits in range(MAINS[game] + 1) for special in specials]
+
+
+def buildable_labels(game):
+    """Every division label api_label() can return for this game (INV-26)."""
+    return {api_label(game, hits, special) for hits, special in match_domain(game)}
 
 
 def site_label(game, hits, special):
@@ -235,24 +238,22 @@ def retired_divisions(game, plus_flag=0, pool_id=100):
                 f"retired division can be detected"
             )
         pays = paying_combinations(game, plus_flag, pool_id)
-        specials = (False, True) if game in ("lotto", "powerball") else (False,)
         gap = set()
-        for hits in range(MAINS[game] + 1):
-            for special in specials:
-                if site_label(game, hits, special) not in table:
-                    continue
-                label = api_label(game, hits, special)
-                if label in pays:
-                    continue
-                # The ambiguous key, both directions. Read one-directionally,
-                # a page spelling the tier "2 + Bonus" where the current set
-                # says "MATCH 2" is reported as retired when nothing retired.
-                if (
-                    site_label(game, hits, not special) not in table
-                    and api_label(game, hits, not special) in pays
-                ):
-                    continue
-                gap.add(label)
+        for hits, special in match_domain(game):
+            if site_label(game, hits, special) not in table:
+                continue
+            label = api_label(game, hits, special)
+            if label in pays:
+                continue
+            # The ambiguous key, both directions. Read one-directionally,
+            # a page spelling the tier "2 + Bonus" where the current set
+            # says "MATCH 2" is reported as retired when nothing retired.
+            if (
+                site_label(game, hits, not special) not in table
+                and api_label(game, hits, not special) in pays
+            ):
+                continue
+            gap.add(label)
         _retired[key] = sorted(gap)
     return _retired[key]
 
@@ -313,7 +314,11 @@ def daily_page_price(ticket, plus_flag, draw, hits, special):
 
 
 def amount(ticket, plus_flag, pool_id, draw, hits, special):
-    """What this match paid, in rands. See priced()."""
+    """What this match paid, in rands: priced() without its estimate flag.
+
+    No production caller: check() prices through priced(). Kept as the seam
+    tools/verify_pools.py's INV-22 probes call.
+    """
     return priced(ticket, plus_flag, pool_id, draw, hits, special)[0]
 
 
@@ -694,7 +699,8 @@ def payment_status(wins, records):
     return out
 
 
-# Printed newest-concern first. Every category is REPORTED; none is asserted -
+# Printed in this order, newest concern first; reconcile_report() walks it, so a
+# category added here is printed. Every category is REPORTED; none is asserted -
 # tools/verify_payouts.py says why.
 CATEGORY_NOTE = {
     "unpaid": "computed a win the bank has no record of paying",
@@ -760,7 +766,7 @@ def reconcile_report(records):
             f"{'are' if unscorable > 1 else 'is'} OUTSIDE that comparison: "
             f"nothing could be scored, which is not a zero"
         )
-    for key in ("unpaid", "low", "high", "unexplained", "no_ticket", "unscored", "agree"):
+    for key in CATEGORY_NOTE:
         if counts[key]:
             lines.append(f"  {counts[key]:4} {key:12} {CATEGORY_NOTE[key]}")
             if key in ("low", "high"):
@@ -858,9 +864,10 @@ def division_gap_report(gaps):
 
 
 if __name__ == "__main__":
-    all_tickets = load()
-    # Not `payouts`: that name is backfill's scraper, which amount() calls.
-    bank_paid = load_payouts()
+    # paths.DUMP, not load()'s relative default, so this runs from any folder.
+    all_tickets = load(paths.DUMP)
+    # Not `payouts`: that name is backfill's scraper, which priced() calls.
+    bank_paid = load_payouts(paths.DUMP)
     wins = check(all_tickets)
 
     # A price matching no known board price means the tiers could not be

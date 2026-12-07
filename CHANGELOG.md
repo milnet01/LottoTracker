@@ -38,6 +38,14 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The scoring, page and server code tidied, with nothing you would notice** (LOTTO-0138, LOTTO-0139, LOTTO-0142)
+  Rules that were written out in two or three places now live in one: the
+  price era, the set of possible matches, each game's ball colours and the
+  wording when no win is waiting. `check.py` now finds the SMS file from any
+  folder; before, it only worked when started from the project folder. The
+  page and the terminal report are unchanged, and the page looks the same.
+  `tickets.py` and `serve.py` now state what each function takes and
+  returns, and the lint check keeps it that way.
 - **Three helper files tidied, with nothing you would notice** (LOTTO-0137, LOTTO-0140, LOTTO-0141)
   The SMS watcher's main loop keeps its working state in one named object
   that starts every field, so no path can read a field that is not there yet.

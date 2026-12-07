@@ -537,7 +537,7 @@ def main(argv=()):
             check.divisions = lambda *a, **k: [
                 {"matches": lbl, "winLevelName": lbl} for lbl in labels
             ]
-            check._struct.clear()  # the answer is memoised per pool
+            check._paying.clear()  # the answer is memoised per pool
             try:
                 check.paying_combinations(game, 0, 100)
                 raised = False
@@ -548,7 +548,7 @@ def main(argv=()):
                 unguarded += 1
     finally:
         check.feed_rows, check.divisions = real_draws, real_divs
-        check._struct.clear()
+        check._paying.clear()
 
     print(
         f"unnameable-division guard: {len(reach_probes)} probes, "
@@ -565,7 +565,7 @@ def main(argv=()):
             {"winPoolName": check.POOL_NAMES[("lotto", 0)], "plusFlag": 0, "wagerIssue": i}
             for i in (2, 1)]
         check.divisions = lambda _g, issue, *a, **k: tables[issue]
-        check._struct.clear()
+        check._paying.clear()
         try:
             if check.paying_combinations("lotto", 0, 100) != {"MATCH 6": "DIV 1"}:
                 print("  the drawn row's divisions were not used")
@@ -574,7 +574,7 @@ def main(argv=()):
             print(f"  RAISED where the drawn row answers: {e}")
             undrawn += 1
         tables[1] = []
-        check._struct.clear()
+        check._paying.clear()
         try:
             got = check.paying_combinations("lotto", 0, 100)
             print(f"  NO RAISE with no division table anywhere: {got!r}")
@@ -583,7 +583,7 @@ def main(argv=()):
             pass
     finally:
         check.feed_rows, check.divisions = real_draws, real_divs
-        check._struct.clear()
+        check._paying.clear()
     unguarded += undrawn
     print(f"undrawn-row guard: 2 probes, {undrawn} unguarded")
 
@@ -606,7 +606,7 @@ def main(argv=()):
         check.feed_rows = lambda *a, **k: []
         for name, (game, plus_flag, pool_id), page, want_raise in page_probes:
             check.payouts = lambda *a, _p=page: _p
-            check._struct.clear()
+            check._paying.clear()
             try:
                 got = check.paying_combinations(game, plus_flag, pool_id)
             except RuntimeError:
@@ -619,7 +619,7 @@ def main(argv=()):
     finally:
         check.all_draws, check.payouts = real_all, real_payouts
         check.feed_rows = real_draws
-        check._struct.clear()
+        check._paying.clear()
     print(f"archive-page divisions: {len(page_probes)} probes, {named_wrong} wrong")
 
     # INV-31 (LOTTO-0023): the reach check above asks whether every division

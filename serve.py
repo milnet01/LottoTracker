@@ -15,6 +15,8 @@ as a broken test rather than a broken contract.
     LOTTO_PORT=5000 python3 serve.py # unchanged; used when $PORT is not set
 """
 
+from __future__ import annotations
+
 import base64
 import datetime
 import json
@@ -23,6 +25,7 @@ import secrets
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping
 
 import clock
 import expiry
@@ -34,6 +37,12 @@ import paths
 # (LOTTO-0019 §4.2). results.py is stdlib-only, so this starts nothing and
 # breaks no invariant - LOTTO-0013's INV-19 forbids Qt, not stdlib.
 import results
+
+if TYPE_CHECKING:
+    from tickets import Ticket
+
+# A JSON-shaped record: a model, a win, a draw, a store entry.
+Record = Dict[str, Any]
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # ONE answer for where the dump is, and it is paths.py's (LOTTO-0015 INV-105).
@@ -47,7 +56,7 @@ DUMP = paths.DUMP
 ACCEPTED = paths.ACCEPTED
 DEFAULT_PORT = 4322
 MAX_BODY = 4096  # LOTTO-0014 §4.1: an unbounded rfile.read() is a hang
-BODY_KEYS = ("autostart", "open_on_start", "wifi_refresh")
+SETTINGS_BODY_KEYS = ("autostart", "open_on_start", "wifi_refresh")
 # The keys settings.json holds; autostart is the desktop file's presence.
 SETTINGS_FILE_KEYS = ("open_on_start", "wifi_refresh")
 
@@ -63,7 +72,7 @@ ALLOW = {"/": "GET", "/status": "GET", "/refresh": "POST", "/settings": "POST",
          "/accept": "POST"}
 
 
-def _data_address(mime, *path):
+def _data_address(mime: str, *path: str) -> str | None:
     """A file as a data: address, so the page needs no route for it (INV-87, INV-96).
 
     None if the file is unreadable: a missing tab icon or typeface is no reason to
@@ -111,7 +120,7 @@ X-GNOME-Autostart-enabled=true
 """
 
 
-def autostart_exec():
+def autostart_exec() -> str:
     """The autostart entry's Exec value (LOTTO-0015 §4.4, INV-108).
 
     The AppImage names its own file, $APPIMAGE: sys.executable there points into
@@ -123,7 +132,7 @@ def autostart_exec():
     return f'"{sys.executable}" "{HERE}/tray.py"'
 
 
-def _settings_snapshot():
+def _settings_snapshot() -> dict[str, Any]:
     """read_settings() under the same lock write_settings() holds.
 
     That function writes two files and re-reads them; a read taken outside the
@@ -136,7 +145,7 @@ def _settings_snapshot():
         return read_settings()
 
 
-def write_settings(changes):
+def write_settings(changes: dict[str, Any]) -> dict[str, Any]:
     """Apply the validated booleans, then re-read from disk.
 
     Under one lock: the server is threaded, this writes two files and then reads
@@ -172,10 +181,10 @@ def write_settings(changes):
         return read_settings()
 
 
-def _settings_body_ok(obj):
+def _settings_body_ok(obj: dict[str, Any]) -> bool:
     """POST /settings: each key optional, each of its own type, nothing else."""
     return all(
-        k in BODY_KEYS
+        k in SETTINGS_BODY_KEYS
         and (isinstance(v, str) and v in WIFI_REFRESH if k == "wifi_refresh"
              else isinstance(v, bool))
         for k, v in obj.items()
@@ -190,23 +199,23 @@ def _settings_body_ok(obj):
 _accepted_lock = threading.Lock()
 
 
-def _is_key(obj):
+def _is_key(obj: object) -> bool:
     """A dict of exactly the six key fields, each a plain value."""
     return (isinstance(obj, dict) and set(obj) == set(page.ACCEPT_KEY)
             and all(v is None or isinstance(v, (str, int)) for v in obj.values()))
 
 
-def _key_of(win):
+def _key_of(win: Record) -> tuple[object, ...]:
     return tuple(win.get(f) for f in page.ACCEPT_KEY)
 
 
-def _accept_body_ok(obj):
+def _accept_body_ok(obj: dict[str, Any]) -> bool:
     """POST /accept: {"win": <key>, "accepted": bool}, and nothing else."""
     return (set(obj) == {"win", "accepted"} and isinstance(obj["accepted"], bool)
             and _is_key(obj["win"]))
 
 
-def read_accepted():
+def read_accepted() -> tuple[list[Record], bool]:
     """-> (entries, unreadable). An absent file is an empty store. Anything
     else that cannot be read, or has the wrong shape, is empty AND unreadable:
     a lost store flags its wins again, never hides one (LOTTO-0104 §6), and
@@ -225,29 +234,29 @@ def read_accepted():
     return data["accepted"], False
 
 
-def _flag(wins, entries):
+def _flag(wins: list[Record], entries: list[Record]) -> list[Record]:
     """A copy of each win, `accepted: True` where its key is stored. The
     model's own wins are never changed: do_GET's view is a shallow copy."""
     keys = {_key_of(e) for e in entries}
     return [dict(w, accepted=True) if _key_of(w) in keys else dict(w) for w in wins]
 
 
-def accepted_view(wins):
+def accepted_view(wins: list[Record]) -> tuple[list[Record], bool]:
     """-> (wins flagged from the store, unreadable). Read at every GET /, so an
     acceptance shows at the next page load with no rebuild."""
     entries, unreadable = read_accepted()
     return _flag(wins, entries), unreadable
 
 
-def accept_target(wins, key):
+def accept_target(wins: list[Record], key: Record) -> Record | None:
     """The win under Not yet paid, with the store applied, whose key is `key`;
-    else None. page._waiting() decides that list, so the route and the page
+    else None. page.waiting_wins() decides that list, so the route and the page
     cannot disagree about what may be accepted (INV-118)."""
     want = _key_of(key)
-    return next((w for w in page._waiting(wins) if _key_of(w) == want), None)
+    return next((w for w in page.waiting_wins(wins) if _key_of(w) == want), None)
 
 
-def current_wins(wins, today):
+def current_wins(wins: list[Record], today: datetime.date) -> list[Record]:
     """Each win with `expired` and `expires_in_days` judged at `today` (INV-135).
 
     build_model() stamps both when it runs, and a model lives until the next
@@ -269,7 +278,7 @@ def current_wins(wins, today):
     return out
 
 
-def declared_length(raw):
+def declared_length(raw: str | None) -> int | None:
     """The byte count a Content-Length value declares, or None.
 
     Plain ASCII digits only. int() also takes "+5", " 5" and "1_0", none of
@@ -280,7 +289,8 @@ def declared_length(raw):
     return int(raw)
 
 
-def write_accepted(key, accepted, wins):
+def write_accepted(key: Record, accepted: bool,
+                   wins: list[Record]) -> tuple[int, int | None]:
     """-> (status, entries now stored). 409 and 500 write nothing.
 
     Under one lock across the read, the change and the write, for the reason
@@ -314,7 +324,7 @@ def write_accepted(key, accepted, wins):
 # ----------------------------------------------------------------- the model
 
 
-def entry_reason(ticket, rows):
+def entry_reason(ticket: Ticket, rows: list[Record]) -> str | None:
     """Why an entry cannot be scored, or None (LOTTO-0002 s4.5, INV-68).
 
     `rows` is history.all_draws(ticket.game, plus_flag), passed in so a case
@@ -333,12 +343,12 @@ def entry_reason(ticket, rows):
         return "no results source carries this pool"
     if ticket.start.strftime("%Y-%m-%d") < rows[0]["date"]:
         # Written as the page writes every other date, not as stored.
-        earliest = page._long_date(rows[0]["date"])
+        earliest = page.long_date(rows[0]["date"])
         return f"predates all draw data for this pool (earliest {earliest})"
     return None
 
 
-def tier_increments(game, era):
+def tier_increments(game: str, era: str) -> dict[int, int]:
     """The INCREMENT column of TIER_PRICES, keyed by plus_flag.
 
     A different column from the cumulative total entered_pools() matches on;
@@ -355,8 +365,16 @@ MONTH_NAMES = (
 )
 
 
-def period_buckets(all_tickets, wins, entry_draws, increments):
+def period_buckets(
+    all_tickets: list[Ticket],
+    wins: list[Record],
+    entry_draws: Callable[[Ticket, int], list[str] | None],
+    increments: Callable[[str, str], dict[int, int]],
+) -> Record:
     """The per-period rows and the no-result residue (LOTTO-0036 §4.5).
+
+    _entries_and_spend() totals the same spend for the whole history; the two
+    must price an entry alike.
 
     Pure: no I/O, no globals, no clock. `entry_draws(ticket, plus_flag)` gives
     the ISO dates of the draws that entry covers, or None when nothing can
@@ -379,11 +397,12 @@ def period_buckets(all_tickets, wins, entry_draws, increments):
     """
     import tickets as tickets_mod
 
-    months, years, no_result = {}, {}, 0
+    months: dict[str, list[int]] = {}
+    years: dict[str, list[int]] = {}
+    no_result = 0
     resolved = [t for t in all_tickets if t.resolved]
     for t in resolved:
-        era = "sizekhaya" if t.bought >= tickets_mod.HANDOVER else "ithuba"
-        inc = increments(t.game, era)
+        inc = increments(t.game, tickets_mod.era(t.bought))
         for plus_flag, _pool_id in t.pools:
             dates = entry_draws(t, plus_flag)
             if dates is None:
@@ -406,7 +425,7 @@ def period_buckets(all_tickets, wins, entry_draws, increments):
         if w["date"][:4] in years:
             years[w["date"][:4]][1] += cents
 
-    def row(key, kind, label, pair):
+    def row(key: str, kind: str, label: str, pair: list[int]) -> Record:
         # Always integers, never None: a bucket exists only where a draw was
         # scored, so R0.00 here always means "checked, won nothing" (4.5).
         return {"key": key, "kind": kind, "label": label,
@@ -420,7 +439,7 @@ def period_buckets(all_tickets, wins, entry_draws, increments):
     return {"buckets": buckets, "no_result_cents": no_result}
 
 
-def mark_current(periods, today):
+def mark_current(periods: Record, today: datetime.date) -> Record:
     """Label the current year and month "so far" (LOTTO-0036 §4.6, INV-71).
 
     Pure, like period_buckets(): `today` is the caller's (clock.today() in
@@ -449,7 +468,102 @@ def mark_current(periods, today):
     return out
 
 
-def build_model():
+def _entries_and_spend(
+    all_tickets: list[Ticket], wins: list[Record],
+) -> tuple[list[Record], dict[tuple[int, int], list[str] | None], dict[str, int]]:
+    """-> (entries, drawn, spend): build_model()'s per-entry rows, each entry's
+    covered draw dates (None when not scorable), and the spend totals.
+
+    period_buckets() sums the same spend per period; both derive it from
+    tier_increments(), and a change to one belongs in the other.
+    """
+    import history
+    import tickets
+
+    entries, spend_life, spend_cmp, unresolved_cents, unresolved_n = [], 0, 0, 0, 0
+    # Each entry's covered draw dates, or None when it is not scorable: worked
+    # out once here and read again by build_model()'s period_buckets() call.
+    drawn: dict[tuple[int, int], list[str] | None] = {}
+    won_by_entry: dict[tuple[str, int, int], int] = {}
+    for w in wins:
+        won_by_entry.setdefault(
+            (w["ref"], w["plus_flag"], w["pool_id"]), 0
+        )
+        won_by_entry[(w["ref"], w["plus_flag"], w["pool_id"])] += round(
+            w["amount"] * 100
+        )
+
+    for t in all_tickets:
+        inc = tier_increments(t.game, tickets.era(t.bought))
+        if not t.resolved:
+            unresolved_n += 1
+            unresolved_cents += round(t.cost * 100)
+        for plus_flag, pool_id in t.pools:
+            if t.resolved:
+                cost_cents = inc[plus_flag] * len(t.boards) * t.ndraws
+            else:
+                # An UNRESOLVED ticket has exactly one pool - the fallback to
+                # its printed name - and its price matched no row in the era's
+                # table, so there is no increment to look up. inc[plus_flag]
+                # raised KeyError for a post-handover Daily Lotto Plus, because
+                # ('daily', 'sizekhaya') carries no plus_flag 1 row: the whole
+                # build died and State.fail() rendered `{"what": "1"}`, blaming
+                # the operator's API for a gap in a hardcoded table. What IS
+                # known is the price the bank charged, and with one pool it all
+                # belongs to this entry. INV-7: reported, never guessed at.
+                cost_cents = round(t.cost * 100)
+            spend_life += cost_cents
+            ok = history.scorable(t, plus_flag)
+            if ok and t.resolved:
+                spend_cmp += cost_cents
+            reason = entry_reason(t, history.all_draws(t.game, plus_flag))
+            dates: list[str] | None = None
+            covered: int | None = None
+            remaining: int | None = None
+            if ok:
+                dates = [d["date"] for d in history.covered(t, plus_flag)]
+                covered = len(dates)
+                remaining = t.ndraws - covered
+            drawn[(id(t), plus_flag)] = dates
+            entries.append(
+                {
+                    "ref": t.ref,
+                    "bought": t.bought.strftime("%Y-%m-%d"),
+                    "game": t.game,
+                    "plus_flag": plus_flag,
+                    "pool_id": pool_id,
+                    "cost_cents": cost_cents,
+                    "scorable": ok,
+                    "reason": reason,
+                    # None, never 0: "0 draws checked" on an unscorable entry
+                    # is the cardinal failure one column left.
+                    "won_cents": won_by_entry.get((t.ref, plus_flag, pool_id), 0)
+                    if ok
+                    else None,
+                    "draws_covered": covered,
+                    "draws_remaining": remaining,
+                    # The numbers the user actually chose (LOTTO-0035). Every
+                    # entry of one ticket carries the same boards - they are a
+                    # property of the ticket, not of the pool - which is why
+                    # this repeats across an entry's siblings rather than
+                    # being looked up separately per pool.
+                    "boards": [
+                        {"line": b[0], "numbers": list(b[1]), "special": b[2]}
+                        for b in t.boards
+                    ],
+                }
+            )
+
+    spend = {
+        "compared_cents": spend_cmp,
+        "lifetime_cents": spend_life,
+        "unresolved_cents": unresolved_cents,
+        "unresolved_tickets": unresolved_n,
+    }
+    return entries, drawn, spend
+
+
+def build_model() -> Record:
     """Everything the page renders, computed here so page.py stays pure.
 
     Returns the DATA half of the model. built/stale/error belong to State and
@@ -457,7 +571,6 @@ def build_model():
     design, so a `stale` key living inside it could never become true.
     """
     import check
-    import history
     import tickets
 
     if not os.path.exists(DUMP):
@@ -490,77 +603,7 @@ def build_model():
     _lines, counts = check.uncheckable_report(all_tickets)
     today = clock.today()
 
-    entries, spend_life, spend_cmp, unresolved_cents, unresolved_n = [], 0, 0, 0, 0
-    # Each entry's covered draw dates, or None when it is not scorable: worked
-    # out once here and read again by period_buckets() below.
-    drawn = {}
-    won_by_entry = {}
-    for w in wins:
-        won_by_entry.setdefault(
-            (w["ref"], w["plus_flag"], w["pool_id"]), 0
-        )
-        won_by_entry[(w["ref"], w["plus_flag"], w["pool_id"])] += round(
-            w["amount"] * 100
-        )
-
-    for t in all_tickets:
-        era = "sizekhaya" if t.bought >= tickets.HANDOVER else "ithuba"
-        inc = tier_increments(t.game, era)
-        if not t.resolved:
-            unresolved_n += 1
-            unresolved_cents += round(t.cost * 100)
-        for plus_flag, pool_id in t.pools:
-            if t.resolved:
-                cost_cents = inc[plus_flag] * len(t.boards) * t.ndraws
-            else:
-                # An UNRESOLVED ticket has exactly one pool - the fallback to
-                # its printed name - and its price matched no row in the era's
-                # table, so there is no increment to look up. inc[plus_flag]
-                # raised KeyError for a post-handover Daily Lotto Plus, because
-                # ('daily', 'sizekhaya') carries no plus_flag 1 row: the whole
-                # build died and State.fail() rendered `{"what": "1"}`, blaming
-                # the operator's API for a gap in a hardcoded table. What IS
-                # known is the price the bank charged, and with one pool it all
-                # belongs to this entry. INV-7: reported, never guessed at.
-                cost_cents = round(t.cost * 100)
-            spend_life += cost_cents
-            ok = history.scorable(t, plus_flag)
-            if ok and t.resolved:
-                spend_cmp += cost_cents
-            reason = entry_reason(t, history.all_draws(t.game, plus_flag))
-            dates = covered = None
-            if ok:
-                dates = [d["date"] for d in history.covered(t, plus_flag)]
-                covered = len(dates)
-            drawn[(id(t), plus_flag)] = dates
-            entries.append(
-                {
-                    "ref": t.ref,
-                    "bought": t.bought.strftime("%Y-%m-%d"),
-                    "game": t.game,
-                    "plus_flag": plus_flag,
-                    "pool_id": pool_id,
-                    "cost_cents": cost_cents,
-                    "scorable": ok,
-                    "reason": reason,
-                    # None, never 0: "0 draws checked" on an unscorable entry
-                    # is the cardinal failure one column left.
-                    "won_cents": won_by_entry.get((t.ref, plus_flag, pool_id), 0)
-                    if ok
-                    else None,
-                    "draws_covered": covered,
-                    "draws_remaining": (t.ndraws - covered) if ok else None,
-                    # The numbers the user actually chose (LOTTO-0035). Every
-                    # entry of one ticket carries the same boards - they are a
-                    # property of the ticket, not of the pool - which is why
-                    # this repeats across an entry's siblings rather than
-                    # being looked up separately per pool.
-                    "boards": [
-                        {"line": b[0], "numbers": list(b[1]), "special": b[2]}
-                        for b in t.boards
-                    ],
-                }
-            )
+    entries, drawn, spend = _entries_and_spend(all_tickets, wins)
 
     won_life = sum(round(w["amount"] * 100) for w in wins)
     resolved_refs = {t.ref for t in all_tickets if t.resolved}
@@ -625,12 +668,7 @@ def build_model():
             ),
             today,
         ),
-        "spend": {
-            "compared_cents": spend_cmp,
-            "lifetime_cents": spend_life,
-            "unresolved_cents": unresolved_cents,
-            "unresolved_tickets": unresolved_n,
-        },
+        "spend": spend,
         "won": {
             "compared_cents": won_cmp,
             "lifetime_cents": won_life,
@@ -656,11 +694,11 @@ def build_model():
 RAN_OUT_DAYS = 30
 
 
-def _iso(day):
+def _iso(day: datetime.date | None) -> str | None:
     return day.isoformat() if day else None
 
 
-def bank_view(records):
+def bank_view(records: list[Record]) -> Record | None:
     """The Bank's record tab's data (LOTTO-0032), or None when there is none.
 
     `records` is check.reconcile()'s output. An empty list means no payout from
@@ -689,7 +727,7 @@ def bank_view(records):
     return {"agree": len(records) - len(differ), "differ": differ}
 
 
-def sms_quiet_view(model, today):
+def sms_quiet_view(model: Record, today: datetime.date) -> Record | None:
     """What the page says about the phone going quiet, or None (LOTTO-0034 INV-84).
 
     Pure, like mark_current(). A model with no `newest_sms` key says nothing:
@@ -705,7 +743,7 @@ def sms_quiet_view(model, today):
     return {"newest": newest, "days": (today - day).days if day else None}
 
 
-def running_view(model, today):
+def running_view(model: Record, today: datetime.date) -> Record | None:
     """What the Overview says about buying again, or None (LOTTO-0002 INV-93).
 
     Pure, and judged each time the page is shown, like sms_quiet_view(): a ticket
@@ -718,7 +756,9 @@ def running_view(model, today):
     """
     if "tickets" not in model:
         return None
-    rows, unknown, latest = [], 0, {}
+    rows: list[tuple[datetime.date, str, int, int]] = []
+    unknown = 0
+    latest: dict[str, datetime.date] = {}
     for t in model["tickets"]:
         try:
             start = datetime.date.fromisoformat(t["start"])
@@ -727,7 +767,8 @@ def running_view(model, today):
         except (KeyError, TypeError, ValueError):
             unknown += 1
             continue
-        latest[t["game"]] = max(final, latest.get(t["game"], final))
+        held = latest.get(t["game"])
+        latest[t["game"]] = final if held is None else max(final, held)
         if left > 0:
             rows.append((final, t["game"], left, t["ndraws"]))
     running = []
@@ -754,7 +795,7 @@ def running_view(model, today):
 # ------------------------------------------------------------------- state
 
 
-def _win_key(w):
+def _win_key(w: Record) -> tuple[object, ...]:
     """What makes two win records the same line (LOTTO-0019 §4.3).
 
     `line` is a board LABEL - tickets.py builds boards as (label, numbers,
@@ -763,7 +804,7 @@ def _win_key(w):
     return (w["ref"], w["plus_flag"], w["pool_id"], w["line"], w["date"])
 
 
-def _compare(previous, current):
+def _compare(previous: Record | None, current: Record) -> dict[str, int] | None:
     """-> {"new_wins": int, "new_cents": int}, or None when there is nothing to
     compare against.
 
@@ -786,19 +827,19 @@ def _compare(previous, current):
 class State:
     """The one mutable thing in the server. All access under one lock."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         self._idle = threading.Condition(self._lock)
-        self.model = None
+        self.model: Record | None = None
         self.building = False
-        self.built = None
+        self.built: str | None = None
         self.stale = False
-        self.error = None
+        self.error: Record | None = None
         # What the last COMPLETED build found that its predecessor did not, or
         # None when there was nothing to compare against (LOTTO-0019 INV-29).
-        self.found = None
+        self.found: dict[str, int] | None = None
 
-    def get(self):
+    def get(self) -> tuple[Any, ...]:
         with self._lock:
             return (
                 self.model,
@@ -809,7 +850,7 @@ class State:
                 self.found,
             )
 
-    def begin(self):
+    def begin(self) -> bool:
         """True if this caller owns the build. Sets `building` before returning,
         which is what makes wait_idle() race-free."""
         with self._lock:
@@ -818,7 +859,7 @@ class State:
             self.building = True
             return True
 
-    def finish(self, model):
+    def finish(self, model: Record) -> None:
         with self._lock:
             # BEFORE rebinding self.model - the diff is against the outgoing one.
             self.found = _compare(self.model, model)
@@ -829,7 +870,7 @@ class State:
             self.building = False
             self._idle.notify_all()
 
-    def fail(self, exc, pools=()):
+    def fail(self, exc: BaseException, pools: Iterable[object] = ()) -> None:
         with self._lock:
             # model UNTOUCHED - that is what INV-18 rests on.
             self.stale = True
@@ -840,14 +881,14 @@ class State:
             self.building = False
             self._idle.notify_all()
 
-    def wait_idle(self, timeout):
+    def wait_idle(self, timeout: float | None) -> bool:
         with self._lock:
             if not self.building:
                 return True
             return self._idle.wait_for(lambda: not self.building, timeout)
 
 
-def _clear_memos():
+def _clear_memos() -> None:
     """Forget every per-build memo of results, archive and payout pages."""
     import backfill
     import check
@@ -859,13 +900,13 @@ def _clear_memos():
     history._date_index.clear()
     results._divisions_cache.clear()
     backfill._pages.clear()
-    check._struct.clear()
-    # Both read _struct, so a stale answer would outlive the set it compared.
+    check._paying.clear()
+    # Both read _paying, so a stale answer would outlive the set it compared.
     check._retired.clear()
     check._drifted.clear()
 
 
-def refresh(state, build_model_fn):
+def refresh(state: State, build_model_fn: Callable[[], Record]) -> bool:
     """Rebuild on a worker thread. Clears the memos FIRST, and again after.
 
     Clearing before is the contract: a second build in the same process makes
@@ -886,7 +927,7 @@ def refresh(state, build_model_fn):
     # LOTTO-0002 §4.2's "cleared before the build" either way.
     results.requests_made = 0
 
-    def work():
+    def work() -> None:
         try:
             _clear_memos()
             # Cleared again BEFORE finish() or fail(): either one lets the next
@@ -915,7 +956,8 @@ def refresh(state, build_model_fn):
 _settings_lock = threading.Lock()
 
 
-def make_server(build_model_fn, token, port, *, token_on_every_route=False):
+def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
+                token_on_every_route: bool = False) -> tuple[ThreadingHTTPServer, State]:
     """Build the server. The seam is the BUILDER, not the model: handing this a
     finished model would leave POST /refresh nothing to invoke.
 
@@ -944,14 +986,14 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
         server_version = "lotto"
         sys_version = ""
 
-        def log_message(self, format, *args):
+        def log_message(self, format: str, *args: object) -> None:
             """Silenced. log_request passes self.requestline - a request-derived
             string - to stderr, which under the tray is inherited and under a
             unit lands in the journal."""
 
         # -- helpers ---------------------------------------------------------
 
-        def _send(self, code, body=b"", ctype=None):
+        def _send(self, code: int, body: bytes = b"", ctype: str | None = None) -> None:
             # Close the connection whenever this response did NOT consume the
             # request body. Under HTTP/1.1 keep-alive the unread bytes are
             # parsed as the NEXT request line and headers on the same socket,
@@ -987,7 +1029,7 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
             if body and self.command != "HEAD":
                 self.wfile.write(body)
 
-        def _unread_body(self):
+        def _unread_body(self) -> bool:
             """True when the request declared a body this response did not
             read: a Content-Length above 0, or any Transfer-Encoding. A chunked
             body declares no length, so before LOTTO-0124 a chunked POST
@@ -996,7 +1038,8 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
             chunked = self.headers.get("Transfer-Encoding") is not None
             return (declared or chunked) and not self._body_read
 
-        def send_error(self, code, message=None, explain=None):
+        def send_error(self, code: int, message: str | None = None,
+                       explain: str | None = None) -> None:
             """The stdlib's own refusals in §4.1's error shape: bodiless, closed,
             with SECURITY_HEADERS (INV-12, INV-21).
 
@@ -1014,30 +1057,30 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
                 self.send_header(k, v)
             self.end_headers()
 
-        def _host_ok(self):
+        def _host_ok(self) -> bool:
             return (self.headers.get("Host") or "").lower() in allowed_hosts
 
-        def _origin_ok(self):
+        def _origin_ok(self) -> bool:
             origin = self.headers.get("Origin")
             # Absent is allowed: a top-level navigation carries none, and the
             # tray's own urllib POST sends none. The token covers that case.
             return origin is None or origin in allowed_origins
 
-        def _token_ok(self):
+        def _token_ok(self) -> bool:
             return self._matches(self.headers.get("X-Lotto-Token") or "")
 
-        def _cookie_token(self):
+        def _cookie_token(self) -> str:
             for part in (self.headers.get("Cookie") or "").split(";"):
                 name, _eq, value = part.strip().partition("=")
                 if name == "lotto_token":
                     return value
             return ""
 
-        def _get_token_ok(self):
+        def _get_token_ok(self) -> bool:
             """The phone's GET check: the header OR the cookie (INV-122)."""
             return self._token_ok() or self._matches(self._cookie_token())
 
-        def _matches(self, got):
+        def _matches(self, got: str) -> bool:
             # compare_digest refuses a str carrying any code point above
             # U+007F, and http.client decodes headers as iso-8859-1 - so the
             # bytes 0x80-0xFF, which Fetch permits in a header value, reach
@@ -1048,7 +1091,9 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
                 return False
             return secrets.compare_digest(got, token)
 
-        def _read_body(self, valid):
+        def _read_body(
+            self, valid: Callable[[dict[str, Any]], bool],
+        ) -> tuple[dict[str, Any] | None, int]:
             self._body_read = True
             # A chunked body has no length to read to, so it is refused, never
             # read by Content-Length with its chunks left on the socket.
@@ -1072,10 +1117,10 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
         # response that consumed the body from one that did not.
         _body_read = False
 
-        def _path(self):
+        def _path(self) -> str:
             return self.path.split("?", 1)[0]
 
-        def _route(self, method):
+        def _route(self, method: str) -> str | None:
             """Fixed order; the first failure answers and no later check runs.
             Host first, or a rebound origin learns which paths exist."""
             # Reset per REQUEST, not per connection: handle() loops
@@ -1103,7 +1148,7 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
 
         # -- routes ----------------------------------------------------------
 
-        def do_GET(self):
+        def do_GET(self) -> None:
             path = self._route("GET")
             if path is None:
                 return
@@ -1189,22 +1234,22 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
         # the Allow header from the fixed table, which is what §4.1 prescribes.
         # A method outside this list still gets the stdlib's 501, through
         # send_error() above, so it carries the security headers too.
-        def do_HEAD(self):
+        def do_HEAD(self) -> None:
             self._route("HEAD")
 
-        def do_PUT(self):
+        def do_PUT(self) -> None:
             self._route("PUT")
 
-        def do_DELETE(self):
+        def do_DELETE(self) -> None:
             self._route("DELETE")
 
-        def do_OPTIONS(self):
+        def do_OPTIONS(self) -> None:
             self._route("OPTIONS")
 
-        def do_PATCH(self):
+        def do_PATCH(self) -> None:
             self._route("PATCH")
 
-        def do_POST(self):
+        def do_POST(self) -> None:
             path = self._route("POST")
             if path is None:
                 return
@@ -1228,7 +1273,7 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
                 return
             self._send(200, json.dumps(now).encode(), "application/json")
 
-        def _accept(self):
+        def _accept(self) -> None:
             body, code = self._read_body(_accept_body_ok)
             if body is None:
                 self._send(code)
@@ -1253,7 +1298,7 @@ def make_server(build_model_fn, token, port, *, token_on_every_route=False):
     return server, state
 
 
-def resolve_port(env=None):
+def resolve_port(env: Mapping[str, str] | None = None) -> int:
     """$PORT, then $LOTTO_PORT, then 4322 - and a bad value exits before the bind.
 
     $PORT is the knob an external process manager sets, so it wins; $LOTTO_PORT
@@ -1293,7 +1338,7 @@ def resolve_port(env=None):
     return DEFAULT_PORT
 
 
-def main():
+def main() -> None:
     paths.ensure_data()  # LOTTO-0015 §4.1: the AppImage's folder may be new
     port = resolve_port()
     token = os.environ.get("LOTTO_TOKEN") or secrets.token_urlsafe(32)

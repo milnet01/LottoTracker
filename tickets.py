@@ -29,9 +29,12 @@ a purchase debit names a game, a payout names none, and counting one as the
 other turns money spent into money won.
 """
 
+from __future__ import annotations
+
 import re
-from datetime import datetime
+from datetime import date, datetime
 from itertools import combinations
+from typing import Iterable, List, Optional, Tuple
 
 import clock
 
@@ -68,6 +71,19 @@ GAME_MAP = {
 # an epoch, and the two types do not compare.
 HANDOVER = datetime(2026, 6, 1)
 
+# One board line: its label, its main numbers, and its special ball or None.
+Board = Tuple[str, List[int], Optional[int]]
+# One pool a ticket is entered in: (plus_flag, pool_id).
+Pool = Tuple[int, int]
+# One dump record as records() returns it: (address, received, body).
+Record = Tuple[str, datetime, str]
+
+
+def era(bought: datetime) -> str:
+    """The price era a ticket bought at `bought` belongs to: TIER_PRICES' second key."""
+    return "sizekhaya" if bought >= HANDOVER else "ithuba"
+
+
 # The most draws one ticket may claim (LOTTO-0034 §4.1). The user buys ten at a
 # time; this is far above any real ticket. A message claiming more parses to
 # None: unbounded, expiry.draw_dates() walks one day per draw on the tray's GUI
@@ -99,7 +115,8 @@ TIER_PRICES = {
 }
 
 
-def entered_pools(game, bought, cost, paid_lines, ndraws):
+def entered_pools(game: str, bought: datetime, cost: float, paid_lines: int,
+                  ndraws: int) -> tuple[list[Pool] | None, bool]:
     """Which pools this ticket's price paid for, base tier first.
 
     -> ([(plus_flag, pool_id), ...], resolved), or (None, False) when the price
@@ -108,7 +125,7 @@ def entered_pools(game, bought, cost, paid_lines, ndraws):
     unresolved for the caller to report. Rounding one onto a valid tier is
     exactly the silent wrong answer this derivation exists to replace.
     """
-    tiers = TIER_PRICES[(game, "sizekhaya" if bought >= HANDOVER else "ithuba")]
+    tiers = TIER_PRICES[(game, era(bought))]
     # A message with no board lines, or one claiming zero draws, must never
     # reach the divide - both are unresolved, not a crash.
     if paid_lines and ndraws:
@@ -127,8 +144,10 @@ def entered_pools(game, bought, cost, paid_lines, ndraws):
 
 
 class Ticket:
-    def __init__(self, game, plus_flag, pool_id, start, ndraws, boards, ref,
-                 cost, pools, bought, resolved, oversized=()):
+    def __init__(self, game: str, plus_flag: int, pool_id: int, start: datetime,
+                 ndraws: int, boards: list[Board], ref: str, cost: float,
+                 pools: list[Pool], bought: datetime, resolved: bool,
+                 oversized: Iterable[str] = ()) -> None:
         self.game, self.plus_flag, self.pool_id = game, plus_flag, pool_id
         self.start, self.ndraws, self.boards, self.ref = start, ndraws, boards, ref
         # cost is the total the SMS charged for the whole ticket - every board,
@@ -146,11 +165,11 @@ class Ticket:
         self.sender: "str | None" = None
         self.sender_known: "bool | None" = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<{self.ref} {self.game} x{self.ndraws} from {self.start.date()}>"
 
 
-def parse(body, bought=None):
+def parse(body: str, bought: datetime | None = None) -> Ticket | None:
     """Return a Ticket, or None if this SMS is not a ticket purchase.
 
     `bought` is when the ticket was paid for, which selects the price era. It
@@ -214,7 +233,8 @@ def parse(body, bought=None):
     # before failing, so one crafted SMS hangs every later run for good - the
     # record stays in the dump. Measured 2026-09-02: 1.2s at 24 digits, and the
     # strict form rejects no board line in the dump.
-    boards, oversized = [], []
+    boards: list[Board] = []
+    oversized: list[str] = []
     for line in body.split("\n"):
         if bm := re.match(r"^([A-Z]): (-?\d+(?:\s+-?\d+)*)\s*$", line.strip()):
             label, nums = bm.group(1), bm.group(2).split()
@@ -262,7 +282,7 @@ PAYOUT = re.compile(r"winnings of R([\d,]+\.?\d*) for ticket ref:\s*(VAS\d+)", r
 
 
 class Payout:
-    def __init__(self, ref, cents, received):
+    def __init__(self, ref: str, cents: int, received: datetime | None) -> None:
         # Whole cents, and an int on purpose: this is the figure a computed win
         # is compared against, and money compared in rands disagrees with
         # itself (LOTTO-0029 INV-42).
@@ -270,11 +290,11 @@ class Payout:
         self.sender: "str | None" = None         # load_payouts() sets both
         self.sender_known: "bool | None" = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"<paid {self.ref} {self.cents}c>"
 
 
-def parse_payout(body, received=None):
+def parse_payout(body: str, received: datetime | None = None) -> Payout | None:
     """Return a Payout, or None if this SMS is not a prize payment.
 
     The mirror of parse(), and the two are disjoint by construction. A purchase
@@ -308,7 +328,7 @@ def parse_payout(body, received=None):
 BOUNDARY = re.compile(r"^Row: (\d+) address=", re.M)
 
 
-def rows(raw):
+def rows(raw: str) -> list[tuple[str, int, str]]:
     """Split a dump into (address, date_ms, body) triples, unparsed.
 
     The dump format's ONE reader. `watch_sms.py` appends to the same file and
@@ -346,7 +366,7 @@ def rows(raw):
     return out
 
 
-def read_dump(path="lotto_sms_raw.txt"):
+def read_dump(path: str = "lotto_sms_raw.txt") -> str:
     """-> The dump's text exactly as stored: no newline translation.
 
     The one way to read the dump for rows(); see its docstring for why
@@ -368,7 +388,7 @@ LEGACY_DIGITS = 16                    # every numeric sender's length, after "+"
 LEGACY_UNTIL = datetime(2025, 3, 1)   # naive SAST, exclusive; the era ended 2025-02-26
 
 
-def normalise_sender(address):
+def normalise_sender(address: object) -> str:
     """Uppercase, every non-alphanumeric character removed (INV-72).
 
     The current sender reaches the dump in three spellings that differ only by
@@ -377,7 +397,7 @@ def normalise_sender(address):
     return re.sub(r"[^A-Z0-9]", "", str(address).upper())
 
 
-def sender_known(address, received):
+def sender_known(address: object, received: datetime) -> bool:
     """Is this one of the senders the bank is known to use? (INV-73)
 
     The one current name, or the legacy era's numeric shape received before
@@ -392,7 +412,7 @@ def sender_known(address, received):
             and n.startswith(LEGACY_PREFIX) and received < LEGACY_UNTIL)
 
 
-def terminal_safe(s):
+def terminal_safe(s: object) -> str:
     """Third-party text, safe to print to a terminal (CWE-150).
 
     SMS bodies and feed labels are outside this project's control and reach
@@ -405,7 +425,7 @@ def terminal_safe(s):
     )
 
 
-def records(path="lotto_sms_raw.txt"):
+def records(path: str = "lotto_sms_raw.txt") -> list[Record]:
     """-> [(address, received, body)], the dump read once for all three loaders.
 
     `received` is the SAST datetime of Android's SMS timestamp. Pass the list
@@ -431,7 +451,7 @@ def records(path="lotto_sms_raw.txt"):
     return out
 
 
-def load(path="lotto_sms_raw.txt", recs=None):
+def load(path: str = "lotto_sms_raw.txt", recs: list[Record] | None = None) -> list[Ticket]:
     out = []
     for address, bought, body in records(path) if recs is None else recs:
         if t := parse(body, bought):
@@ -443,7 +463,8 @@ def load(path="lotto_sms_raw.txt", recs=None):
     return out
 
 
-def newest_record_date(today, path="lotto_sms_raw.txt", recs=None):
+def newest_record_date(today: date, path: str = "lotto_sms_raw.txt",
+                       recs: list[Record] | None = None) -> date | None:
     """-> The SAST date of the dump's newest record of ANY kind, or None.
 
     Every kind counts, because this answers "is the phone still reaching us?",
@@ -456,7 +477,8 @@ def newest_record_date(today, path="lotto_sms_raw.txt", recs=None):
     return max((d for d in days if d <= today), default=None)
 
 
-def load_payouts(path="lotto_sms_raw.txt", recs=None):
+def load_payouts(path: str = "lotto_sms_raw.txt",
+                 recs: list[Record] | None = None) -> list[Payout]:
     """-> [Payout], every prize the bank says it paid.
 
     Reads through rows() - the dump format's ONE reader (LOTTO-0003 INV-34) -

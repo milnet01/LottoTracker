@@ -65,8 +65,8 @@ def ticket(ref=SENTINEL, game="lotto", start="2026-03-28", ndraws=10,
            boards=1, resolved=True):
     """A Ticket carrying only what the bucketing reads. No real data anywhere."""
     d = datetime.datetime.strptime(start, "%Y-%m-%d")
-    return Ticket(game, 0, 100, d, ndraws, [[i, 1, 2, 3, 4, 5] for i in
-                                            range(boards)],
+    return Ticket(game, 0, 100, d, ndraws, [(chr(65 + i), [i, 1, 2, 3, 4, 5], None)
+                                            for i in range(boards)],
                   ref, 5.0 * boards * ndraws, [(0, 100)], d, resolved)
 
 
