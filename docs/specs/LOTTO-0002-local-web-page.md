@@ -27,6 +27,7 @@ failing under its own breaks.
 INV-87, INV-89, INV-96, INV-115, §11, §13. Shipped in 1.0.0.
 **Amended 2026-12-04** for LOTTO-0122, LOTTO-0123 and LOTTO-0125: §4.1, INV-62,
 INV-135, §6, §7, §11.
+**Amended 2026-12-07** for LOTTO-0147: §4.7, §10.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
 **Amended 2026-11-02** for LOTTO-0093: INV-100, §7, §11.
@@ -929,7 +930,9 @@ never appear in the same subtraction. INV-16.
 
 ### 4.7 Settings panel
 
-Two settings, both booleans, rendered as on/off switches:
+Two settings, both booleans, rendered as on/off switches. The phone's page adds
+a third, its Wi-Fi refresh choice: `wifi_refresh` in the same `settings.json`,
+owned by LOTTO-0106 §4.4.
 
 | Setting | Stored as |
 |---|---|
@@ -1803,8 +1806,8 @@ LOTTO-0014 §8.)
 
 - **Memory:** one model in memory, plus one being built during a refresh. The
   model is the 558 tickets, 1,233 entries and 86 wins already held by
-  `check.py`, plus the rendered HTML string; the process holds at most two
-  models briefly at swap time, and no history of them. No unbounded growth: the
+  `check.py`; the process holds at most two models briefly at swap time, and
+  no history of them. The HTML is rendered for each `GET /` and not held. No unbounded growth: the
   cap is the dump's size.
 - **Network:** 27 requests per build (measured, §4.2), and a build happens at
   startup and on explicit refresh only — never per page view. This is the same
@@ -1988,6 +1991,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.7 names the phone's third setting, `wifi_refresh`; §10 says the HTML is rendered per request, not held. |
 | 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §4.2 names the memos LOTTO-0133 added, and `refresh()` clears every memo before the build and again after it. INV-17 covers all of them; breaks `feed_kept` and `memos_held_after` added. |
 | 0129-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0129, from review-tests 2026-11-28: INV-16's test clause and §11 say `spend_over_checkable` holds the rendering half only, and the derivation is checked by nothing; INV-24's third child is probed while it lives, after a stand-in child that bound the port and exited passed the old probe. |
 | 0105-fix-c | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0105 (c): §4.1 gains `division_gaps`; when it is non-empty, a notice above the tabs names each pool and division and says its wins are not losses. LOTTO-0001 INV-121 owns the rule and names this page's case. |

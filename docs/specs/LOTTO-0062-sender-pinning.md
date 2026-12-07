@@ -326,4 +326,5 @@ that count.
 
 ## 12. Cold-eyes loop log
 
-Rows live in `../reviews/LOTTO-0062-sender-pinning-loop-log.md`.
+Rows live in `../reviews/LOTTO-0062-sender-pinning-loop-log.md`, kept on this
+machine only.

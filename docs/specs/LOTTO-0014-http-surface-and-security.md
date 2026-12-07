@@ -4,6 +4,7 @@
 and by the collateral trigger; 78 verified findings fixed, 0 deferred. See §13.
 **Amended 2026-11-18** for LOTTO-0104: §1, §4.1, §4.4, INV-14, §11, §13.
 **Amended 2026-12-04** for LOTTO-0124: §4.1, §7, §11.
+**Amended 2026-12-07** for LOTTO-0147: §4.1, §4.3, §4.4, INV-14, §9.
 **Kind:** security.
 **Source:** ROADMAP LOTTO-0014 — split out of LOTTO-0002 on 2026-08-02, second
 cut. The security constraints were researched with the user on 2026-08-01 and
@@ -90,7 +91,7 @@ Five routes, and nothing else — every other path is 404.
 `supervise.WIFI_REFRESH` (the phone's, LOTTO-0106 §4.4), and returns the same
 shape **re-read from disk after writing**, not the request
 echoed back — so a switch that failed to apply snaps back to the truth rather
-than showing what was asked for. Both keys are optional; an absent key leaves
+than showing what was asked for. Each key is optional; an absent key leaves
 that setting alone, and `{}` is valid — a no-op returning 200 with the settings
 unchanged. A body holding any other key, or a value not of its key's kind, is
 400, and nothing is written. `POST /refresh` takes no body.
@@ -298,7 +299,7 @@ while every other case still passes.
 `X-Lotto-Token` or in a `lotto_token` cookie, and give anything else a `403`
 with no body. A POST still needs the header. Only
 `android_entry.start_server()` passes `True`; on the desktop the GETs stay open
-(INV-123).
+(INV-123), and §9 records what that leaves open.
 
 ### 4.4 Response headers, and what may never appear in one
 
@@ -339,13 +340,15 @@ anything derived from the request, which removes header injection (Python's
 path derived from the server's own location; the only thing a request can
 influence **about that file** is whether it exists, never its contents.
 (`settings.json` is the other file, and a request does influence its contents —
-to exactly **one** validated boolean, `open_on_start`. The autostart setting has
+through two validated keys: the boolean `open_on_start`, and `wifi_refresh`,
+written only when it equals a key of `supervise.WIFI_REFRESH`. The autostart setting has
 no key at all: LOTTO-0002 §4.7 stores it as the *presence* of the `.desktop`
 file, precisely so the switch cannot drift from what the desktop actually does.
 Writing an `autostart` key into `settings.json` would create the duplicated
 state that decision exists to prevent. This is why INV-14 is scoped to
 request-derived *strings*.) The only request-derived
-values ever written are §4.1's two validated booleans. `POST /accept` writes
+values ever written are §4.1's two validated booleans and a `wifi_refresh`
+equal to a key of `supervise.WIFI_REFRESH`. `POST /accept` writes
 only values copied from the model: the matched win's own fields, or the
 store less its own entry (LOTTO-0104 §4.3). INV-14.
 
@@ -497,9 +500,10 @@ names only what the splits moved.
   mechanical catches it.) The likeliest breach is not a coding slip at all but
   §4.3's tray problem resolved the wrong way; that section states why.
 
-- **INV-14** — No request-derived **string** reaches a response header or a
-  written file. The only request-derived values ever written are §4.1's two
-  validated booleans; the `.desktop` file's contents are constant; and
+- **INV-14** — No request-derived **string** reaches a response header, and
+  none reaches a written file except a `wifi_refresh` equal to a key of
+  `supervise.WIFI_REFRESH`. The only other request-derived values ever written
+  are §4.1's two validated booleans; the `.desktop` file's contents are constant; and
   `POST /accept` writes only values copied from the model.
   *Test:* `tools/verify_page.py`, case `no_reflected_headers` — the poison is
   **percent-encoded** (`/a%0d%0aX-Injected:+yes`), not raw, and the `Host`
@@ -529,13 +533,11 @@ names only what the splits moved.
   key, so it asserts a 409, the header-name set, no header echoing the poison,
   and no store written (LOTTO-0104 INV-118).
   **The same case covers §4.1's body validation**, because that rule is what
-  keeps this invariant's "the only request-derived values ever written are two
-  validated booleans" true: a body with a non-boolean value, a body with an
-  unknown key, and a body that is not an object each return **400**; a declared
-  `Content-Length` over 4 KiB returns **413**; and after all of them
-  `settings.json` still parses to exactly the single boolean key
-  (`open_on_start`) it held before, with the `.desktop` file's presence
-  unchanged. **One key, not two** — §4.4 explains why `autostart` has no key.
+  keeps this invariant's "the only request-derived values ever written" true:
+  a body with a non-boolean value, a body with an unknown key, and a body that
+  is not an object each return **400**; a declared `Content-Length` over 4 KiB
+  returns **413**; and `{}` returns **200**. A `wifi_refresh` outside the
+  table is refused in `wifi_choice_stored` (LOTTO-0106 INV-131).
   It asserts the `.desktop` file's content outright
   against LOTTO-0002 §4.7's listing, not merely that it did not change: the
   `Exec` line must name `tray.py`. Byte-equality alone passes a file that has
@@ -688,6 +690,12 @@ breakages, each stated precisely enough to actually go red:
 - Authentication of any kind beyond the per-run token. The server has one user,
   the one who owns the process.
 - Serving to any host but the loopback interface, now or later.
+- Keeping the desktop page from other processes on this machine. The desktop
+  `GET /` needs no token (INV-123), because the tray opens the page by its
+  plain address. So any local process that can open a loopback socket, another
+  user's included, can read every ticket on the page and the run token in it,
+  and then use the token on the POST routes. This is accepted for a one-user
+  desktop; §10's thread-cap paragraph rests on the same premise.
 - TLS. A loopback socket has no transport to protect, and a self-signed
   certificate would train the user to click through a warning.
 
@@ -770,3 +778,4 @@ Eighteen rows, six `nothing`.
 | 3 | 2026-08-02 | 2 | 1 | 4 | 8 | 8 | **Converged by cap, and by the collateral trigger — both fired together.** All 21 verified findings fixed; 0 unverified, 0 deferred. Origin split: roughly 8 fix collateral against 4 draft defects, after loop 2's 12-against-4 — two loops running, which is the stop-and-consolidate signal, reached on the same pass as the cap. **Both lanes led on the same CRITICAL, and loop 1 had created it.** Loop 1 wrote that `POST /settings` writes "exactly two validated booleans" into `settings.json`. It writes **one**: LOTTO-0002 §4.7 stores autostart as the *presence* of the `.desktop` file and says so explicitly — "The autostart setting has no separate record — the file *is* the state, so the switch cannot drift". An implementer satisfying INV-14 as written would have added an `autostart` key and built exactly the duplicated state that decision exists to forbid. Corrected in both places, with the reason stated so it is not reintroduced. **A HIGH that only an implementer would have hit:** INV-14's central assertion — the response header name set is "exactly the set that response shape is supposed to carry" — had no referent anywhere in the document, and `BaseHTTPRequestHandler.send_response()` emits `Server` and `Date` whether or not the handler asks for them (measured: a minimal handler returns `Server: BaseHTTP/0.6 Python/3.13.14`, `Date`, `Content-Type`). §4.1 now carries a per-shape header table naming every header on every status, and `Server` is overridden to a constant — the default volunteers both the server and the interpreter version from a security boundary. **The check order was load-bearing and lived only in a test note**: INV-12 fires poisoned hosts at both POST routes expecting 421, which only a Host-before-token implementation returns, so an implementer ordering them the other way fails a case written against a correct server. §4.1 now states the ladder. And `host_allowlist` never exercised `localhost` or case-folding at all, while §11 claimed it covered "the lowercased, whole-string comparison" — the allowlist's second entry was shipping untested; the case now carries three good hosts including a mixed-case one. Genuine draft defects: `ThreadingHTTPServer` plus two files and a read-back with no lock, so concurrent toggles can each return the other's result — the exact failure the read-back was added to prevent; no socket read timeout, so a client declaring 4000 bytes and sending 1 hangs a thread just as completely as an unbounded read; and §4.4's anti-framing rationale claimed the framing page obtains the token, which it cannot — the attack is clickjacking, and a wrong mechanism in a security rationale invites wrong reasoning elsewhere. §11 grew to eighteen rows and six `nothing`. Doc grew 648 -> 722 lines. |
 | 0-split | 2026-08-02 | — | — | — | — | — | **Provenance row — no reviewer was dispatched, and this is not a review loop.** Second cut of `docs/specs/LOTTO-0002-local-web-page.md`, taken by the user on 2026-08-02 after the first cut (LOTTO-0013, the tray) removed only 66 of 1,161 lines and left the page half at 1,095. The seam here is subject rather than invariant count: this document is the web-security boundary — the routes, the `Host` allowlist, the token and the response-header rules — and what remains in LOTTO-0002 is the lottery-data honesty rules. They need different expertise to review, which is the argument for the cut. Carried over unchanged in substance: the parent's §4.3 (now §4.1) and §4.4 (now §4.2–§4.4), and INV-12, INV-13, INV-14 and INV-21 with their test clauses. **The parent's three cold-eyes loops confer nothing on this document** — they were run against 1,161 lines that no longer exist, and this file starts at loop 1 on its own bytes. Their record is archived at `docs/specs/LOTTO-0002-pre-split-review-log.md`. Two edits were made rather than copied: INV-13's test clause said "four POSTs" while listing five, corrected here to five; and the parent's §4.4 carried three bare references to "§4.7", a section that now lives in another document, all three of which are qualified here. The last of them survived the first qualifying pass and was caught by a mechanical cross-reference sweep rather than by reading. |
 | 0104-impl | 2026-11-18 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0104 adds a fifth route, `POST /accept`, which writes the accepted-wins store. §1 and §4.1 count five routes; §4.1 gains its row, its body, its response headers and its own lock; §4.4 and INV-14 say it writes only values copied from the model. `host_allowlist`, `token_required` and `no_reflected_headers` now send it. |
+| 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.1, §4.4 and INV-14 name `wifi_refresh`, a string written only when it equals a key of `supervise.WIFI_REFRESH`; INV-14's test text drops a `settings.json` assertion `no_reflected_headers` never made; §9 records the accepted exposure of the desktop's open `GET /` (INV-123). |

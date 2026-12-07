@@ -1043,7 +1043,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-readability-2026-11-28, review-code-2026-11-28.
 
-- 📋 [LOTTO-0147] **Bring the specs up to date with the shipped code.**
+- ✅ [LOTTO-0147] **Bring the specs up to date with the shipped code.**
   Review: Document
   - LOTTO-0013 section 4.3 says open_on_start defaults true (False since
     LOTTO-0095); its section 4.2 sketch mints the token before Popen, the
@@ -1061,7 +1061,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0148] **Make two README sentences exact.**
+- ✅ [LOTTO-0148] **Make two README sentences exact.**
   Review: Document
   - README.md re-buy warning: "two draws before your last one"; the rule
     is two draws or fewer left (LOTTO-0034 section 3.1, WARN_AT).
@@ -1073,7 +1073,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: verify-delivery-2026-11-28.
 
-- 📋 [LOTTO-0149] **Say in CLAUDE.md that review records stay on this machine.**
+- ✅ [LOTTO-0149] **Say in CLAUDE.md that review records stay on this machine.**
   Review: Document
   - CLAUDE.md working conventions: "Every review-code sweep leaves a
     record file in docs/reviews/" must say the records are local only
@@ -1086,7 +1086,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: user-request-2026-11-28.
 
-- 📋 [LOTTO-0150] **Remove the older review records from the public repository.**
+- ✅ [LOTTO-0150] **Remove the older review records from the public repository.**
   Review: Document
   - docs/reviews/: the records committed before 2026-11-28 are still
     tracked. `git rm --cached` each (local copies stay); new ones are

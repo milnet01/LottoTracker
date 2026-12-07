@@ -38,6 +38,17 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Design documents, the README and the project instructions brought up to date** (LOTTO-0147, LOTTO-0148, LOTTO-0149)
+  Four design documents described older behaviour: the page opening at
+  tray start by default, three problem notices where there are five, and
+  settings written as two on/off values where the phone adds a third choice.
+  One now also says plainly that, on the desktop, other programs on this
+  computer can read the page. The README now says the re-buy warning comes
+  when two draws or fewer are left, and that `localhost` on the same port is
+  accepted too.
+- **Old review notes taken off the public repository** (LOTTO-0150)
+  Review records committed before 2026-11-28 are no longer tracked by git.
+  The copies on this computer stay; new ones were already kept local.
 - **Notes inside the code corrected, with nothing you would notice** (LOTTO-0143, LOTTO-0144, LOTTO-0145, LOTTO-0146)
   Comments in the scoring, page, server, tray, message-reader, pre-push
   check and packaging files said things that were no longer true: wrong

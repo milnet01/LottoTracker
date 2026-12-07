@@ -582,7 +582,8 @@ locked phone: it shows only the fixed sentence.
 
 ## 12. Cold-eyes loop log
 
-Rows live in `../reviews/LOTTO-0106-android-app-loop-log.md`.
+Rows live in `../reviews/LOTTO-0106-android-app-loop-log.md`, kept on this
+machine only.
 
 ## 13. Resource cost
 

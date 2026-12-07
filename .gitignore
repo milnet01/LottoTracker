@@ -39,5 +39,4 @@ android/.kotlin/
 android/local.properties
 
 # Review records (docs/reviews/) stay on this machine (the user, 2026-11-28).
-# Records committed before that date are still tracked until removed.
 docs/reviews/*

@@ -10,6 +10,7 @@ was amended 2026-08-31 (§4.2) when LOTTO-0006 widened the archive. Gated by
 two loops, three cold lanes each, 20 verified findings all fixed, 1 dismissed
 as immaterial. Reached the 2-loop cap for a spec, which is the normal exit —
 implementation is the third reviewer. See §12.
+**Amended 2026-12-07** for LOTTO-0147: §4.6.
 **Amended 2026-11-28** for LOTTO-0119: §4.5, §4.7, §10.
 **Amended 2026-10-08** for LOTTO-0007 (p) and (q): §3.5, §3.6, §4.1, §4.5,
 §4.6, §4.7, INV-54, INV-65, INV-66, §6, §7 and §10. Gated 2026-10-15 by
@@ -443,8 +444,9 @@ it keys on the date changing rather than on elapsed time.
 `self.expiry_checked_on` starts as `None`, so the first `sync()` after startup
 always checks. The tray supplies a date and displays strings; it decides
 nothing (§4.7). `supervise.FAULT_NOTICES` is the frozenset of
-`UNKNOWN_GAME_NOTICE`, `MALFORMED_TICKET_NOTICE` and `WARN_STATE_NOTICE`, so
-those three show with `note()`'s failure icon and the choice stays in
+`UNKNOWN_GAME_NOTICE`, `MALFORMED_TICKET_NOTICE`, `WARN_STATE_NOTICE`,
+`SMS_QUIET_NOTICE` and `CHECK_FAILING_NOTICE`, so those show with `note()`'s
+failure icon and the choice stays in
 `supervise.py`.
 
 ### 4.7 What the notice says
@@ -1010,6 +1012,7 @@ would silently destroy the feature it exists to check, before every push.
 | 0119-fix | 2026-11-28 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0119, from review-code and review-readability 2026-11-28: §4.5 adds the `flock` that makes two trays say a notice once; §4.7's `DISPLAY_NAME` lookup moved inside the unknown-game guard. Two `verify_expiry.py` cases, each seen red on the pre-fix code, then green; §10 names them, where its table-coupling row said `nothing`. |
 | 0128-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0128, from review-tests 2026-11-28: INV-52's positive control counts relative to the real dump, after a synthetic one-draw ticket dated after the case's date turned it red on correct code. Six breaks' collateral is declared in `ALSO_RED`, and `swallow_unknown_game` now defaults `DISPLAY_NAME` too, since LOTTO-0119's lookup left it reddening nothing. |
 | 0127-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0127, from review-code 2026-11-28: §4.1 states the upper bound on `ndraws`, enforced by `tickets.parse()`. `huge_draw_count_is_refused` seen red under `--break unbounded_draws`, then green; §10 names it. |
+| 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.6 lists all five `FAULT_NOTICES`. |
 
 ## 13. Resource cost
 

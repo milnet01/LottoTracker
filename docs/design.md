@@ -173,4 +173,4 @@ sources LOTTO-0001 names: the operator's API and a third-party archive. The page
 | [LOTTO-0036](specs/LOTTO-0036-period-totals.md) | Cost against winnings by period |
 | [LOTTO-0062](specs/LOTTO-0062-sender-pinning.md) | Flagging an SMS from an unknown sender |
 
-Review record: [`reviews/design-loop-log.md`](reviews/design-loop-log.md).
+Review record: `reviews/design-loop-log.md`, kept on this machine only.

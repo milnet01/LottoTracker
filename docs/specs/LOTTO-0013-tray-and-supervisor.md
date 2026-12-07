@@ -10,6 +10,7 @@ ran eleven cases and sixteen breaks then, and thirteen and twenty-two on
 2026-08-03 after the LOTTO-0024 amendment below. Both are dated records; the
 current set is that file's `CASES` table and its `--list` breaks, not a number here.)
 
+**Amended 2026-12-07** for LOTTO-0147: §4.2, §4.3.
 **Amended 2026-11-28** for LOTTO-0118: §4.2, §4.3, §6, §11.
 **Amended 2026-11-11** for LOTTO-0028: §4.8, INV-102, INV-103, §6, §7, §11.
 **Amended 2026-11-02** for LOTTO-0089: INV-99, §6, §7, §11.
@@ -377,15 +378,20 @@ MIN_PORT, MAX_PORT = 1024, 65535
     def start(self):
         if self.is_running():
             return
-        self.token = secrets.token_urlsafe(32)   # per start(), not per process
-        self.child = Popen(
+        token = secrets.token_urlsafe(32)        # per start(), not per process
+        child = Popen(
             child_command("serve"),              # LOTTO-0015 §4.2
             cwd=paths.DATA,                      # see below — not optional
             env={**os.environ,
                  "LOTTO_TOKEN": self.token,
                  "LOTTO_PORT": str(self.port),   # both, and both this port
                  "PORT": str(self.port)})        # — see §4.5
+        self.token, self.child = token, child    # only once Popen returned
 ```
+
+**The token is kept only once the spawn has returned a child.** A spawn that
+raises leaves both `self.token` and `self.child` unset, so nothing sends a
+token to a port no child of this run holds.
 
 **The channel is the environment**, and this is the second gap in §2 closed.
 Not argv, which `ps` exposes to every user on the machine, while
@@ -538,7 +544,7 @@ the user cannot see.
 
 **`open_on_start` is acted on here, because `tray.py` is the file that acts on
 it.** LOTTO-0002 §4.7 owns the setting — its path, its key, its default of
-**true** and the fallback below — and this document owns what the tray does with
+**false** (LOTTO-0095) and the fallback below — and this document owns what the tray does with
 it: at startup, after `start()` and once `is_ready()` returns true, the tray
 opens the page if the setting is true and does not if it is false. It gets the
 value from `supervise.read_settings()` (§4.1) and never opens the file itself.
@@ -1625,6 +1631,7 @@ INV-25:**
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.3 gives `open_on_start`'s default as false, as LOTTO-0095 set it; §4.2's sketch mints the token into a local and keeps it only once `Popen` returned, as `supervise.py` does. |
 | 0118-fix | 2026-11-28 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0118, from review-code 2026-11-28: §4.2 now says `main()` reaps both children when it raises before `app.exec()`, `stop()` never raises and reaps a child `start()` is still spawning, and `SmsWatch.start()` does not raise on a program that will not spawn; §4.3 says the poll re-enables the Stop/Start item; §6 says the no-tray message ends on SIGTERM (LOTTO-0007 (y)). Four `verify_page.py` cases, each seen red on the pre-fix code, then green; §11 rows that said nothing now name them. |
 | 0094-fix | 2026-11-06 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0094: stopping the autostarted tray closed the user's browser. §4.3 now opens the page through `supervise.open_browser()`, which runs `xdg-open` in its own `systemd-run --user --scope`; §6's no-browser failure mode names the new function. Proved with a throwaway unit carrying the autostart unit's `ExitType=cgroup` and `KillMode=control-group`: a stand-in browser launched the old way died on `systemctl --user stop`, and one launched through `open_browser()` survived it. No invariant moved; nothing mechanical checks this, like the other `tray.py` rules in §11. |
 | 11 | 2026-08-03 | 1 | 0 | 1 | 3 | 3 | **Third and final gate loop on the LOTTO-0024 amendment — converged at the 3-loop cap, not clean.** All 7 verified findings fixed; 1 dismissed on evidence, 1 still deferred (the code-side docstring count, unchanged since loop 9). **No CRITICAL, and the trend is the one the loop watches: 1 → 1 → 0 CRITICAL, 4 → 3 → 1 HIGH.** Origin split: roughly 5 draft defects against 2 fix collateral, so neither stop trigger fired. **The HIGH was loop 10's own argument overreaching by one sentence.** §4.5 justified the fatal/fallback divergence partly on the unusable case being "unreachable on the managed path" — true of *this* project's manager, which launches `serve.py`, and false of `LWSM_MANAGED=1 python3 tray.py`, which the same amendment introduced nine lines further down and which §4.5's own next paragraph describes. The claim is now split into the two things that actually carry it (a manager range-checks before it sets; this project's manager launches `serve.py`) with the managed-tray route named as reachable and its stdout line as the reader. The defensibility argument for the whole port design hung on that sentence, which is why a single unqualified word rated HIGH. **Both MEDIUMs were duplication rather than error:** §5 gave INV-25's fresh interpreter a reason contradicting §7's — and §7's is the true one, since the probe patches globals later cases need unpatched — and §10 counted the case's cost as one interpreter start where it makes seven, one per `LWSM_MANAGED` value. §5 now points at §7 rather than restating; §10 counts. Also fixed: §4.1's surface comment read as though a bad value fell back to the *next source* rather than to 4322; §4.1's import enumeration said nothing about `DEFAULT_PORT` being deliberately not shared while the sentence beside it argues against exactly that shape (LOTTO-0002 §4.1 now owns the exception, and this file points at it); and §4.5 restated the resolved-port-builds-the-allowlist rule that LOTTO-0002 §4.1 had taken ownership of one loop earlier — reduced to a pointer, which is the dedup the run's own "delete N−1" rule asks for. Dismissed on evidence: a finding that CLAUDE.md still reads "sixteen breaks" and `INV-12..INV-21` — it reads twenty-two and `INV-12..INV-21 and INV-23..INV-25`, verified by grep; the lane inferred it from §12's impact list rather than checking. **Stopping here is the cap, and the tail is one deferred item, filed.** Doc grew 1,494 -> 1,510 lines (measured, `wc -l`). |

@@ -20,7 +20,7 @@ and nothing to pay.
 ## What it does for you
 
 - **Warns you before a ticket runs out.** A small icon by the clock tells you
-  two draws before your last one, naming the game and the date.
+  when two draws or fewer are left, naming the game and the date.
 - **Shows your numbers beside the numbers drawn**, for every draw you paid for.
 - **Shows what each ticket won**, in one place instead of one text message at a
   time.
@@ -392,7 +392,7 @@ Sample ticket references in this repo are deliberately fake
 the one leak path `.gitignore` cannot cover.
 
 The page server listens only on `127.0.0.1:4322` and refuses any request that
-does not name that address. That stops a website you are visiting from reading
+does not name that address, or `localhost` on the same port. That stops a website you are visiting from reading
 your tickets through it, and it is why the page will not load through any other
 hostname. Nothing about a ticket appears in the address bar or the page title,
 because browsers sync those.

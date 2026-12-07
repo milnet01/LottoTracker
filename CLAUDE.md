@@ -18,8 +18,8 @@ Pure Python 3.9+ standard library. **`ruff.toml`'s `py39` target holds the
 SYNTAX floor; nothing checks library use** — CI runs a much newer Python — so
 check a new stdlib call's version by hand. Plus `dbus-python`
 (`find_lotto_sms.py`, `watch_sms.py`), PyGObject (`watch_sms.py`'s GLib main
-loop) and PySide6 (`tray.py`, and the one `verify_page.py` case that starts it
-in a subprocess). No package manager, no virtualenv, no test framework, no
+loop) and PySide6 (`tray.py`, and the `verify_page.py` and `verify_paths.py` cases
+that import it in a subprocess). No package manager, no virtualenv, no test framework, no
 build step — everything runs as `python3 <file>` from the repository root.
 
 ## Commands
@@ -149,7 +149,8 @@ the change adds a file, `git add` it first, then run the check.
   `LOTTO_NO_BUILD` is set) — **and never a ticket table, a zero total or an empty wins list
   beneath it**. `LOTTO-0002` §6 owns the prohibition;
   `tools/verify_page.py::uncheckable_not_a_loss` catches a breach.
-- **Every `review-code` sweep leaves a record file in `docs/reviews/`** —
+- **Every `review-code` sweep leaves a record file in `docs/reviews/`, kept on
+  this machine only** (`.gitignore` excludes it, the user, 2026-11-28) —
   what each lane found, verified and dismissed (the user, 2026-09-28).
 - Known deferred rough edges are a lettered list in `LOTTO-0007`'s body;
   `roadmap_query` it by id before reporting one as new. **Add one with

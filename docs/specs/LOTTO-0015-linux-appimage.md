@@ -516,7 +516,8 @@ The new verifiers are added to `.claude/rules/verifiers.md`, and
 
 ## 12. Cold-eyes loop log
 
-Rows live in `../reviews/LOTTO-0015-linux-appimage-loop-log.md`.
+Rows live in `../reviews/LOTTO-0015-linux-appimage-loop-log.md`, kept on this
+machine only.
 
 ## 13. Resource cost
 
