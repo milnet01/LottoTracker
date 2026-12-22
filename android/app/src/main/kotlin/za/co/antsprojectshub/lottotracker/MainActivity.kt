@@ -47,6 +47,10 @@ class MainActivity : Activity() {
                 startActivity(Intent(Intent.ACTION_VIEW, request.url))
                 return true
             }
+
+            // open()'s poll() is lost if the page was reloading at that moment,
+            // so a check it started would finish unseen (INV-140).
+            override fun onPageFinished(view: WebView, url: String) = askProgress()
         }
         web.loadData(getString(R.string.starting), "text/plain; charset=utf-8", null)
         setContentView(web)
@@ -91,10 +95,13 @@ class MainActivity : Activity() {
             val token = r[1].toString()
             runOnUiThread {
                 if (shownPort != port) show(port, token)
-                else web.evaluateJavascript("poll()", null)
+                else askProgress()
             }
         }
     }
+
+    /** Have the page ask how its check stands; the starting text has no poll(). */
+    private fun askProgress() = web.evaluateJavascript("window.poll&&poll()", null)
 
     /** Android's word on the network: mobile data, or a hotspot, is metered. */
     private fun metered(): Boolean =

@@ -3248,7 +3248,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: feature.
   Source: user-request-2026-11-21.
 
-- 🚧 [LOTTO-0156] **Keep the phone app working under Battery Saver.**
+- ✅ [LOTTO-0156] **Keep the phone app working under Battery Saver.**
   - Measured 2026-12-07 on the user's phone (APK 1.1.1): Battery Saver was on, and Android blocked every DNS request the app made while it was off screen (netd "isBlocked=true", blocked=BATTERY_SAVER). On screen every request succeeded.
   - A phone check took about 3 minutes; leaving the app or letting the screen sleep in that time failed it. A fresh process keeps no earlier result, so one failure showed "no ticket could be checked".
   - The error notice shows Python's raw urlopen text.
@@ -3260,6 +3260,13 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   LOTTO-0106 INV-130). Desktop refresh with tables kept: 30 requests and
   56 s became 9 and 19 s, same model. Still to do: the test on the phone
   with Battery Saver on.
+  Phone test 2026-12-22, Battery Saver on: a restart shows the kept
+  figures within 13 s; with no network the notice names Battery Saver; a
+  check that failed off screen is retried on return and its result
+  replaces the notice (32 s in the run that showed the notice). That
+  last one failed first: the page reloading on return lost Kotlin's
+  poll(), so MainActivity now calls it again when a page finishes
+  loading.
   **Layman:** With Battery Saver on, the phone app often showed "Results unavailable" instead of your tickets.
   Kind: fix.
   Source: user-report-2026-12-07.

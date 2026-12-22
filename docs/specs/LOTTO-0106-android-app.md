@@ -222,10 +222,11 @@ app is in the background as while it is on screen.
 `android_entry.resume(written, metered)`, with `metered` from
 `ConnectivityManager.isActiveNetworkMetered`. `resume()` returns `None` when
 no server runs, and Kotlin calls `start_server()`; otherwise it returns the
-running port and token, and whether it started a background rebuild. The page
+running port and token. The page
 is not reloaded. Kotlin then calls the page's `poll()`, whether or not a
 rebuild started: it reloads the page if a build finished while the app was
-away, and once a running one is done. Whether to rebuild is
+away, and once a running one is done. Kotlin calls it again whenever a page
+finishes loading, because a call made during a reload is lost. Whether to rebuild is
 `android_entry.should_rebuild()`'s decision (INV-130). Each build downloads
 results, so on a metered network a return never rebuilds; the user refreshes
 from the ⋮ menu. On an unmetered one the page's *Updating results* choice
