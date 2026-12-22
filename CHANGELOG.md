@@ -42,6 +42,10 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The README opens with who the app is for and where to get it** (LOTTO-0158)
+  It now shows a current picture of the page, mentions the colour themes, and
+  lists a package the Wi-Fi import needs when run from source. Two pictures of
+  an old design are gone.
 - **Design documents, the README and the project instructions brought up to date** (LOTTO-0147, LOTTO-0148, LOTTO-0149)
   Four design documents described older behaviour: the page opening at
   tray start by default, three problem notices where there are five, and

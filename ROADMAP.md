@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=157 -->
+<!-- ants-roadmap-id-high-water: LOTTO=158 -->
 
 # ROADMAP — LottoTracker
 
@@ -3277,6 +3277,17 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   all are fixed prizes.
   **Layman:** Lotto and PowerBall prizes since June 2026 could show the newest draw's amount instead of your draw's.
   Kind: fix.
+  Source: in-session-2026-12-22.
+
+- ✅ [LOTTO-0158] **README checked against release 1.1.1.**
+  Asked for by the user 2026-12-22, through the ants-projects-hub-website session.
+  Added: who it is for and the download link at the top, a current Overview
+  picture, the colour themes, python3-gi for running from source, and the
+  missing files in the file table. Corrected: the sample report no longer
+  says its counts are real. Removed: two pictures of an old design that
+  nothing used.
+  **Layman:** The README now opens with who the app is for, where to get it and a current picture.
+  Kind: doc.
   Source: in-session-2026-12-22.
 
 ## Hardening

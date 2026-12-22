@@ -9,8 +9,17 @@ sends you.
 buy the next one in time. It also adds up what you spent against what you won,
 for any year or month you pick.
 
+It is for people who buy their tickets through **Standard Bank** and have an
+**Android phone** and a **Linux computer**.
+**[Download the latest version](https://github.com/milnet01/LottoTracker/releases/latest)**,
+then follow [Getting started](#getting-started).
+
 It runs entirely on your own computer. There is no account, no subscription,
 and nothing to pay.
+
+![The app's Overview page: a warning to buy PowerBall soon, and the draws left on three tickets](docs/screenshots/page-top.png)
+
+*The Overview page, with made-up tickets.*
 
 > LottoTracker is an independent app. It is not affiliated with or endorsed by
 > the South African National Lottery, its operator, or Standard Bank. Always
@@ -29,7 +38,7 @@ and nothing to pay.
   you. The app compares those messages with its own working, and shows you
   both figures whenever they differ.
 - **Checks for new results every evening** at 22:00, and tells you only when
-  you have won.
+  you have won or when the checks keep failing.
 - **Shows each prize's claim deadline.** A prize expires 365 days after its
   draw. The bank pays most prizes into your account by itself.
 
@@ -135,8 +144,9 @@ winnings by period, and the bank's own record beside the app's.
 On the Wins tab, **Accept** moves a win the bank has not fully paid out of the
 waiting count, and **Undo** brings it back.
 
-A settings panel has two switches. One starts the icon when you log in. The
-other opens the page when the icon starts.
+The Settings tab has a choice of colour themes, including high contrast, and
+two switches. One starts the icon when you log in. The other opens the page
+when the icon starts.
 
 **Leave the log-in switch on if you rely on the warnings.** The app can only
 warn you while the icon is running. If no lottery message arrives for 14 days,
@@ -246,14 +256,16 @@ that is the *only* thing that does, so the page still works headless without
 it.
 
 ```bash
-sudo zypper install android-tools kdeconnect-kde python313-dbus-python  # openSUSE
-sudo apt install android-tools-adb kdeconnect python3-dbus              # Debian/Ubuntu
+# openSUSE
+sudo zypper install android-tools kdeconnect-kde python313-dbus-python python313-gobject
+# Debian/Ubuntu
+sudo apt install adb kdeconnect python3-dbus python3-gi
 ```
 
-On openSUSE the D-Bus binding is named for your Python version — `python313-`
-for Python 3.13, `python314-` for 3.14. It is what the Wi-Fi path talks to KDE
-Connect through; without it that path fails at import. The USB path does not
-need it.
+On openSUSE the two Python packages are named for your Python version —
+`python313-` for Python 3.13, `python314-` for 3.14. The Wi-Fi path talks to
+KDE Connect through them and does not work without them. The USB path does not
+need them.
 
 ```bash
 python3 tray.py     # an icon by the clock; click it to open the page
@@ -332,7 +344,7 @@ NOT YET PAID - wins the bank has no record of paying in full, soonest deadline f
 (lifetime total incl. expired: R1,234.56)
 ```
 
-(The ticket reference and the win line above are made up. The counts are real.)
+(This is an example: its tickets and figures are not real.)
 
 **One ticket is usually several entries.** A "plus" game cannot be bought on
 its own — the lottery requires the base game, and runs a *separate draw with
@@ -412,7 +424,12 @@ because browsers sync those.
 | `page.py` | Turns what `check.py` worked out into the page's HTML |
 | `supervise.py` | Starts, watches and stops the server and the SMS listener |
 | `tray.py` | The icon by the clock; the only file that needs PySide6 |
-| `VERSION` | The release number; nothing in the app reads it |
+| `expiry.py` | Works out how many draws a ticket has left |
+| `paths.py` | Decides where the app keeps its data |
+| `clock.py` | Gives today's date in South African time |
+| `lottotracker.py` | Starts the AppImage |
+| `android_entry.py`, `android/` | The Android app, not released yet |
+| `VERSION` | The release number; only the build scripts read it |
 | `tools/verify_*.py` | Checks the contracts in `docs/specs/`, including that no real message content is tracked |
 
 The design contract, including why each source is used and where the traps
