@@ -1208,7 +1208,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: optimize.
   Source: user-decision-2026-12-05.
 
-- 🚧 [LOTTO-0159] **Keep the phone page clear of the system bars.**
+- ✅ [LOTTO-0159] **Keep the phone page clear of the system bars.**
   Seen on the user's phone (Android 15), page scrolled to its top: the
   title bar covers the page's own header, and the navigation bar covers
   its last lines. An app targeting Android 15 or newer is drawn edge to
@@ -1216,6 +1216,10 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   allowance for the bars.
   Check: a screenshot at scroll top shows the whole Refresh button, and
   one at scroll end shows the last line above the navigation bar.
+  Fixed 2026-12-22: MainActivity puts the WebView in a FrameLayout with
+  fitsSystemWindows. Checked on the user's phone by screenshot: at scroll top
+  the whole Refresh button shows, and at scroll end the last line sits above
+  the navigation bar.
   **Layman:** On the phone the Refresh button is half hidden behind the title bar, and the bottom of the page runs under the navigation buttons.
   Kind: fix.
   Source: user-report-2026-12-22.

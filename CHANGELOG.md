@@ -113,6 +113,10 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The phone page no longer hides behind the title bar** (LOTTO-0159)
+  On newer Android the top of the page, with the Refresh results button, sat
+  under the title bar, and its last lines under the navigation buttons. The
+  page now fits between them.
 - **A Daily Lotto results page cut off part way no longer fails the check** (LOTTO-0084)
   The prize is shown as an estimate until the page can be read, as it already
   was when the page was missing.

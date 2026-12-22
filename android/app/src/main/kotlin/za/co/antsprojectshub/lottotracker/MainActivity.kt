@@ -13,6 +13,7 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -53,7 +54,12 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView, url: String) = askProgress()
         }
         web.loadData(getString(R.string.starting), "text/plain; charset=utf-8", null)
-        setContentView(web)
+        // From Android 15 the window reaches under the system bars. The frame
+        // pads the page clear of them; a WebView ignores its own padding.
+        val frame = FrameLayout(this)
+        frame.fitsSystemWindows = true
+        frame.addView(web)
+        setContentView(frame)
         askPermissions()
         lifecycle.execute { EveningWorker.schedule(this) }
     }
