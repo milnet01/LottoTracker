@@ -1191,7 +1191,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: security.
   Source: LOTTO-0109-history-scan-2026-11-28.
 
-- 📋 [LOTTO-0155] **Ask the results site for prize tables a few at a time.**
+- 🚫 [LOTTO-0155] **Ask the results site for prize tables a few at a time.**
   From LOTTO-0133's measurement: a refresh's 24 getIssueDrawResultDetail
   requests took 28.7 s one at a time and 8.0 s four at a time, live
   (2026-12-05), and are now most of a build's wait. Decided by the user
@@ -1201,6 +1201,9 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Check: wall time of one refresh before and after; the model
   byte-identical; verify_page's transport cases still red under their
   breaks.
+  Dropped by the user 2026-12-22: since LOTTO-0156 settled draws' prize
+  tables are kept, so a refresh makes 9 requests, not 30 (56 s to 19 s), and
+  parallel requests would save only a few seconds more.
   **Layman:** A refresh spends most of its time waiting for prize tables one by one, and asking for four at a time makes it about 20 seconds faster.
   Kind: optimize.
   Source: user-decision-2026-12-05.
