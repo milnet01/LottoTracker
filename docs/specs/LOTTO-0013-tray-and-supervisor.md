@@ -177,10 +177,11 @@ section forbids, or a second copy of the read in the tray. **Writing stays in
 `serve.py`**, because `POST /settings` is a server route and the write needs the
 lock that serialises two concurrent toggles — a lock the tray has no business
 holding. So the split is by verb, not by file: one reader, one writer, and the
-reader is the shared one because it has three callers — the tray at startup, the
-model builder on every build, and the settings route re-reading after it writes.
-That is what LOTTO-0002 §4.7's "same fallback binds all three" assumes: three
-callers of one function, not three implementations of one rule. A second
+reader is the shared one because it has several callers — the tray at startup, the
+model builder on every build, the settings route re-reading after it writes, and
+the Android app's entry.
+That is what LOTTO-0002 §4.7's "same fallback binds all three" assumes: several
+callers of one function, not several implementations of one rule. A second
 implementation satisfies every case in `tools/verify_page.py` on the day it is
 written and diverges later, which is why §11 tabulates it as unchecked rather
 than as covered.
@@ -260,7 +261,7 @@ annotation that is ever added.** The block above is this document's sketch of
 the surface; the shipped module carries no annotations at all, so nothing in it
 is subject to this today and no `typing` import is being asked for. The rule
 exists for the moment someone adds one: README.md and CLAUDE.md both claim a
-Python 3.8 floor, and a bare `X | Y` in a class body is evaluated at import and
+Python 3.9 floor, and a bare `X | Y` in a class body is evaluated at import and
 raises `TypeError` before 3.10. The floor is asserted rather than tested, and
 LOTTO-0014 §4.2 already declines a stdlib constant on the same ground; a type
 annotation is not the place to break it either.
@@ -368,8 +369,8 @@ The one method worth writing out, because every rule below is visible in it
 
 ```python
 # supervise.py — module scope holds imports, HERE and the port constants, and
-# no state or side effects: importing this file must not mint a token and must
-# not spawn (§4.4). Constants are not state; nothing here reads the environment
+# one flag, the re-buy warning's pause (LOTTO-0034). No side effects:
+# importing this file must not mint a token and must not spawn (§4.4). Constants are not state; nothing here reads the environment
 # or touches the network at import time.
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PORT = 4322
@@ -383,7 +384,7 @@ MIN_PORT, MAX_PORT = 1024, 65535
             child_command("serve"),              # LOTTO-0015 §4.2
             cwd=paths.DATA,                      # see below — not optional
             env={**os.environ,
-                 "LOTTO_TOKEN": self.token,
+                 "LOTTO_TOKEN": token,
                  "LOTTO_PORT": str(self.port),   # both, and both this port
                  "PORT": str(self.port)})        # — see §4.5
         self.token, self.child = token, child    # only once Popen returned
@@ -420,10 +421,10 @@ is already using rather than whatever `python3` resolves to in a session `PATH`.
 **`cwd=paths.DATA` is load-bearing, and omitting it fails silently in the worst
 possible way.** `paths.DATA` is the repository in a source checkout and the
 user's data folder in the AppImage (LOTTO-0015 §4.1). Fixing the *script* path is only half the problem: the data the
-server reads is addressed relative to the working directory —
-`history.py::ARCHIVE` is `"archive_results.json"`, `backfill.py::CACHE` is
-`"archive_cache"`, and `tickets.py::load()` defaults to `"lotto_sms_raw.txt"`.
-A child inheriting an autostart session's working directory finds none of them
+server reads must be found too, and `tickets.py::load()` defaults to
+`"lotto_sms_raw.txt"` in the working directory. (The archive's paths come from
+`paths.py` and are absolute.)
+A child inheriting an autostart session's working directory does not find it
 and renders LOTTO-0002 §6's "the dump is missing" empty state. That is this
 project's cardinal failure — "no data" reading as "nothing here" — arriving
 through the one launch path this item adds, on a machine where running the same
@@ -556,7 +557,7 @@ the setting has a writer (LOTTO-0002's settings panel) and nothing that acts on
 what it reads.
 
 **Two SVG icons, `icons/tray-running.svg` and `icons/tray-stopped.svg`,
-resolved relative to `tray.py`** — `os.path.dirname(os.path.abspath(__file__))`,
+found through `paths.resource()`** (LOTTO-0015 §4.1),
 not the working directory, which under §4.5's autostart entry is not the
 repository.
 
@@ -577,7 +578,7 @@ guard is what makes the invariant observable at all.
 
 **The same two rules bind `supervise.py`**: it imports no Qt either, and
 importing it must spawn nothing — which is why §4.2's sketch defines only
-constants at module scope — the path, the default port and the bounds, no state — and
+constants at module scope — the path, the default port and the bounds — and
 mints the token inside `start()`. INV-19 covers both
 modules, and the reason is §4.1's second edge: **`serve.py` imports
 `supervise.py`**, so a Qt import here is a Qt import in `serve.py` at one
@@ -1291,10 +1292,9 @@ unqualified, so the numbers do not move on a split.
 - **PySide6 is not installed.** `tray.py` fails at import with the standard
   `ModuleNotFoundError`. Nothing else in the project imports it, so `check.py`,
   the four existing `tools/verify_*.py` and the headless `serve.py` path are
-  unaffected — CLAUDE.md's claim that the project is "Pure Python 3.8+ standard
-  library plus `dbus-python`" stays true for everything except this one file.
-  (README.md:55's own line is narrower — "Needs Python 3.8+ and a Linux desktop"
-  — and §12 lists both edits.)
+  unaffected — CLAUDE.md's claim that the project is "Pure Python 3.9+ standard
+  library" stays true for everything except this one file and the KDE Connect
+  helpers.
 
 ## 7. Tests
 

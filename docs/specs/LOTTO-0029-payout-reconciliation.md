@@ -508,7 +508,7 @@ census once built, which is what removes the hand step.
 ```python
 import re, sys, collections; sys.path.insert(0, ".")
 from tickets import rows, load
-from history import scorable
+from history import covered
 import check
 raw = open("lotto_sms_raw.txt", errors="replace").read()
 PAY = re.compile(r"winnings of R([\d,]+\.?\d*) for ticket ref:\s*(VAS\d+)", re.I)
@@ -531,7 +531,7 @@ for r in set(paid) | set(won):
         p, c = paid[r], won[r]
         cat["agree" if p == c else "low" if c < p else "high"] += 1
         lo += max(0, p - c); hi += max(0, c - p)
-    elif all(scorable(t, pf) for t in by[r] for pf, _ in t.pools):
+    elif all(covered(t, pf) for t in by[r] for pf, _ in t.pools):
                                          cat["unexplained"] += 1
     else:                                cat["unscored"] += 1
 print(f"records {len(recs)}  payouts {sum(times.values())}  refs {len(paid)}  "

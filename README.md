@@ -440,7 +440,7 @@ are, is in [`docs/specs/LOTTO-0001-lottery-ticket-tracker.md`](docs/specs/LOTTO-
 - The official feed's endpoints are the ones the operator's own website calls.
   They are public and unauthenticated, but carry no compatibility promise and
   could change without notice.
-- The archive is scraped from `backfill.FIRST_YEAR` onward — the year of the
-  earliest ticket in the dump. Anything older is reported as uncheckable
+- The archive is scraped from `backfill.FIRST_YEAR` onward, a fixed year in the
+  code. Anything older is reported as uncheckable
   rather than scored against the wrong draws.
 - This is a personal tool, not a licensed service.

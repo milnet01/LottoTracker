@@ -447,8 +447,8 @@ names only what the splits moved.
   **The wrong token is a proper prefix of the real one**, so `startswith` is
   actually caught; a random wrong token passes a `startswith` implementation.
   The case also asserts the rendered page contains the run token, since a
-  renderer that never embeds it (§4.3) 403s every toggle while all thirteen cases
-  otherwise pass.
+  renderer that never embeds it (§4.3) 403s every toggle while every other case
+  passes.
   **Every one of them is fired at both `/settings` and `/refresh`.** The
   *Breaks when* below names exempting `/refresh` as the likeliest breach, so a
   case that only ever POSTs to `/settings` cannot catch the very failure it is
@@ -601,7 +601,7 @@ The gap between INV-14 and INV-21 is the split, not an omission:
   not as a failure of the setting. LOTTO-0013 §4.1 mints a fresh token per
   server start, which is what makes this the behaviour rather than an accident.
 - **A write fails after the request validated.** `POST /settings` returns 500
-  with the reason and leaves the switch showing its true state, not the
+  with no body and leaves the switch showing its true state, not the
   requested one — which is the same rule as the success path's re-read from
   disk (§4.1).
 - **A request arrives with no `Host` header at all.** Treated as a non-match:
@@ -629,7 +629,7 @@ as with the other four.
 | `stdlib_errors_carry_headers` | INV-12, INV-21 for the stdlib's own refusals |
 | `request_framing_strict` | §4.1's `Content-Length` and `Transfer-Encoding` rules |
 
-LOTTO-0002 §7 holds the three constraints that bind all thirteen cases — no network,
+LOTTO-0002 §7 holds the three constraints that bind every case — no network,
 no real data, and recomputing rather than importing the judgement under test.
 Two of them bear on these four specifically:
 

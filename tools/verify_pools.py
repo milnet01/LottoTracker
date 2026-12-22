@@ -37,6 +37,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import check  # noqa: E402
 import clock  # noqa: E402
+import history  # noqa: E402
 import results  # noqa: E402
 from check import uncheckable_report  # noqa: E402
 from history import all_draws  # noqa: E402
@@ -245,6 +246,13 @@ def division_gap_probes():
     return blind
 
 
+def _forget_answers():
+    """Drop every memo of a results answer, so the next question is asked anew."""
+    history._feed.clear()
+    check._paying.clear()
+    results._divisions_cache.clear()
+
+
 def main(argv=()):
     tickets = load()
     facts = dump_facts()
@@ -451,6 +459,9 @@ def main(argv=()):
     if not pools:
         print("  NO LIVE POOLS: nothing was checked for division-label reach")
         vacuous += 1
+    # The checks above filled the memos, from the recording in a replayed run,
+    # and live() cannot reach past a memo.
+    _forget_answers()
     for game, plus_flag, pool_id in pools:
         # (False, True) only where match() can report a special hit at all.
         # Derived here rather than imported from check.buildable_labels(), for
@@ -494,6 +505,7 @@ def main(argv=()):
                     f"{label!r}, which no label this project builds can equal"
                 )
                 unreachable += 1
+    _forget_answers()  # the checks below read the recording again
     print(
         f"division-label reach: {len(pools)} live pools, {unreachable} unreachable "
         f"divisions, {vacuous} vacuous"

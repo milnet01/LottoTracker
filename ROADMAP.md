@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=158 -->
+<!-- ants-roadmap-id-high-water: LOTTO=159 -->
 
 # ROADMAP — LottoTracker
 
@@ -715,6 +715,10 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   with a fresh recording. verify_page::replay_answers_from_recording
   red under its three breaks, then green.
   Open: a stale recording makes the gate as slow as before for that run.
+  Corrected 2026-12-22 (close-findings sweep): LOTTO-0133's memos had made
+  verify_pools' live division check read the recording's draw list. It now
+  clears them first; a replayed run sends three live list requests where it
+  sent none.
   **Layman:** Most of the pre-publish checking time is spent waiting on the results website, so tests that do not compare the two results sources will use saved answers instead.
   Kind: perf.
   Source: review-tests-2026-11-28.
@@ -1200,6 +1204,18 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** A refresh spends most of its time waiting for prize tables one by one, and asking for four at a time makes it about 20 seconds faster.
   Kind: optimize.
   Source: user-decision-2026-12-05.
+
+- 🚧 [LOTTO-0159] **Keep the phone page clear of the system bars.**
+  Seen on the user's phone (Android 15), page scrolled to its top: the
+  title bar covers the page's own header, and the navigation bar covers
+  its last lines. An app targeting Android 15 or newer is drawn edge to
+  edge, and MainActivity put the bare WebView in the window with no
+  allowance for the bars.
+  Check: a screenshot at scroll top shows the whole Refresh button, and
+  one at scroll end shows the last line above the navigation bar.
+  **Layman:** On the phone the Refresh button is half hidden behind the title bar, and the bottom of the page runs under the navigation buttons.
+  Kind: fix.
+  Source: user-report-2026-12-22.
 
 ## Core
 

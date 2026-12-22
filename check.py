@@ -10,6 +10,7 @@ Payout pages are cached on disk; feed divisions are memoised for one run, and
 the page's build also keeps settled draws' on disk (results.kept_tables()).
 """
 
+import http.client
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -306,7 +307,9 @@ def daily_page_price(ticket, plus_flag, draw, hits, special):
     """
     try:
         table = payouts(ticket.game, plus_flag, draw["date"])
-    except OSError:  # URLError and HTTPError are both OSError: the page is not there
+    except (OSError, http.client.HTTPException):
+        # URLError and HTTPError are both OSError: the page is not there. A page
+        # cut off part way raises IncompleteRead, which is not.
         return None
     if not table:
         return None

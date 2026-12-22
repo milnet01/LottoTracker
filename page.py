@@ -274,8 +274,8 @@ def _android(model):
 
 def _why_failed(model):
     """What stopped the last build, in plain words (INV-139). Python's own text
-    is shown only where the cause is not the network: there it is one of this
-    project's own sentences, and names what to look at."""
+    is shown only where the cause is not the network: there it is usually one of
+    this project's own sentences, naming what to look at."""
     err = model["error"]
     cause = err.get("cause")
     if cause == "unreachable":

@@ -264,15 +264,15 @@ The full model also carries `no_archive`: true when the dump exists and
 INV-18 rests on), so a `stale` key living inside the model could never become
 true: the object that would have to be edited is precisely the one the failure
 path must not edit. Same for `error`, which by definition exists only when there
-is no new model. So `build_model()` returns the data keys, `State` owns the
-**first four** — `built`, `stale`, `error`, `building` — `serve.py` derives
-`no_build` at render time from the other three rather than storing it (there is
+is no new model. So `build_model()` returns the data keys, `State` owns
+`built`, `stale`, `error`, `building` and `restored`, `serve.py` derives
+`no_build` at render time from the others rather than storing it (there is
 nothing to store: it is the absence of all of them), and `serve.py` renders
 `render({**model, "built": …, "stale": …, "error": …, "building": …}, token)`,
 adding `no_build` when that third state holds. `page.py` stays
 pure and sees one flat dict; §7's fixtures set all of them directly.
 
-**All five are overlaid, and the three empty-page states are told apart by
+**All of these are overlaid, and the three empty-page states are told apart by
 them** — which is why none may be dropped from a fixture. `building` true is
 *ask again shortly*; `error` set is *the last fetch failed, these figures are
 older*; `no_build` is *nothing was built and nothing is coming*. Collapse any
@@ -530,14 +530,14 @@ tickets half of a refresh needs no invalidation at all.
 ```python
 class State:
     """The one mutable thing in the server. All access under one lock."""
-    def get(self):        ...  # -> (model|None, building, built, stale, error, found)
+    def get(self):        ...  # -> (model|None, building, built, stale, error, found, restored)
                                #    `found` added by LOTTO-0019 §4.3 - what the last
                                #    COMPLETED build found that its predecessor did not,
                                #    None when there was nothing to compare against
     def begin(self):      ...  # -> False if a build is already running (no concurrent builds)
     def finish(self, model):   # success: swap in, built=now, stale=False, building=False
     def fail(self, exc, pools=()):  # model UNTOUCHED; stale=True, building=False,
-                               # error={"what": str(exc), "pools": [...]}
+                               # error={"what": str(exc), "pools": [...], "cause": ...}
     def wait_idle(self, timeout): ...  # block until not building; -> False on timeout
 
 
@@ -553,16 +553,17 @@ def refresh(state, build_model_fn):
     results.requests_made = 0  # LOTTO-0019 INV-28: SYNCHRONOUSLY, before the thread.
                                # begin() has already set `building`, so a reset on the
                                # worker thread leaves a window where /status reports
-                               # the PREVIOUS build's total. Not a fourth memo - the
-                               # three below still clear on the worker thread.
+                               # the PREVIOUS build's total. Not a memo: those
+                               # still clear on the worker thread.
     def work():
-        import check, history, results
-        history._cache.clear()            # {(game, plus_flag): [draw, ...]}
-        results._divisions_cache.clear()  # {(game, issue, pool_id, plus_flag): [...]}
-        check._paying.clear()             # {(game, plus_flag, pool_id): {label: div}}
         try:
-            state.finish(build_model_fn())  # atomic swap; readers never see a half-built model
-        except Exception as exc:
+            _clear_memos()                # every per-build memo, named below
+            try:
+                model = build_model_fn()
+            finally:
+                _clear_memos()            # before finish() or fail() lets the next build begin
+            state.finish(model)           # atomic swap; readers never see a half-built model
+        except BaseException as exc:      # SystemExit too, or `building` stays set
             state.fail(exc)               # keep the last good model, flag it stale
     threading.Thread(target=work, daemon=True).start()
 ```
@@ -1056,7 +1057,8 @@ So **dark is the default in the stylesheet itself** — the `:root` palette, not
 a theme chosen by script. A page that never runs a line of JavaScript is
 already dark, and there is no default paint for a stored choice to flash past.
 
-Colour is stated once, as eleven named roles, and every rule reads a variable.
+Theme colour is stated once, as eleven named roles, and every rule using one
+reads a variable. The game colours are fixed.
 A theme is therefore a row in `page.py::THEMES` rather than a second
 stylesheet, and **every theme must fill every role**: one left unset falls
 through to whatever the browser paints, which is the white this section exists
@@ -1883,16 +1885,17 @@ LOTTO-0014 §8.)
   no history of them. The HTML is rendered for each `GET /` and not held. No unbounded growth: the
   cap is the dump's size.
 - **Network:** 27 requests per build (measured, §4.2), and a build happens at
-  startup and on explicit refresh only — never per page view. This is the same
-  27 requests `check.py` already makes per run, so the page costs the operator
-  nothing extra unless the user presses Refresh. §4.1's `GET /status` poll is
+  startup and on explicit refresh only — never per page view. `check.py` makes
+  as many per run. A build asks for less once settled draws' prize tables are
+  kept (§4.2, INV-138). §4.1's `GET /status` poll is
   loopback-only and runs at 2 s **only while a build is in flight**, so it costs
   the operator nothing and the machine one loopback request per two seconds of
   build; an idle page polls nothing. Not stated as a count, because the count is
   a function of the wall-clock §4.2 explicitly declines to assert.
 - **Disk:** two files under `$XDG_CONFIG_HOME` (§4.7), both a few hundred bytes.
-  Nothing written to the repository, which `tools/verify_privacy.py` continues
-  to assert.
+  In the data folder (`paths.DATA`, which is the repository in a source
+  checkout): the last good model, kept prize tables and the accepted wins, all
+  gitignored. `tools/verify_privacy.py` asserts that none is tracked.
 - **Dependencies:** none. `serve.py` and `page.py` are standard library, which
   keeps the project's "Python 3.9+ stdlib" claim in README.md true for the
   headless path. PySide6 enters through LOTTO-0013's `tray.py` alone.

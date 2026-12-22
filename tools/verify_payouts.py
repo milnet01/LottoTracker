@@ -44,6 +44,7 @@ boundary the case observes. Said plainly rather than implied: only the first
 exercises the production code path itself.
 """
 
+import http.client
 import os
 import re
 import sys
@@ -506,12 +507,17 @@ def daily_priced_from_its_page():
     def gone(*_a):
         raise OSError("the page is not there")
 
+    def cut_off(*_a):
+        # Raised while the body is read, and not an OSError.
+        raise http.client.IncompleteRead(b"")
+
     try:
         check.divisions = lambda *a, **k: feed
         for name, page, want in (
             ("the page has the prize", lambda *a: {"3": 19.4}, (19.4, False)),
             ("the page is out with no prizes", lambda *a: {}, (20.0, True)),
             ("the page cannot be fetched", gone, (20.0, True)),
+            ("the page is cut off part way", cut_off, (20.0, True)),
         ):
             check.payouts = page
             got = check.priced(t, 0, 100, draw, 3, None)

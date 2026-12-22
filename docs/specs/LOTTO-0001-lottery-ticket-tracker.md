@@ -286,8 +286,8 @@ shape above:
   (Lotto) or PowerBall last; the archive instead derives the role from each
   ball's CSS class. `history.py::all_draws()` normalises both to `special`.
   Drawn order does not imply this — it is an observed contract of the feed.
-- **The API pages newest-first.** `results.py::draws()` asks for
-  `pageNum: 1` and returns the list verbatim, and
+- **The API pages newest-first.** `results.py::draws()` returns
+  each page verbatim, `history.py::feed_rows()` keeps that order, and
   `check.py::paying_combinations()` takes `rows[0]` as *the pool's most recent
   draw* with no sort anywhere between them. Where that row's division table is
   empty, a draw not yet held, it takes `rows[1]`; with neither it raises. Same class of assumption as the
@@ -519,7 +519,7 @@ pool the dump reaches; INV-26 states both halves in full.
 
 **Whether a line paid at all is gated by the *current* division set, in both
 eras** — `check.py::check()` tests the match label against
-`paying_combinations()` before `amount()` is reached. Only the amount is
+`paying_combinations()` before `priced()` is reached. Only the amount is
 era-specific. A pre-handover division with no current equivalent is therefore
 dropped, not priced at zero. **A drop is silent, and it is the one place this
 document leaves the cardinal rule in its "omission" form with no planned
@@ -532,15 +532,14 @@ Tracked by LOTTO-0023.
 
 Pre-handover draws did not share a single division structure: some list a
 bottom tier of `2 + Bonus`, others a plain `2`. When the bonus-qualified
-label is absent from a payout table, `check.py::amount()` falls back to the
+label is absent from a payout table, `check.py::priced()` falls back to the
 plain match tier, which is the one that paid. On Lotto a plain `2` also changes
 who won: INV-79.
-**The fallback is not confined to that bottom tier**, and reading it as the
-narrow repair it was written for understates its reach: the code tries
-`str(hits)` for *any* `hits` and on both games that carry a special ball, so a
-payout page missing its
-`3 + PowerBall` row prices that win at the plain `3` amount instead of raising
-under INV-22. That is a real price for a real division rather than a zero, so
+**The fallback is Lotto's alone, and not confined to that bottom tier**: it
+tries `str(hits)` for *any* `hits`, so a Lotto payout page missing its
+`3 + Bonus` row prices that win at the plain `3` amount instead of raising. A
+PowerBall win whose row is missing raises (INV-22). The Lotto price is a real
+price for a real division rather than a zero, so
 it does not breach the cardinal rule — but it is a *different* division's
 price, and nothing distinguishes the intended bottom-tier case from the rest
 from inside.
@@ -664,7 +663,7 @@ in the project, not the next free number in this file.
   `unpriceable-win guard: 4 blind-lookup probes, 0 mispriced`
   The trailing count spans **five** checks, not the four the line names: the
   converse below shares the counter, so a guard that broke it also reports here.
-  **`check.py::amount()` has no "did not win" answer to give**, and that is the
+  **`check.py::priced()` has no "did not win" answer to give**, and that is the
   whole basis of this invariant. `check()` calls it only after the combination
   matched a paying division (`if label not in pays: continue`), so every call
   prices a line already known to have won. An empty or unrecognised division
@@ -688,14 +687,14 @@ in the project, not the next free number in this file.
   branch back to a `.get(..., 0.0)` default. **An API-side rename of the
   `MATCH n` grammar is not one of them** — `paying_combinations()` reads its
   keys from the same feed, so `check()`'s gate drops every line before
-  `amount()` is reached. That case belongs to **INV-26**, and §11's
+  `priced()` is reached. That case belongs to **INV-26**, and §11's
   label-grammar row attributes it there rather than here; it read **nothing**
   until INV-26 was added on 2026-08-03. Only the archive branch's labels are
   ungated, because they
   are matched against a scraped payout table rather than against the gate's
   API-derived set. The one API case that *does* reach here is a grammar that
   differs between draws: the gate is built from the pool's newest draw and
-  `amount()` looks up the draw being priced, so a rename applied to recent
+  `priced()` looks up the draw being priced, so a rename applied to recent
   draws only lets a label pass the gate and then miss — which is the partial
   table above, and raising is the intended answer.
   Measured 2026-08-02 before the change: 86 wins, 69 of them archive-era, **0
@@ -791,7 +790,7 @@ in the project, not the next free number in this file.
   the current division set or **reported**. INV-26 asks that question of the
   newest draw; a division retired at the June 2026 handover falls outside it,
   and `check.py::check()`'s pay gate drops every one of its winners before
-  `amount()` is reached — the cardinal rule in its omission form, one step
+  `priced()` is reached — the cardinal rule in its omission form, one step
   earlier than INV-22's money path. Added 2026-08-12 by LOTTO-0023; the number
   is the next free one project-wide, not the next free one in this file (§5's
   opening paragraph).
@@ -937,7 +936,7 @@ in the project, not the next free number in this file.
 
 - **INV-90** — A Daily Lotto draw with a draw number is priced from its results
   page (`backfill.py::payouts`), not the feed. Where the page cannot say yet,
-  because it is not published, has no prizes or cannot be fetched, the win takes
+  because it is not published, has no prizes or cannot be fetched whole, the win takes
   the feed's figure with `estimate: True`, and the page says *estimate* beside
   it. With neither source a known win still raises (INV-22). A page that lists
   prizes but not the won row raises too: it has answered, and the feed's figure
@@ -1037,9 +1036,9 @@ in the project, not the next free number in this file.
   LOTTO-0009 INV-7 asserts the count is zero.
 - **No division matches a win's label.** The line is **dropped**, not listed
   at zero: `check.py::check()` gates on `paying_combinations()` before
-  `amount()` runs. A label that passed that gate and is then absent from the
+  `priced()` runs. A label that passed that gate and is then absent from the
   draw's own division table means the source could not be read, not that the
-  prize was zero, so `amount()` **raises** (INV-22). Its only `0.0` return is
+  prize was zero, so `priced()` **raises** (INV-22). Its only `0.0` return is
   a division the source itself states as zero. Nothing detects a
   systematically wrong label either way (§11).
 - **A pool has no recent draw record.** `paying_combinations()` raises rather
@@ -1074,7 +1073,7 @@ asserts is the zero-term and the exit code (`0 disagree`, `0 with wrong draw
 coverage`, exit 0); a changed count is not a failure — **except the unscorable
 count**, which has a 90% floor precisely because "almost everything is
 unscorable" is what missing data looks like, and **except INV-26's pool
-count**, which is the one count here that cannot grow: it is bounded at six,
+count**, which is the one count here that cannot grow: it is bounded at seven,
 is not asserted as a number, and must not reach zero (its own floor, stated
 with the invariant). Every script exits non-zero on a real
 breach, so prefer `&& echo PASS` over string-matching the line.

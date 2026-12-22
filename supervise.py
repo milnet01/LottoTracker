@@ -1042,9 +1042,8 @@ class SmsWatch:
         try:
             self.child = subprocess.Popen(
                 self.command,
-                # For the reason Supervisor.start() gives: the dump, and the thread
-                # state beside it, are resolved relative to the working directory,
-                # and an autostarted session's cwd is not the data folder.
+                # The same folder Supervisor.start() uses. watch_sms.py takes its
+                # own paths from paths.py, so nothing here depends on it.
                 cwd=paths.DATA,
             )
         except OSError as exc:

@@ -216,9 +216,9 @@ so a 200-message reply costs one dump read rather than one per message
 (LOTTO-0121).
 
 **The high-water mark and the remembered set are both read BEFORE the snapshot
-is consumed** — `water = high_water(path)` and `known = set(watch.threads)`
+is consumed** — `newest_held = high_water(path)` and `known_threads = set(watch.threads)`
 run before `watch.snapshot(conv)`, which appends. Read *after*, a thread that
-has just delivered a lottery SMS would have `date_ms == water` exactly, fail
+has just delivered a lottery SMS would have `date_ms == newest_held` exactly, fail
 `date_ms > high_water`, and never be asked — losing §4.5's first left-over
 case, a thread that received two messages, in the very run that should have
 caught it. The fresher number is the wrong one.
@@ -257,10 +257,9 @@ written after one history request — depends on that wait.
 `Supervisor` has for `serve.py`, in the same Qt-free module so the lifecycle
 stays checkable from a headless script — but with no token and no port, because
 this child talks to the phone and never to us. Its command is
-`child_command("watch")` and its `cwd` is `paths.DATA` (LOTTO-0015 §4.2), for
-the reason `Supervisor.start()` gives: the dump and the thread state are
-resolved relative to the working directory, and an autostarted session's cwd is
-not the data folder.
+`child_command("watch")` and its `cwd` is `paths.DATA` (LOTTO-0015 §4.2), as
+for the server child. `watch_sms.py` takes its own paths from `paths.py`,
+so it does not depend on it.
 
 The command is injectable (`SmsWatch(command=...)`) for one reason, stated at
 its site: INV-36's case must drive spawn-and-reap **without running the real

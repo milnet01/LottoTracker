@@ -17,7 +17,7 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The Android app builds** (LOTTO-0106)
   `tools/build_apk.sh` makes `LottoTracker-<version>.apk`: a phone app that
   reads the phone's lottery SMSes, shows the same page, and posts the re-buy
-  warning each evening. Not yet tested on a phone, so no release carries it.
+  warning each evening. No release carries it yet.
   `tools/verify_apk.py` checks the file holds no personal data, asks only for
   its listed permissions, and keeps its data out of Android's backups.
 - **The last results stay on the page after a restart** (LOTTO-0156)
@@ -104,8 +104,8 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   slips' shadow and the card labels' script.
 
 - **The pre-push checks wait less on the results website** (LOTTO-0132)
-  Five checks now read the website's answers from a saved recording, so they
-  pass even when the site is down. The two checks that compare against the
+  Five checks now read the website's answers from a saved recording. Four of
+  them pass even when the site is down. The two checks that compare against the
   site as it is today still ask it. Measured 2026-12-04 with a fresh
   recording: those six checks took 32 s, down from 65 s. When new SMSes or
   results arrive, the gate first makes a new recording, which takes as long
@@ -113,6 +113,12 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **A Daily Lotto results page cut off part way no longer fails the check** (LOTTO-0084)
+  The prize is shown as an estimate until the page can be read, as it already
+  was when the page was missing.
+- **The pre-push check of prize names asks the results site again** (LOTTO-0132)
+  It was reading remembered answers, so it could not have noticed the site
+  changing.
 - **Lotto and PowerBall prizes show what your draw paid** (LOTTO-0157)
   For draws since June 2026, a prize that varies from draw to draw was shown
   at the newest draw's amount instead of your own draw's. Which tickets won was
@@ -179,7 +185,7 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   With no saved messages, the reader asked the phone for every old
   conversation at once, and KDE Connect crashed once doing it. It now asks
   for three at a time, about six minutes on a phone with 543 lottery
-  conversations, and saves the replies in one go.
+  conversations, and saves the replies in batches.
 - **The tray's Stop/Start item works after a Start, and the tray never leaves its helpers running** (LOTTO-0118)
   After you started the server from the tray menu, the Stop item stayed
   greyed out; it is usable again. A tray that fails during start-up now
@@ -197,7 +203,7 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   because only the latest files were read. Commit messages are now checked
   too, as you write them and again before publishing. Publishing a branch
   other than the one you have open is refused, since the checks test the
-  open one.
+  open one, unless it changes only documents.
 - **A new branch is no longer mistaken for a documentation-only change** (LOTTO-0110)
   An unsaved edit to a `.md` file could make a code change skip most checks.
   The check now reads what the commits hold. A push that only deletes a

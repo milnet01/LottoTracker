@@ -120,7 +120,7 @@ The retry and the counter go in the same place for the same reason `_post()`
 already exists: it is the single funnel, so every caller gets both at once.
 
 ```python
-ATTEMPTS = 3    # >= 1; at 0 the loop body never runs and `payload` is unbound
+ATTEMPTS = 3    # >= 1; at 0 no request is made and the shape check raises
 BACKOFF = 1.0   # seconds; doubled per retry, so 1 s then 2 s
 
 # Every HTTP attempt this module makes, for GET /status to read out
@@ -147,7 +147,7 @@ def _post(path, body):
             if exc.code not in RETRY_STATUS or attempt == ATTEMPTS - 1:
                 raise
             time.sleep(BACKOFF * 2**attempt)
-        except (urllib.error.URLError, socket.timeout, TimeoutError):
+        except (*TRANSPORT, json.JSONDecodeError):
             # socket.timeout explicitly: it is only an ALIAS of TimeoutError
             # from Python 3.10, and CLAUDE.md and README.md both pin this
             # project at 3.9+. Without it the retry silently skips the
@@ -172,8 +172,8 @@ Three things this deliberately does not do:
   retry is for transport failures — the measured one is an SSL EOF — and for
   the statuses in `RETRY_STATUS` (429, 502, 503, 504), which mean "try again
   shortly" rather than "no" (LOTTO-0126).
-- **`json.JSONDecodeError` is not retried.** A truncated body is a different
-  failure and gets a different fix if it ever appears.
+- **An answer that parses but is not a JSON object is not retried.** It raises.
+  A truncated body is retried: it fails to parse, as a dropped connection does.
 
 New module-level imports in `results.py`: `socket`, `time`, `urllib.error`.
 
@@ -239,7 +239,7 @@ serves either the `/status` JSON or the rendered page from the same values, so
 the two new keys are gathered once, above the branch:
 
 ```python
-model, building, built, stale, error, found = state.get()   # 6-tuple now
+model, building, built, stale, error, found, restored = state.get()
 requests = results.requests_made
 if path == "/status":
     body = json.dumps({"building": building, "built": built, "stale": stale,
@@ -264,7 +264,7 @@ also what keeps it out of any serialised model a fixture might carry.
 Four things follow, and the last two are the ones an implementer would otherwise
 get wrong:
 
-- **`State.get()` returns a six-tuple**, ending in `found`. It is the only
+- **`State.get()` returns a seven-tuple**, ending in `found, restored`. It is the only
   locked accessor, so anything reading `state.found` directly would be reading
   outside the lock §4.3 promises. Changing an unpack arity is a silent
   `ValueError` at every other call site, so the count matters and is stated
@@ -282,7 +282,7 @@ get wrong:
   LOTTO-0013's INV-19 forbids Qt, not stdlib.
 - **The counter is reset in `refresh()` itself, between `state.begin()` and
   starting the thread** — not inside `work()`, which is the obvious home beside
-  the three memo clears and is wrong. `begin()` sets `building` true and
+  the memo clears and is wrong. `begin()` sets `building` true and
   `refresh()` returns before `work()` has run, so a reset inside `work()` leaves
   a window in which `/status` reports `building: true` beside the *previous*
   build's total — a wire value describing a build that is not the one it is
@@ -293,7 +293,7 @@ get wrong:
   built`, so the progress span is only ever rendered during the *first* build
   of a process, which has no predecessor total to show — that branch, or the
   notice over an earlier run's figures (LOTTO-0002 INV-137). A second build's page
-  has no span. Resetting before the thread starts closes it. The three
+  has no span. Resetting before the thread starts closes it. The
   memo clears stay where they are, on the worker thread — they satisfy
   LOTTO-0002 §4.2's "cleared before the build" either way, and moving them is a
   change this item does not need.
@@ -336,8 +336,8 @@ def _compare(previous, current):
             "new_cents": sum(w["amount_cents"] for w in fresh)}
 ```
 
-`State.finish(model)` sets `self.found = _compare(self.model, model)` **before**
-rebinding `self.model`. `State.fail()` sets `self.found = None`: a build that
+`State.finish(model)` sets `self.found` from `_compare(self.model, model)`
+**before** rebinding `self.model`, passing `None` for a restored model (§3). `State.fail()` sets `self.found = None`: a build that
 raised completed no comparison, and a summary left over from an earlier refresh
 would outlive the build it describes. `State.begin()` leaves `found` alone, so
 one `/status` response can carry a `requests` figure for the build *in flight*
@@ -557,6 +557,8 @@ here, not per-spec.
   (LOTTO-0132); `tools/record_results.py` makes the recording.
   *Test:* `tools/verify_page.py::replay_answers_from_recording`; breaks
   `replay_goes_live`, `replay_gap_reads_empty` and `replay_ignores_change`.
+  `live()` cannot reach past a per-build memo, so a caller clears those first,
+  as `tools/verify_pools.py::_forget_answers()` does.
   *Breaks when:* a replayed run still asks the site, so the gate waits on it
   again; a gap raises the error a down or empty source raises, which callers
   catch and score as unchecked; or a recording made against an older dump keeps
@@ -727,7 +729,7 @@ begun (LOTTO-0002 §4.2).
 - A progress figure on the refresh-in-flight page (as opposed to the opening
   build's page) — §3; no follow-up filed, it is a deliberate limit rather than
   a gap.
-- Retrying 5xx answers, and any change to `_post()`'s 20 s per-attempt timeout
+- Retrying any other HTTP status than `RETRY_STATUS`, and any change to `_post()`'s 20 s per-attempt timeout
   — LOTTO-0012 names the transport failure it was filed for and this stays
   inside that.
 

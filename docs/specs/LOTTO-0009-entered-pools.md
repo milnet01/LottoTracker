@@ -689,7 +689,8 @@ in the dump names `Lotto Plus 1`, so that pool is fetched by nothing today and
 this fix adds 226 entries in it. It costs **two** extra
 `issueWinPoolInfoPageQuery` calls, not one: `results.py::draws()` was not
 memoised when this was measured, and both `history.all_draws()` and
-`check.paying_combinations()` call it for the pool. Add one
+`check.paying_combinations()` called it for the pool (LOTTO-0001 §10 has
+today's count). Add one
 `getIssueDrawResultDetail` to establish that pool's paying set. Beyond that, the
 added cost is one `getIssueDrawResultDetail` per distinct draw a *new* win
 lands on.
