@@ -6,6 +6,8 @@ lotto_sms_raw.txt
 # The wins accepted on the page (LOTTO-0104) name real tickets. The `*` covers
 # the temporary file a crash mid-write leaves beside it.
 accepted.json*
+# The last page's figures (LOTTO-0156): every ticket, by reference.
+last_model.json*
 
 # Regenerable: scraped HTML pages and the parsed archive built from them.
 # `python3 backfill.py` rebuilds both. Large, and not ours to redistribute.

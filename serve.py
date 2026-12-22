@@ -24,6 +24,7 @@ import os
 import secrets
 import sys
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, Mapping
 
@@ -563,6 +564,7 @@ def _entries_and_spend(
     return entries, drawn, spend
 
 
+@results.kept_tables()
 def build_model() -> Record:
     """Everything the page renders, computed here so page.py stays pure.
 
@@ -824,6 +826,55 @@ def _compare(previous: Record | None, current: Record) -> dict[str, int] | None:
     }
 
 
+# The kept file's shape number. Raise it when a model an older version kept would
+# read wrongly on today's page; one the page cannot draw is dropped anyway.
+KEPT_VERSION = 1
+
+
+def read_kept_model(path: str) -> tuple[Record, str] | None:
+    """-> (model, built) from an earlier run, or None when there is none usable
+    (LOTTO-0002 INV-137). A damaged file reads as none: the build replaces it."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(data, dict) or data.get("version") != KEPT_VERSION
+            or not isinstance(data.get("model"), dict)
+            or not isinstance(data.get("built"), str)):
+        return None
+    return data["model"], data["built"]
+
+
+def keep_model(path: str, model: Record, built: str) -> None:
+    """Write the model for the next run, or remove the file for one with no
+    ticket in it: figures from a dump that is gone must not come back.
+
+    Never raises: a build that worked is not failed by a full disk.
+    """
+    try:
+        if "entries" not in model:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        # Not the settings: a switch moved after the build would show its old
+        # state. do_GET reads them fresh when the model has none.
+        kept = {k: v for k, v in model.items() if k != "settings"}
+        paths.write_atomic(path, json.dumps(
+            {"version": KEPT_VERSION, "built": built, "model": kept}))
+    except (OSError, TypeError, ValueError) as exc:
+        print(f"could not keep the results: {type(exc).__name__}", file=sys.stderr)
+
+
+def failure_cause(exc: BaseException) -> str:
+    """What stopped a build, for page.py to say in words (INV-139)."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return "refused"
+    if isinstance(exc, json.JSONDecodeError):
+        return "unreadable"
+    return "unreachable" if isinstance(exc, results.TRANSPORT) else "other"
+
+
 class State:
     """The one mutable thing in the server. All access under one lock."""
 
@@ -838,6 +889,28 @@ class State:
         # What the last COMPLETED build found that its predecessor did not, or
         # None when there was nothing to compare against (LOTTO-0019 INV-29).
         self.found: dict[str, int] | None = None
+        # True while `model` is an earlier run's, read from disk (INV-137).
+        self.restored = False
+        self._keep_at: str | None = None
+
+    def restore(self, path: str) -> None:
+        """Show the last run's model until a build lands, and keep each good
+        one at `path` from now on. Not done by make_server(), so a test's
+        server never touches the real file."""
+        kept = read_kept_model(path)
+        with self._lock:
+            self._keep_at = path
+            if kept and self.model is None:
+                self.model, self.built = kept
+                self.restored = True
+
+    def drop_restored(self) -> None:
+        """Forget a restored model the page cannot draw. Does nothing once a
+        build, or another request, has already replaced or dropped it."""
+        with self._lock:
+            if self.restored:
+                self.model = self.built = None
+                self.restored = False
 
     def get(self) -> tuple[Any, ...]:
         with self._lock:
@@ -848,6 +921,7 @@ class State:
                 self.stale,
                 self.error,
                 self.found,
+                self.restored,
             )
 
     def begin(self) -> bool:
@@ -860,11 +934,17 @@ class State:
             return True
 
     def finish(self, model: Record) -> None:
+        built = clock.now().isoformat(timespec="seconds")
+        if self._keep_at:
+            # Outside the lock, which every request takes: this waits on the disk.
+            keep_model(self._keep_at, model, built)
         with self._lock:
             # BEFORE rebinding self.model - the diff is against the outgoing one.
-            self.found = _compare(self.model, model)
+            # A restored model is no baseline (LOTTO-0019 §3).
+            self.found = _compare(None if self.restored else self.model, model)
             self.model = model
-            self.built = clock.now().isoformat(timespec="seconds")
+            self.restored = False
+            self.built = built
             self.stale = False
             self.error = None
             self.building = False
@@ -874,7 +954,8 @@ class State:
         with self._lock:
             # model UNTOUCHED - that is what INV-18 rests on.
             self.stale = True
-            self.error = {"what": str(exc), "pools": list(pools)}
+            self.error = {"what": str(exc), "pools": list(pools),
+                          "cause": failure_cause(exc)}
             # A build that raised completed no comparison. Leaving an earlier
             # refresh's summary here would outlive the build it describes.
             self.found = None
@@ -957,7 +1038,9 @@ _settings_lock = threading.Lock()
 
 
 def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
-                token_on_every_route: bool = False) -> tuple[ThreadingHTTPServer, State]:
+                token_on_every_route: bool = False,
+                battery_saver: Callable[[], bool] = lambda: False,
+                ) -> tuple[ThreadingHTTPServer, State]:
     """Build the server. The seam is the BUILDER, not the model: handing this a
     finished model would leave POST /refresh nothing to invoke.
 
@@ -966,7 +1049,10 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
     the GETs need the token too, in the header or the `lotto_token` cookie the
     app's own page view sets. Only android_entry.start_server() passes True;
     the desktop default leaves GET open (INV-123). A POST still needs the
-    header: the cookie alone never satisfies one."""
+    header: the cookie alone never satisfies one.
+
+    `battery_saver` answers whether the phone's Battery Saver is on (INV-139).
+    It is asked only for a page showing a failed connection."""
     state = State()
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
@@ -1157,7 +1243,7 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
             if token_on_every_route and not self._get_token_ok():
                 self._send(403)
                 return
-            model, building, built, stale, error, found = state.get()
+            model, building, built, stale, error, found, restored = state.get()
             requests = results.requests_made
             if path == "/status":
                 body = json.dumps(
@@ -1173,47 +1259,59 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                 ).encode()
                 self._send(200, body, "application/json")
                 return
-            view = dict(model or {})
-            view.update(
-                {
-                    "built": built,
-                    "stale": stale,
-                    "error": error,
-                    "building": building,
-                    # The HTML view too, not just /status: the opening-build page
-                    # renders when model is None, so a key living only in the
-                    # model could never reach it. `found` deliberately does NOT
-                    # join it - nothing in page.py renders it (§4.2).
-                    "requests": requests,
-                    "sms_quiet": sms_quiet_view(model or {}, clock.today()),
-                    "running": running_view(model or {}, clock.today()),
-                    "icon": APP_ICON,
-                    "font": APP_FONT,
-                    # Which wording the page uses (LOTTO-0106 §4.5). Here, not in
-                    # the model, so the states with no model carry it too.
-                    "platform": "android" if paths.ANDROID else "desktop",
-                    # The phone's refresh choices and labels, so page.py
-                    # imports nothing of supervise's.
-                    "wifi_choices": list(WIFI_REFRESH.items()),
-                }
-            )
-            if model is None and not error and not building:
-                view["no_build"] = True
-            # `view = dict(model or {})` carries no settings when there is no
-            # model, which is every empty-page state except no_dump (which
-            # builds its own). Without this both switches render UNCHECKED
-            # whatever is actually stored - a page reporting a state that is
-            # not the state, on the one page whose entire job is not doing
-            # that. Read only when absent; a built model already carries it.
-            if "settings" not in view:
-                view["settings"] = _settings_snapshot()
-            # LOTTO-0104 §4.4: a copy of each win, flagged from the store.
-            # INV-135: deadlines judged now, before the store flags them.
-            view["wins"], view["accepted_unreadable"] = accepted_view(
-                current_wins(view.get("wins") or [], clock.today()))
             try:
+                view = dict(model or {})
+                view.update(
+                    {
+                        "built": built,
+                        "stale": stale,
+                        "error": error,
+                        "building": building,
+                        "restored": restored,
+                        "battery_saver": bool(error and error["cause"] == "unreachable"
+                                              and battery_saver()),
+                        # The HTML view too, not just /status: the opening-build page
+                        # renders when model is None, so a key living only in the
+                        # model could never reach it. `found` deliberately does NOT
+                        # join it - nothing in page.py renders it (§4.2).
+                        "requests": requests,
+                        # Not over a restored model: the messages just imported
+                        # are not in it, so "no SMS lately" could be false.
+                        "sms_quiet": None if restored
+                        else sms_quiet_view(model or {}, clock.today()),
+                        "running": running_view(model or {}, clock.today()),
+                        "icon": APP_ICON,
+                        "font": APP_FONT,
+                        # Which wording the page uses (LOTTO-0106 §4.5). Here, not in
+                        # the model, so the states with no model carry it too.
+                        "platform": "android" if paths.ANDROID else "desktop",
+                        # The phone's refresh choices and labels, so page.py
+                        # imports nothing of supervise's.
+                        "wifi_choices": list(WIFI_REFRESH.items()),
+                    }
+                )
+                if model is None and not error and not building:
+                    view["no_build"] = True
+                # `view = dict(model or {})` carries no settings when there is no
+                # model, which is every empty-page state except no_dump (which
+                # builds its own). Without this both switches render UNCHECKED
+                # whatever is actually stored - a page reporting a state that is
+                # not the state, on the one page whose entire job is not doing
+                # that. Read only when absent; a built model already carries it.
+                if "settings" not in view:
+                    view["settings"] = _settings_snapshot()
+                # LOTTO-0104 §4.4: a copy of each win, flagged from the store.
+                # INV-135: deadlines judged now, before the store flags them.
+                view["wins"], view["accepted_unreadable"] = accepted_view(
+                    current_wins(view.get("wins") or [], clock.today()))
                 body = page.render(view, token).encode()
             except Exception as exc:  # noqa: BLE001
+                # An earlier version's kept model may lack what this page
+                # reads: drop it and answer as a first run would (INV-137).
+                if restored:
+                    state.drop_restored()
+                    self.do_GET()
+                    return
                 # do_POST guards its one raising call and this had none, so a
                 # renderer failure reached ThreadingHTTPServer.handle_error and
                 # the client got a reset connection rather than a response. The
@@ -1352,6 +1450,7 @@ def main() -> None:
     # Bind before the first build, not after: the server answers immediately
     # with a "building" page rather than leaving the browser to time out.
     if not no_build:
+        state.restore(paths.MODEL)  # the last figures, while the build runs
         refresh(state, build_model)
     print(f"serving http://127.0.0.1:{port}")
     try:

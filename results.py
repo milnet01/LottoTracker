@@ -8,6 +8,7 @@ They need no login and no API key. Money values are in cents.
 """
 
 import contextlib
+import datetime
 import hashlib
 import http.client
 import json
@@ -17,6 +18,9 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+
+import clock
+import paths
 
 API = "https://www.nationallottery.co.za/api"
 HEADERS = {
@@ -36,6 +40,11 @@ BACKOFF = 1.0   # seconds; doubled per retry, so 1 s then 2 s
 # a gateway or server briefly down. Retried like a transport failure (INV-27);
 # every other HTTPError is a real answer and raises at once.
 RETRY_STATUS = frozenset({429, 502, 503, 504})
+# The connection failed, as opposed to the server answering with an error.
+# HTTPError is a URLError, so test for it first. socket.timeout explicitly: it
+# is only an ALIAS of TimeoutError from Python 3.10, and this project pins 3.9+.
+TRANSPORT = (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
+             ConnectionError, socket.timeout, TimeoutError)
 
 # Every HTTP attempt this module makes, for GET /status to read out
 # (LOTTO-0019 §4.2, INV-28). Reset by serve.py::refresh() - SYNCHRONOUSLY,
@@ -199,14 +208,8 @@ def _post_live(path, body):
             if exc.code not in RETRY_STATUS or attempt == ATTEMPTS - 1:
                 raise          # the ORIGINAL error, unwrapped
             time.sleep(BACKOFF * 2**attempt)
-        except (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
-                ConnectionError, json.JSONDecodeError,
-                socket.timeout, TimeoutError):
-            # socket.timeout explicitly: it is only an ALIAS of TimeoutError
-            # from Python 3.10, and this project pins 3.9+. Without it the
-            # retry silently skips the commonest slow-network case.
-            #
-            # The rest were added 2026-09-01 because the retry did not cover
+        except (*TRANSPORT, json.JSONDecodeError):
+            # More than URLError since 2026-09-01, because the retry did not cover
             # the failure the docstring above names. urllib wraps a HANDSHAKE
             # error into URLError; nothing wraps one raised while the BODY is
             # read - and json.load(r) sits inside this try. So SSLEOFError,
@@ -241,8 +244,56 @@ def draws(game, count=10, page=1):
 # Cleared by serve._clear_memos() before and after each build.
 _divisions_cache = {}
 
+# Prize tables kept on disk between builds (LOTTO-0156, LOTTO-0002 INV-138),
+# one file each beside backfill's payout pages. Only a settled draw's: a table
+# read on draw night may hold prizes not yet final.
+CACHE = paths.CACHE
+SETTLED_DAYS = 7
+_kept_depth = 0
 
-def divisions(game, issue, win_pool_id, plus_flag):
+
+@contextlib.contextmanager
+def kept_tables():
+    """Remember settled draws' prize tables on disk inside this block.
+
+    serve.build_model() opens it. Nothing else does, so the verifiers go on
+    asking the site, or their recording, for every table.
+    """
+    global _kept_depth
+    _kept_depth += 1
+    try:
+        yield
+    finally:
+        _kept_depth -= 1
+
+
+def _kept_path(key, date):
+    """The file this table is kept in, or None where it must be asked for."""
+    if not _kept_depth or date is None:
+        return None
+    age = (clock.today() - datetime.date.fromisoformat(date)).days
+    if age < SETTLED_DAYS:
+        return None
+    return os.path.join(CACHE, "divisions-" + "-".join(map(str, key)) + ".json")
+
+
+def _whole_table(table):
+    """True for a non-empty division list whose every row can be priced."""
+    return (isinstance(table, list) and bool(table)
+            and all(isinstance(row, dict) and isinstance(row.get("matches"), str)
+                    and isinstance(row.get("winAmount"), int) for row in table))
+
+
+def _read_kept(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            table = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return table if _whole_table(table) else None
+
+
+def divisions(game, issue, win_pool_id, plus_flag, date=None):
     """Prize breakdown for one draw: which division paid what, to how many.
 
     Every argument is required. The defaults were 100 and 0, which name the
@@ -252,19 +303,37 @@ def divisions(game, issue, win_pool_id, plus_flag):
     Memoised: scoring asks for the same draw once per winning line, and a
     ticket running 10 draws across 7 Multiplay lines would otherwise issue
     70 identical POSTs to a free public endpoint.
+
+    `date` is the draw's, "YYYY-MM-DD". Give it to let kept_tables() answer
+    from disk; leave it out where the answer must be today's.
     """
     key = (game, issue, win_pool_id, plus_flag)
     if key not in _divisions_cache:
-        _divisions_cache[key] = _post(
-            "/engine/draw/getIssueDrawResultDetail",
-            {
-                "gameId": GAMES[game],
-                "wagerIssue": issue,
-                "winPoolId": win_pool_id,
-                "plusFlag": plus_flag,
-            },
-        )["winNotice"]["winLevels"]
+        kept = _kept_path(key, date)
+        table = _read_kept(kept) if kept else None
+        if table is None:
+            table = _ask_divisions(game, issue, win_pool_id, plus_flag)
+            if kept and _whole_table(table):
+                try:
+                    paths.write_atomic(kept, json.dumps(table))
+                except OSError:
+                    pass  # not kept, so the next build asks again
+        _divisions_cache[key] = table
     return _divisions_cache[key]
+
+
+def _ask_divisions(game, issue, win_pool_id, plus_flag):
+    return _post(
+        "/engine/draw/getIssueDrawResultDetail",
+        {
+            "gameId": GAMES[game],
+            # Not "wagerIssue", the name the draw list uses: the site ignores
+            # that here and answers with its newest draw's table (INV-141).
+            "issue": issue,
+            "winPoolId": win_pool_id,
+            "plusFlag": plus_flag,
+        },
+    )["winNotice"]["winLevels"]
 
 
 if __name__ == "__main__":

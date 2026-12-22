@@ -232,7 +232,14 @@ happen in `serve.py`'s builder, not in the renderer.
   "font":     str | None,                    # the typeface as a data: address (INV-96)
   "built":    "2026-08-02T14:31:07" | None, # last SUCCESSFUL build (§4.2)
   "stale":    False,                        # last refresh attempt raised
-  "error":    None | {"what": str, "pools": [str]}, # §6's results-unavailable
+  "error":    None | {"what": str, "pools": [str], "cause": str},
+                                            # §6's results-unavailable. cause:
+                                            # "unreachable", "refused",
+                                            # "unreadable" or "other"
+  "restored": False,                        # the model is an earlier run's,
+                                            # read from disk (INV-137)
+  "battery_saver": False,                   # the phone's Battery Saver is on and
+                                            # error's cause is "unreachable" (INV-139)
   "building": False,                        # a build is running RIGHT NOW
   "no_build": True,                         # present ONLY when there is no
                                             # model, no error and no build in
@@ -437,12 +444,15 @@ URL, LOTTO-0014 INV-21), sorting it under the same rule (INV-85), copying each
 heading onto its cells for a narrow window's cards (INV-86), switching tabs
 and keeping the open one across a reload (INV-89), applying a colour theme (INV-63), remembering which sections are
 folded (INV-115), and **polling `GET /status` every 2 s while `building`
-is true, or after a `POST /refresh`, reloading when `built` changes**. **The poll also
+is true, or after a `POST /refresh`, reloading when `built` changes**. A request
+that hangs is given up after ten seconds and asked again, and a page that comes
+back on screen while it was waiting asks at once (INV-140). **The poll also
 terminates on failure**: a refresh that raises leaves `built` unchanged and
 `building` false, so a poll watching only `built` waits for a change that never
 comes and the user is never told the fetch failed. When the poll sees
 `building: false` with `built` unchanged and `stale: true`, it stops and shows
-the stale notice INV-18 requires the page to carry. Without the poll the
+the stale notice INV-18 requires the page to carry, by reloading: the server's
+notice says why the check failed. Without the poll the
 opening *building* page never leaves that state. (The route has a second
 consumer since LOTTO-0018: the tray waits on `building`, then reads `stale`,
 for the same reason the poll above does not watch `built` alone —
@@ -582,6 +592,27 @@ holds payout pages, an unpublished one included (LOTTO-0001 INV-90).
 `serve.py::_clear_memos()` empties every one, before the build and again after
 it, ahead of `finish()` or `fail()`, so no memo is held between builds and
 none is cleared inside the next one.
+
+**Two things outlive a build on disk, and neither is a memo** (LOTTO-0156).
+A phone's builds are cut off often, and a new process used to know nothing.
+
+- **The last good model**, `paths.MODEL`. `State.restore(path)` reads it before
+  the opening build and turns on keeping: from then on `finish()` writes each
+  model that holds tickets, with its `built` time, and removes the file when a
+  build finds no ticket. `serve.main()` and `android_entry.start_server()` call
+  it; `make_server()` does not, so a test never writes the real file, and
+  `LOTTO_NO_BUILD` skips it. `settings` is left out, since a switch may have
+  moved since. A file that cannot be read, or that the page cannot draw, is
+  ignored: the page then behaves as on a first run. `found` is not computed
+  against a restored model (LOTTO-0019 §3), and the phone-gone-quiet notice is
+  held back over one, since it may lack messages the dump now holds.
+- **The prize tables of settled draws**, one file each in `paths.CACHE`, beside
+  the archive's payout pages. `results.divisions()` reads and writes them only
+  inside `results.kept_tables()`, which `build_model()` opens, and only when
+  its caller gives the draw's date and that is `results.SETTLED_DAYS` or more
+  ago. `check.paying_combinations()` gives no date, so the set of divisions
+  that pay is asked for on every build. The verifiers open nothing, so they
+  ask the site or their recording as before.
 
 **Bind the port before the first build, not after** — the pattern the user's
 own `Ants_Projects_Hub_Website/serve.mjs` already uses ("Listen before
@@ -1054,7 +1085,8 @@ This document holds **INV-15 to INV-18** — the honesty rules on the data the
 page renders — **INV-48**, added 2026-08-20 with LOTTO-0035 and the same kind
 of rule one column further right, **INV-62 and INV-63**, added 2026-09-06
 with LOTTO-0076, **INV-68 and INV-70**, added 2026-10-15 with LOTTO-0007 (d)
-and LOTTO-0011, **INV-78**, added 2026-10-30 with LOTTO-0082, and **INV-24**,
+and LOTTO-0011, **INV-78**, added 2026-10-30 with LOTTO-0082, **INV-137 to
+INV-140**, added 2026-12-22 with LOTTO-0156, and **INV-24**,
 which is an honesty rule
 about the port the process binds rather than about the data, and lives here
 because §4.1's environment table and §6's failure mode are both this
@@ -1184,7 +1216,8 @@ them unqualified.
 
 - **INV-17** — A refresh empties **every** memo §4.2 names before rebuilding,
   which is what makes it re-fetch rather than redraw, and again after the build,
-  so none is held between builds.
+  so none is held between builds. The files §4.2 keeps are not memos: INV-137
+  and INV-138 say what they may hold.
   *Test:* `tools/verify_page.py`, case `refresh_refetches` — puts a sentinel
   entry in each memo `build_memos()` lists, runs a refresh with a stub builder
   that **records whether all were empty at the moment it was called** and then
@@ -1213,7 +1246,8 @@ them unqualified.
   money rather than stale money.
 
 - **INV-18** — A failed refresh leaves the previous model serving and says so;
-  it never serves an empty or zeroed page.
+  it never serves an empty or zeroed page. After a restart the previous model
+  is the one kept on disk (INV-137).
   *Test:* `tools/verify_page.py`, case `failed_refresh_keeps_model` — serves a
   fixture model, refreshes with a **stub builder that raises**, and asserts the
   original wins still render, that the page itself says the figures are from an
@@ -1528,6 +1562,40 @@ them unqualified.
   Break `deadline_frozen_at_build`.
   *Breaks when:* `serve.current_wins()` is dropped from `do_GET` or `_accept`.
 
+- **INV-137** — The last good model survives a restart, and is never shown as
+  new: the page names the date it was checked and says a newer check is
+  running, or that the last one failed.
+  *Test:* `tools/verify_page.py`, case `last_model_survives_restart` — one
+  `State` builds and keeps a model; a second restores it, serves it dated while
+  its opening build is held, still serves it when that build fails, and reports
+  `found` as null when one succeeds. A build with no ticket removes the file,
+  and a damaged file, or one the page cannot draw, reads as a first run. Breaks
+  `model_not_kept`, `restored_reads_as_new` and `undrawable_model_kept`.
+  *Breaks when:* `finish()` stops writing, or the notice loses its date.
+
+- **INV-138** — Only a settled draw's prize table is remembered between builds:
+  a draw under `results.SETTLED_DAYS` old, a caller that gives no date, and an
+  empty or incomplete table are all asked for again.
+  *Test:* `tools/verify_page.py`, case `only_settled_tables_kept` — counts
+  requests through a stubbed transport on each side of the limit. Breaks
+  `recent_table_kept` and `empty_table_kept`.
+  *Breaks when:* the date test is dropped, so a table read before its prizes
+  were final is priced from for ever.
+
+- **INV-139** — A failed check says in plain words what stopped it, never
+  Python's text for a network failure, and names Battery Saver when that is on
+  and the site could not be reached.
+  *Test:* `tools/verify_page.py`, case `failure_said_in_words`. Breaks
+  `raw_network_error` and `battery_saver_unnamed`.
+  *Breaks when:* the page prints `error["what"]` for every cause.
+
+- **INV-140** — A hung `/status` request never ends the poll: each has a time
+  limit and a timeout asks again, a newer `poll()` replaces an older one, and a
+  page returning to the screen while waiting asks at once.
+  *Test:* `tools/verify_page.py`, case `status_poll_survives_a_hang`, which reads
+  the script; **nothing** runs it. Break `poll_without_timeout`.
+  *Breaks when:* the timeout or the `visibilitychange` listener is dropped.
+
 ## 6. Failure modes
 
 - **The operator's API is unreachable.** Four of seven build attempts on
@@ -1544,8 +1612,9 @@ them unqualified.
   how often this happens.
   - **On refresh:** INV-18 — the previous model keeps serving and is flagged
     stale.
-  - **On the *first* build, there is no previous model to keep.** The page
-    renders a **"results unavailable"** state naming the error and the pools it
+  - **On the *first* build, with no model kept on disk (INV-137), there is no
+    previous model to keep.** The page
+    renders a **"results unavailable"** state naming what went wrong and the pools it
     could not reach. It says explicitly that no ticket could be checked, and it
     does **not** render a ticket table, a zero total, or an empty wins list —
     all three read as "you have won nothing", which is this project's cardinal
@@ -1659,6 +1728,10 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `refresh_refetches` | INV-17 |
 | `failed_refresh_keeps_model` | INV-18 |
 | `first_failure_offers_refresh` | §6, a failed first build |
+| `last_model_survives_restart` | INV-137 |
+| `only_settled_tables_kept` | INV-138 |
+| `failure_said_in_words` | INV-139 |
+| `status_poll_survives_a_hang` | INV-140 |
 | `empty_dump_names_why` | §6, a dump with no ticket |
 | `port_from_environment` | INV-24 |
 | `deadline_only_when_unpaid` | INV-70 |
@@ -1833,6 +1906,10 @@ LOTTO-0014 §8.)
 | INV-17 refresh re-fetches | `tools/verify_page.py::refresh_refetches` |
 | INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` — red-tested by `--break clear_model_on_failure` and `--break stale_says_nothing_checked` |
 | INV-135 deadlines judged on the day served | `tools/verify_page.py::deadline_judged_when_served` — red-tested by `--break deadline_frozen_at_build` |
+| INV-137 the last good model survives a restart, dated | `tools/verify_page.py::last_model_survives_restart` — red-tested by three breaks |
+| INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept` and `--break empty_table_kept` |
+| INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error` and `--break battery_saver_unnamed`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
+| INV-140 a hung request never ends the poll | `tools/verify_page.py::status_poll_survives_a_hang` — red-tested by `--break poll_without_timeout`. It reads the script; **nothing** runs it in a browser |
 | INV-96 only a woff2 `data:` address reaches the stylesheet; `draws_remaining` escaped | `tools/verify_page.py::page_values_escaped` — red-tested by `--break font_unchecked` |
 | §4.5 a missing draw or claim date said in words, never `None` or `9999` | `tools/verify_page.py::missing_dates_in_words` — red-tested by `--break missing_date_as_none` |
 | §6 the `/status` poll stops on any answer but 200 | `tools/verify_page.py::status_poll_stops_on_error` — red-tested by `--break poll_rearms_on_error`. It reads the script; **nothing** runs it in a browser |
@@ -1991,6 +2068,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0156-impl | 2026-12-22 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0156: the last good model and settled draws' prize tables are kept on disk (INV-137, INV-138), a failure is said in words (INV-139), and the poll survives a hung request (INV-140). INV-17 and INV-18 say how they meet the kept files. |
 | 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.7 names the phone's third setting, `wifi_refresh`; §10 says the HTML is rendered per request, not held. |
 | 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §4.2 names the memos LOTTO-0133 added, and `refresh()` clears every memo before the build and again after it. INV-17 covers all of them; breaks `feed_kept` and `memos_held_after` added. |
 | 0129-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0129, from review-tests 2026-11-28: INV-16's test clause and §11 say `spend_over_checkable` holds the rendering half only, and the derivation is checked by nothing; INV-24's third child is probed while it lives, after a stand-in child that bound the port and exited passed the old probe. |

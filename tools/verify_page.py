@@ -3252,8 +3252,8 @@ def tabs_never_hide_a_warning():
          and 'sessionStorage.setItem("lotto-tab",tab.id)' in html,
          "the open tab is not kept in exactly one sessionStorage key")
     need("if(t.id===kept)" in html, "a stored tab id is used without checking it names a tab")
-    need('id="top-msg"' in html and 'note("That refresh failed' in html,
-         "a failed refresh is reported inside a hidden tab")
+    need('id="top-msg"' in html and "if(s.stale){location.reload();return}" in html,
+         "a failed refresh does not bring back the notice above the tabs")
     for state in ({"building": True, "built": None, "requests": 0},
                   {"no_dump": True}, {"no_tickets": True}, {"no_build": True}):
         need('class="tab"' not in render_pure(state),
@@ -4111,6 +4111,13 @@ def android_return_rule():
         got = rule(written, metered, choice, now - ago, now)
         need(got is want, f"written={written} metered={metered} {choice} "
              f"{ago}s ago: rebuild={got}, want {want}")
+    # LOTTO-0156: a failed build is retried on the next return, whatever the
+    # interval, but never against "mobile data" or "off".
+    for metered, choice, want in ((False, "weekly", True), (True, "weekly", False),
+                                  (False, "off", False)):
+        got = android_entry.should_rebuild(0, metered, choice, now - 60, now,
+                                           failed=not broken("failure_not_retried"))
+        need(got is want, f"after a failure, metered={metered} {choice}: rebuild={got}")
     # On Wi-Fi the default must be "every return", the user's choice.
     import supervise
     need(supervise.WIFI_REFRESH_DEFAULT == "always", "the Wi-Fi default is not 'always'")
@@ -4384,6 +4391,212 @@ def status_poll_stops_on_error():
     need("return" in js[stop:js.find("JSON.parse")], "the non-200 branch does not return")
 
 
+def _held(state, builder):
+    """Start a build that waits; -> the function that lets it finish."""
+    gate = threading.Event()
+
+    def held():
+        gate.wait(10)
+        return builder()
+
+    need(serve.refresh(state, held), "the held build was declined")
+
+    def release():
+        gate.set()
+        need(state.wait_idle(5), "the held build did not finish")
+    return release
+
+
+def last_model_survives_restart():
+    """INV-137 — the last good model is kept on disk and shown after a restart,
+    dated and never as new; a build with no ticket removes it, and a file that
+    cannot be read or drawn reads as a first run."""
+    home = temp_home()
+    kept = os.path.join(home, "last_model.json")
+    if broken("model_not_kept"):
+        serve.keep_model = lambda path, model, built: None
+    if broken("undrawable_model_kept"):
+        real_get = serve.State.get
+
+        def not_said_restored(self):
+            got = real_get(self)
+            drawable = isinstance((got[0] or {}).get("entries"), list)
+            return (*got[:6], got[6] and drawable)
+        serve.State.get = not_said_restored
+
+    first = serve.State()
+    first.restore(kept)
+    need(first.model is None, "a first run restored something from no file")
+    need(serve.refresh(first, Stub()) and first.wait_idle(5), "build 1 did not finish")
+    need(os.path.exists(kept), "a good build kept nothing on disk")
+    need("settings" not in json.load(open(kept, encoding="utf-8"))["model"],
+         "the kept model holds the settings, which may have moved since")
+
+    def restarted():
+        srv, state, port, _t = serve_on(Stub())
+        state.restore(kept)
+        if broken("restored_reads_as_new"):
+            state.restored = False
+
+        def shown():
+            st, _h, body = req(port, "GET", "/", host=f"127.0.0.1:{port}")
+            need(st == 200, f"GET / answered {st}")
+            return re.sub(r"<script>.*?</script>", "", body.decode(), flags=re.S)
+        return srv, state, shown
+
+    dated = "from an earlier fetch, on " + page._checked_at(first.built)
+    srv, state, shown = restarted()
+    try:
+        release = _held(state, Stub(raises=True))
+        html = shown()
+        need("R50.00" in html, "the kept figures are not shown while the build runs")
+        need(dated in html, "the kept figures do not say when they were checked")
+        need("checking for newer results now" in html, "the page does not say a check is running")
+        release()
+        html = shown()
+        need("R50.00" in html and dated in html, "a failed opening build lost the kept figures")
+        need("The last refresh failed" in html, "the page does not say the check failed")
+        need("Newer draws and tickets are not included" in html,
+             "the page does not say what the kept figures lack")
+        need(os.path.exists(kept), "a failed build removed the kept model")
+        need(serve.refresh(state, Stub()) and state.wait_idle(5), "the good build did not finish")
+        need("earlier fetch" not in shown(), "fresh figures still read as an earlier fetch")
+        need(serve.refresh(state, Stub({"no_dump": True})) and state.wait_idle(5),
+             "the empty build did not finish")
+        need(not os.path.exists(kept), "a build with no ticket left the old figures on disk")
+    finally:
+        srv.shutdown()
+
+    # The opening build after a restart has nothing to compare against.
+    serve.keep_model(kept, fixture_model(wins=[]), "2026-08-02T12:00:00")
+    again = serve.State()
+    again.restore(kept)
+    need(serve.refresh(again, Stub()) and again.wait_idle(5), "the build did not finish")
+    need(again.found is None, f"a restored model was used as a baseline: {again.found!r}")
+
+    def file_of(**model):
+        return json.dumps({"version": serve.KEPT_VERSION, "built": "2026-08-02T12:00:00",
+                           "model": model})
+
+    for label, text in (("damaged", '{"version": 1, "mo'),
+                        ("undrawable", file_of(entries=7, tickets=[])),
+                        ("wrongly shaped", file_of(entries=[], tickets=[], wins=["x"]))):
+        with open(kept, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        srv, state, shown = restarted()
+        try:
+            release = _held(state, Stub())
+            need("Checking your tickets" in shown(), f"a {label} file is not read as a first run")
+            release()
+        finally:
+            srv.shutdown()
+
+
+def only_settled_tables_kept():
+    """INV-138 — a prize table is answered from disk only for a settled draw
+    whose date was given, and an incomplete table is never kept."""
+    import results
+
+    home = temp_home()
+    real = results.CACHE, results._post, results.SETTLED_DAYS, results._whole_table
+    results.CACHE = os.path.join(home, "archive_cache")
+    asked = []
+    table = [{"matches": "MATCH 3", "winLevelName": "DIV 7", "winAmount": 5000}]
+    answer = {"winNotice": {"winLevels": table}}
+
+    def post(path, body):
+        asked.append(body)
+        return answer
+
+    results._post = post
+    if broken("recent_table_kept"):
+        results.SETTLED_DAYS = 0
+    if broken("empty_table_kept"):
+        results._whole_table = lambda t: isinstance(t, list)
+
+    def times_asked(issue, date, block=True):
+        """Requests made by two builds' worth of the same question."""
+        asked.clear()
+        for _build in range(2):
+            results._divisions_cache.clear()
+            with results.kept_tables() if block else contextlib.nullcontext():
+                got = results.divisions("lotto", issue, 100, 0, date)
+            need(got == answer["winNotice"]["winLevels"], f"draw {issue}: wrong table {got!r}")
+        return len(asked)
+
+    def ago(days):
+        return (clock.today() - datetime.timedelta(days=days)).isoformat()
+
+    settled = real[2]
+    try:
+        need(times_asked(1, ago(settled)) == 1, "a settled draw's table was asked for twice")
+        need(asked[0].get("issue") == 1, "the draw is not named by the field the site reads")
+        need(times_asked(2, ago(settled - 1)) == 2, "a recent draw's table was kept")
+        need(times_asked(3, None) == 2, "a table was kept with no date to judge it by")
+        need(times_asked(4, ago(settled), block=False) == 2,
+             "a table was kept outside kept_tables(), where the verifiers ask")
+        for n, bad in enumerate(([], [{"matches": "MATCH 3", "winAmount": None}])):
+            answer["winNotice"]["winLevels"] = bad
+            need(times_asked(5 + n, ago(settled)) == 2, f"an incomplete table was kept: {bad!r}")
+    finally:
+        results._divisions_cache.clear()
+        results.CACHE, results._post, results.SETTLED_DAYS, results._whole_table = real
+
+
+def failure_said_in_words():
+    """INV-139 — a failed check says what stopped it in plain words, and names
+    Battery Saver only when it is on and the site could not be reached."""
+    temp_home()
+    offline = urllib.error.URLError("[Errno -2] Name or service not known")
+    refused = urllib.error.HTTPError("http://x", 503, "Busy", http.client.HTTPMessage(), None)
+    if broken("raw_network_error"):
+        page._why_failed = lambda m: f"with an error ({m['error']['what']})"
+    if broken("battery_saver_unnamed"):
+        page._battery_saver_note = lambda m: ""
+
+    def shown(exc, saver, built):
+        srv, state, port, _t = serve_on(Stub(), battery_saver=lambda: saver)
+        try:
+            if built:
+                need(serve.refresh(state, Stub()) and state.wait_idle(5), "no opening build")
+
+            def fails():
+                raise exc
+            need(serve.refresh(state, fails) and state.wait_idle(5), "the build did not end")
+            body = req(port, "GET", "/", host=f"127.0.0.1:{port}")[2].decode()
+            return re.sub(r"<script>.*?</script>", "", body, flags=re.S)
+        finally:
+            srv.shutdown()
+
+    for built in (True, False):
+        html = shown(offline, True, built)
+        need("could not reach the results site" in html, "a lost connection is not said in words")
+        need("Errno" not in html and "urlopen" not in html, "Python's own error text is shown")
+        need("Battery Saver is on" in html, "Battery Saver is on and the page does not say so")
+        need("Battery Saver" not in shown(offline, False, built),
+             "the page names Battery Saver when it is off")
+        html = shown(refused, True, built)
+        need("answered with an error" in html, "a refusal is not told apart from no connection")
+        need("Battery Saver" not in html, "Battery Saver is blamed for the site's own refusal")
+        html = shown(json.JSONDecodeError("Expecting value", "", 0), False, built)
+        need("could not be read" in html and "Expecting" not in html,
+             "an unreadable answer is not said in words")
+        need("no recent draw" in shown(RuntimeError("no recent draw for lotto"), True, built),
+             "the project's own explanation was dropped")
+
+
+def status_poll_survives_a_hang():
+    """INV-140 — a hung /status request never ends the poll. Read, not run."""
+    js = page.JS
+    body = js.split("function poll(){", 1)[-1].split("x.send();", 1)[0]
+    need("x.timeout=" in body, "the progress request has no time limit")
+    need("x.ontimeout=again" in body, "a timed-out request does not ask again")
+    need("asked.abort()" in body and "clearTimeout(timer)" in body,
+         "a new poll does not replace the one before it")
+    need('addEventListener("visibilitychange"' in js,
+         "a page back on the screen does not ask at once")
+
+
 CASES = [
     ("host_allowlist", "INV-12", host_allowlist),
     ("token_required", "INV-13", token_required),
@@ -4454,6 +4667,10 @@ CASES = [
     ("page_values_escaped", "0124", page_values_escaped),
     ("missing_dates_in_words", "0125", missing_dates_in_words),
     ("status_poll_stops_on_error", "0125", status_poll_stops_on_error),
+    ("last_model_survives_restart", "INV-137", last_model_survives_restart),
+    ("only_settled_tables_kept", "INV-138", only_settled_tables_kept),
+    ("failure_said_in_words", "INV-139", failure_said_in_words),
+    ("status_poll_survives_a_hang", "INV-140", status_poll_survives_a_hang),
 ]
 
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
@@ -4577,6 +4794,15 @@ BREAKS = {
     "font_unchecked": "page_values_escaped",
     "missing_date_as_none": "missing_dates_in_words",
     "poll_rearms_on_error": "status_poll_stops_on_error",
+    "model_not_kept": "last_model_survives_restart",
+    "restored_reads_as_new": "last_model_survives_restart",
+    "undrawable_model_kept": "last_model_survives_restart",
+    "recent_table_kept": "only_settled_tables_kept",
+    "empty_table_kept": "only_settled_tables_kept",
+    "raw_network_error": "failure_said_in_words",
+    "battery_saver_unnamed": "failure_said_in_words",
+    "poll_without_timeout": "status_poll_survives_a_hang",
+    "failure_not_retried": "android_return_rule",
 }
 
 
@@ -4853,9 +5079,11 @@ def apply_render_breaks():
             f"<td>{page._e(iso)}{after}</td>" if not iso else real_date_cell(iso, after, cls))
     if broken("poll_rearms_on_error"):
         page.JS = page.JS.replace("if(x.status!==200)", "if(false)")
+    if broken("poll_without_timeout"):
+        page.JS = page.JS.replace("x.timeout=10000;", "")
     if broken("url_pushstate"):
         page.JS = page.JS.replace(
-            'if(%s)poll();', 'history.pushState({},"","?game=lotto");if(%s)poll();'
+            'if(busy)poll();', 'history.pushState({},"","?game=lotto");if(busy)poll();'
         )
 
 

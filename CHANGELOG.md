@@ -20,6 +20,10 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   warning each evening. Not yet tested on a phone, so no release carries it.
   `tools/verify_apk.py` checks the file holds no personal data, asks only for
   its listed permissions, and keeps its data out of Android's backups.
+- **The last results stay on the page after a restart** (LOTTO-0156)
+  The page used to be empty until a new check finished, and on a phone with
+  Battery Saver on that check often failed. Now your last figures show at once,
+  with the date they were checked, and stay if the new check fails.
 - **The phone app keeps its page when you switch away and back** (LOTTO-0106)
   Found on the first phone test: every return reset the page to "reading
   SMSes". Now the page stays as it was, and results update in the background.
@@ -105,6 +109,18 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Lotto and PowerBall prizes show what your draw paid** (LOTTO-0157)
+  For draws since June 2026, a prize that varies from draw to draw was shown
+  at the newest draw's amount instead of your own draw's. Which tickets won was
+  always right. The amounts now match the published results.
+- **A check finishes much sooner, and says plainly why it failed** (LOTTO-0156)
+  Prize tables of draws more than a week old are remembered, so a check asks
+  only for newer ones. When a check fails, the page says what stopped it in
+  plain words, and names Battery Saver when that is on. The phone app tries
+  again when you return to it on Wi-Fi.
+- **The progress count no longer sticks** (LOTTO-0156)
+  On the phone, the page could stop at "18 lookups" for good. It now asks again
+  when a request hangs, and as soon as you return to the app.
 - **A win whose claim date has passed is no longer offered** (LOTTO-0122)
   Claim deadlines were worked out when results were last fetched, so a page
   left running for days still listed a lapsed win under Not yet paid, and

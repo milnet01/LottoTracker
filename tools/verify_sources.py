@@ -267,6 +267,45 @@ def feed_rows_checked():
     return ok
 
 
+def prize_tables_are_the_draws_own(by_game):
+    """LOTTO-0001 INV-141: a prize table asked for by draw number is that draw's.
+
+    The site answers an unknown field name with its newest draw's table and no
+    error, so every past Lotto and PowerBall win was priced from the wrong draw
+    (LOTTO-0157). Each game's oldest feed draw is compared with its own results
+    page. A prize of 0 is a division nobody won, where the page shows the
+    jackpot on offer instead, so those rows are left out.
+    """
+    import check
+    from results import divisions
+
+    ok = True
+    for game, rows in by_game.items():
+        pool = [r for r in rows if r["winPoolName"].upper() == POOL_NAMES[(game, 0)].upper()
+                and r.get("winNumList")]
+        old = min(pool, key=lambda r: r["drawTime"])
+        date = old["drawTime"][:10]
+        page = backfill.payouts(game, 0, date)
+        fed = {lvl["matches"].upper().strip(): lvl["winAmount"]
+               for lvl in divisions(game, old["wagerIssue"], 100, 0)}
+        compared = 0
+        for hits, special in check.match_domain(game):
+            paid = fed.get(check.api_label(game, hits, special))
+            shown = page.get(check.site_label(game, hits, special))
+            if not paid or shown is None:
+                continue
+            compared += 1
+            if round(shown * 100) != paid:
+                print(f"  PRIZES {game} {date}: the feed's table for draw "
+                      f"{old['wagerIssue']} is not that draw's ({hits} matched: "
+                      f"{paid} cents against {round(shown * 100)})")
+                ok = False
+        if not compared:
+            print(f"  PRIZES {game} {date}: nothing to compare")
+            ok = False
+    return ok
+
+
 def main():
     if not parse_page_reads_months():
         return 1
@@ -369,6 +408,9 @@ def main():
               f"never carried this pool, and now it does: drop the exemption")
 
     print(f"{overlap} overlapping draws, {agree} agree, {overlap - agree} disagree")
+    if not prize_tables_are_the_draws_own(by_game):
+        return 1
+    print("each game's oldest feed draw is priced from its own table")
     return (0 if overlap and agree == overlap
             and not starved and not stale and not unexpected else 1)
 

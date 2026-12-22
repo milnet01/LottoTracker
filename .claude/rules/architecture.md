@@ -105,7 +105,7 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
   `{date, main, special, issue, source}` and is the only place that merges them.
   `issue` (the draw number) exists only for API draws — that asymmetry is why
   `check.py::priced()` has two pricing paths. Daily Lotto takes the archive's path
-  on API draws too, because the feed's Daily prizes are wrong (INV-90).
+  on API draws too, with the feed's figure only as an estimate (INV-90).
 - **`check.py`** scores and prices. Prize divisions are read from the live
   source, never hardcoded (INV-5).
 - **The port is `$PORT`, else `$LOTTO_PORT`, else 4322** — the same precedence in
@@ -145,6 +145,10 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
   never a separate calculation. It does **all** the I/O; **`page.py`** is a pure
   function from a model dict to one HTML string, which is what lets the whole
   page be rendered in a test with no socket and no `archive_results.json`.
+- **`serve.State`** also keeps the **last good model** at `paths.MODEL`
+  (LOTTO-0156, LOTTO-0002 INV-137): `restore()` reads it before the opening
+  build and `finish()` replaces it. `results.kept_tables()` keeps settled
+  draws' prize tables in `paths.CACHE` (INV-138); only `build_model()` opens it.
 - **`serve.py`** also owns the **accepted-wins store** (LOTTO-0104),
   `accepted.json` at `paths.ACCEPTED`: `read_accepted()` is its one reader, at
   every `GET /`, and `write_accepted()`, behind `POST /accept`'s lock, its one

@@ -60,6 +60,24 @@ _running = None
 _built_at = None
 
 
+def battery_saver():
+    """Android's Battery Saver switch, now. False off the phone.
+
+    Asked from here, not passed in by Kotlin: it can be switched while the app
+    is open, and the page must name it as it stands (LOTTO-0002 INV-139).
+    """
+    try:
+        from java import jclass  # type: ignore[import-not-found]  # Chaquopy's
+    except ImportError:
+        return False
+    try:
+        app = jclass("com.chaquo.python.Python").getPlatform().getApplication()
+        return bool(app.getSystemService("power").isPowerSaveMode())
+    except Exception as exc:  # noqa: BLE001 - a hint must never cost the page
+        print(f"could not read Battery Saver: {type(exc).__name__}")
+        return False
+
+
 def phone(notice: str) -> str:
     """A notice in its phone form."""
     return PHONE_WORDING.get(notice, notice)
@@ -103,7 +121,9 @@ def start_server():
     port = supervise.free_port()
     token = secrets.token_urlsafe(32)
     server, state = serve.make_server(serve.build_model, token, port,
-                                      token_on_every_route=True)
+                                      token_on_every_route=True,
+                                      battery_saver=battery_saver)
+    state.restore(paths.MODEL)
     # Bound before the build, as in serve.main(): the page answers at once.
     _rebuild(state)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -120,16 +140,17 @@ def _rebuild(state):
     return started
 
 
-def should_rebuild(written, metered, choice, built_at, now):
+def should_rebuild(written, metered, choice, built_at, now, failed=False):
     """Whether returning to the app rebuilds (LOTTO-0106 §4.4, INV-130).
 
     Never on a metered network or with the choice "off". Otherwise on a new
-    lottery SMS, or once the choice's interval has passed since the last build.
+    lottery SMS, when the last build `failed`, or once the choice's interval has
+    passed since the last build.
     """
     if metered or choice not in WIFI_INTERVAL_S:
         return False
     interval = WIFI_INTERVAL_S[choice]
-    return (written > 0 or interval is None or built_at is None
+    return (written > 0 or failed or interval is None or built_at is None
             or now - built_at >= interval)
 
 
@@ -138,18 +159,18 @@ def resume(written, metered):
 
     `written` is what import_messages() just wrote; `metered` is Android's
     word on the network. -> None when no server is running, so Kotlin calls
-    start_server(); else (port, token, rebuilding). The page stays as it is:
-    a rebuild runs in the background and the page's own poll() reloads it
-    once the rebuild finishes.
+    start_server(); else (port, token). The page stays as it is:
+    a rebuild runs in the background and the page's own poll(), which Kotlin
+    calls on every return, reloads it once the rebuild finishes.
     """
     if _running is None:
         return None
     _server, state, port, token = _running
     choice = supervise.read_settings()["wifi_refresh"]
-    rebuilding = (should_rebuild(int(written), bool(metered), choice,
-                                 _built_at, time.monotonic())
-                  and _rebuild(state))
-    return port, token, rebuilding
+    if should_rebuild(int(written), bool(metered), choice,
+                      _built_at, time.monotonic(), failed=state.stale):
+        _rebuild(state)
+    return port, token
 
 
 def stop_server():

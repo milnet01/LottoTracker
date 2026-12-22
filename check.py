@@ -4,9 +4,10 @@
 Prize lookup differs by era, which is the only real complexity here:
   - API draws (2026-06-01 on) carry a draw number, so divisions() prices them
   - archive draws do not, so the payout page for that date is scraped instead
-  - Daily Lotto takes the page in both eras, as the feed's prizes are wrong (INV-90)
+  - Daily Lotto takes the page in both eras, and the feed only as an estimate (INV-90)
 
-Payout pages are cached on disk; feed divisions are memoised for one run only.
+Payout pages are cached on disk; feed divisions are memoised for one run, and
+the page's build also keeps settled draws' on disk (results.kept_tables()).
 """
 
 from collections import Counter
@@ -67,6 +68,7 @@ def paying_combinations(game, plus_flag=0, pool_id=100):
         # still empty, and an empty table scores the whole pool as losses
         # (ADR-0010). The row before it has been drawn.
         levels = []
+        # No date given, so a build never answers this from disk (INV-138).
         for row in rows[:2]:
             if levels := divisions(game, row["wagerIssue"], pool_id, plus_flag):
                 break
@@ -281,7 +283,7 @@ def drifted_divisions(game, plus_flag=0, pool_id=100):
         if not fed:
             _drifted[key] = []
             return _drifted[key]
-        levels = divisions(game, fed[0]["issue"], pool_id, plus_flag)
+        levels = divisions(game, fed[0]["issue"], pool_id, plus_flag, fed[0]["date"])
         if not levels:
             raise RuntimeError(
                 f"{game}/{plus_flag} pool {pool_id}: the feed's draw "
@@ -296,9 +298,9 @@ def drifted_divisions(game, plus_flag=0, pool_id=100):
 def daily_page_price(ticket, plus_flag, draw, hits, special):
     """A Daily Lotto draw's prize from its results page, or None (INV-90).
 
-    The feed's Daily table is not what a draw paid: measured 2026-10-30 it held
-    one table for draws weeks apart, while the page differed per draw and equalled
-    the bank's message. None means the page cannot say yet, usually because the
+    The page equalled the bank's message when measured on 2026-10-30, and the
+    feed's figure did not; LOTTO-0157 later found the feed had been asked for the
+    wrong draw. None means the page cannot say yet, usually because the
     draw is too recent, and never that the prize was zero. A page carrying
     prizes but not this match raises: it has spoken, and the feed is wrong.
     """
@@ -355,7 +357,7 @@ def priced(ticket, plus_flag, pool_id, draw, hits, special):
                 return price, False
             estimate = True
         want = api_label(ticket.game, hits, special)
-        rows = divisions(ticket.game, draw["issue"], pool_id, plus_flag)
+        rows = divisions(ticket.game, draw["issue"], pool_id, plus_flag, draw["date"])
         for lvl in rows:
             if lvl["matches"].upper().strip() == want:
                 return lvl["winAmount"] / 100, estimate

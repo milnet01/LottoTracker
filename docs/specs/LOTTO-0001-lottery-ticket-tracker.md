@@ -854,6 +854,18 @@ in the project, not the next free number in this file.
   *Breaks when:* the feed drops a division, or a division appears and vanishes
   between the oldest and newest draws, which this sample cannot see.
 
+- **INV-141** — A prize table asked for by draw number is that draw's own.
+  `results.divisions()` names the draw in the field `issue`; the site answers any
+  other name, `wagerIssue` included, with its newest draw's table and no error.
+  Until LOTTO-0157 it sent `wagerIssue`, so a Lotto or PowerBall win from the feed
+  era showed the newest draw's amount wherever a division's prize varies.
+  Measured 2026-12-22 over 30 draws in 6 pools: 210 of 230 prizes equalled the
+  results pages, and the other 20 were jackpots nobody won, which the feed
+  gives as 0.
+  *Test:* `python3 tools/verify_sources.py` compares each game's oldest feed
+  draw with its results page, live. Seen red with `wagerIssue` put back.
+  *Breaks when:* the site renames the field.
+
 - **INV-67** — A board holding more numbers than one line of its game — more
   than six on PowerBall counting the PowerBall, more than five on Daily Lotto —
   is never scored as a line. `tickets.py::parse()` records each such board's
@@ -1221,7 +1233,8 @@ memory for the build, an empty one included, so an unpublished page is fetched
 once per build however many lines ask (INV-90). **27 requests measured
 2026-12-05** for one page refresh with the archive cache warm: 3 list and 24
 detail, against 13 and 24 before LOTTO-0133. Only the 3 is structural; the
-detail count grows with the draws wins land on. `serve.py::refresh()` clears
+detail count grew with the draws wins land on until LOTTO-0002 INV-138 kept
+settled draws' tables on disk. `serve.py::refresh()` clears
 every memo before a build and again after it (LOTTO-0002 §4.2).
 
 ## 11. What checks this
@@ -1239,6 +1252,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-31 §4.4 current-era pay gate | `check.py::retired_divisions()`, swept per live pool by `tools/verify_pools.py` with three probes driving both failure directions, on stub tables (LOTTO-0130). Was **nothing** until 2026-08-12 (LOTTO-0023). What remains unchecked is narrower: the sample is one archive page per pool, so a division retired *within* the archive era rather than at the handover is seen only if the sampled draw carries it |
 | INV-26 §4.4 label grammar reachable | `check.py::paying_combinations()`, which raises on a division no label `api_label()` builds can equal, and `tools/verify_pools.py`, which sweeps the same rule ahead of a run plus three probes driving the raise itself. The sweep reads only the pools the dump reaches; the raise covers whatever pool a run scores, so a pool nobody holds a ticket in is checked from the moment one is. That division of labour is the design |
 | INV-22 unpriceable win raises | `tools/verify_pools.py` — four blind-lookup probes (empty and unrecognised division tables, both branches), plus the converse that a source-stated R0.00 still prices as 0.0; `tools/verify_payouts.py::empty_source_is_not_a_loss` for an empty or incomplete page and the Lotto-only plain-row fallback |
+| INV-141 a prize table is the asked draw's own | `tools/verify_sources.py::prize_tables_are_the_draws_own`, live |
 | INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page` and `tools/verify_page.py::estimate_is_said` |
 | archive payout scrape | `tools/verify_pools.py` (INV-22) — an unscrapable payout page now raises instead of pricing an archive win at R0.00. What remains unchecked is narrower: a page that parses into a **wrong** table, which is well-formed and not detectably wrong from inside |
 | `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line instead of raising `KeyError` and losing the page (LOTTO-0007 (b), fixed 2026-09-28) |
@@ -1283,6 +1297,7 @@ README.md (usage), ROADMAP.md (LOTTO-0002 onward), CHANGELOG.md, and:
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0157-impl | 2026-12-22 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0157: adds INV-141, the field that names a draw. §10's detail requests are fewer on a page refresh, which keeps settled draws' tables (LOTTO-0002 INV-138). |
 | 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §10's request model rewritten for one feed read per game per build (13 list requests became 3), §8's "thirteen" with it; INV-90's empty page is held for the rest of its build. |
 | 0130-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0130, from review-tests 2026-11-28: INV-31's and INV-121's probes in `tools/verify_pools.py` run on stub tables. Built from the live `paying_combinations()`, they fetched again after the memo was cleared, and with the feed unreachable the INV-121 probes ended the run in a traceback; they now pass with `results._post` raising. |
 | 0105-fix | 2026-11-21 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** Origin: LOTTO-0105 (c), the user's choice of 2026-11-21. Adds INV-121, the feed-era sibling of INV-31, with its §11 row. Seen red under a stubbed detector before it was believed. |

@@ -46,7 +46,7 @@ def need(cond, msg):
 
 
 def data_paths():
-    import backfill, history, serve, supervise, watch_sms  # noqa: E401
+    import backfill, history, results, serve, supervise, watch_sms  # noqa: E401
     import paths
     if BREAK == "own_dump_path":
         watch_sms.DUMP = os.path.join(ROOT, "lotto_sms_raw.txt")
@@ -58,6 +58,8 @@ def data_paths():
         "watch_sms.lock_path()": watch_sms.lock_path(watch_sms.DUMP),
         "serve.DUMP": serve.DUMP, "supervise.DUMP": supervise.DUMP,
         "paths.ACCEPTED": paths.ACCEPTED, "serve.ACCEPTED": serve.ACCEPTED,
+        "paths.MODEL": paths.MODEL,
+        "results.CACHE": results.CACHE,
     }
     for name, p in aliases.items():
         need(os.path.dirname(p) == EXPECT, f"{name} is {p}, not under {EXPECT}")

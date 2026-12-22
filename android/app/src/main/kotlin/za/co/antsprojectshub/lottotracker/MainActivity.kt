@@ -70,8 +70,8 @@ class MainActivity : Activity() {
 
     /** Import the inbox, then resume the running server or start one: the
      *  first build reads what was just imported (§4.2). A page already on
-     *  screen is kept; when resume() started a rebuild, the page's own poll()
-     *  reloads it once the rebuild is done. `fresh` starts a new server and
+     *  screen is kept; its own poll() reloads it if a build ended while the
+     *  app was away, or once one resume() started is done. `fresh` starts a new server and
      *  build whatever the network: the page built before SMS was allowed
      *  holds no tickets. */
     private fun open(fresh: Boolean = false) {
@@ -89,10 +89,9 @@ class MainActivity : Activity() {
             val r = resumed.asList()
             val port = r[0].toInt()
             val token = r[1].toString()
-            val rebuilding = r[2].toBoolean()
             runOnUiThread {
                 if (shownPort != port) show(port, token)
-                else if (rebuilding) web.evaluateJavascript("poll()", null)
+                else web.evaluateJavascript("poll()", null)
             }
         }
     }

@@ -99,7 +99,8 @@ it. The one most worth re-opening is the last.
   reason: `fetched` would over-claim.
 - **The comparison baseline lives in the server process only.** No file, no
   new on-disk state. A restart therefore loses it, and a win first seen by a
-  process's opening build is not announced — see §6. Persisting it is
+  process's opening build is not announced — see §6. The model kept on disk
+  (LOTTO-0002 INV-137) is shown, never compared against. Persisting it is
   LOTTO-0028's problem, because a baseline is only worth keeping across
   restarts once something refreshes without being asked.
 - **The summary reaches the user through `supervise.py`, not `tray.py`.**
@@ -290,8 +291,9 @@ get wrong:
   distinction is worth stating because the obvious symptom is the one that
   cannot happen: `page.py::render()`'s building branch is `building and not
   built`, so the progress span is only ever rendered during the *first* build
-  of a process, which has no predecessor total to show. A second build's page
-  takes the `else` branch. Resetting before the thread starts closes it. The three
+  of a process, which has no predecessor total to show — that branch, or the
+  notice over an earlier run's figures (LOTTO-0002 INV-137). A second build's page
+  has no span. Resetting before the thread starts closes it. The three
   memo clears stay where they are, on the worker thread — they satisfy
   LOTTO-0002 §4.2's "cleared before the build" either way, and moving them is a
   change this item does not need.
@@ -409,19 +411,16 @@ build's total — §4.2's reset placement is what guarantees that, and the build
 branch only renders during the first build anyway.
 
 In `page.py::JS`, two arms of the existing poll. The `stale` arm is not
-optional — §6 says why: a browser open since the bind never re-renders, so
-without it a failed opening build leaves the counter frozen under a notice that
-still reads as in-flight.
+optional — §6 says why: without it a failed opening build leaves the counter
+frozen under a notice that still reads as in-flight. It reloads the page, so
+the server's own notice says why the check stopped (LOTTO-0156).
 
 ```js
 if(s.building){var p=document.getElementById("progress");
                if(p)p.textContent=s.requests+(s.requests===1?" lookup":" lookups")+" so far.";
-               setTimeout(poll,2000);return}
+               again();return}
 ...
-if(s.stale){var p=document.getElementById("progress");
-            if(p)p.textContent="";      // the build stopped; the count is not a result
-            ...existing refresh-button and msg() lines, unchanged...
-            return}
+if(s.stale){location.reload();return}
 ```
 
 "Lookups" rather than "requests" in user-facing text; the wire key stays
@@ -589,15 +588,10 @@ here, not per-spec.
 - **The *opening* build fails, and the counter freezes mid-count.** This is the
   one place the new element makes an existing state worse, so it is named rather
   than left to be discovered. `State.fail()` sets `building` false, so a *fresh*
-  render takes the `else` branch and the progress span is gone. But the browser
-  that has been open since the bind does not re-render: `page.py`'s poll sees
-  `building` false and `stale` true, injects its failure line and stops — so the
-  page keeps the "Checking your tickets…" notice with the counter stopped at
-  whatever it reached. LOTTO-0020's bullet is explicit that a stalled counter
-  must never read as completion. It does not here, because the failure line sits
-  beside it; what it does read as is *still working*, which is why the poll's
-  `stale` arm must also blank or strike the progress span. That is one line in
-  the same `if(s.stale)` block, and it is required, not optional.
+  render has no progress span. But the browser that has been open since the bind
+  holds a notice that says a check is running. LOTTO-0020's bullet is explicit
+  that a stalled counter must never read as completion, and it must not read as
+  *still working* either, so the poll's `stale` arm reloads the page. The reload is required, not optional.
 - **A win is re-priced between builds.** `_win_key` excludes `amount_cents` on
   purpose — a line is the same line whatever it paid — so a win first scored at
   R0.00 and later priced when the operator publishes its division is *not* new
@@ -762,7 +756,7 @@ the poll `Supervisor.refresh()` already makes.
 | §4.1 the counter is safe without a lock (one writer) | **nothing** — the argument rests on `State.begin()`, which is checked, but no case asserts that only one thread writes the counter |
 | §4.2 `found` never takes a third shape (neither `{}` nor a zeroed object standing in for `null`) | **nothing** — INV-29's case asserts `null` against an object, so a malformed third shape would reach a cold reader and no further |
 | §4.4 the page's progress element being **updated by the poll** (its initial render is covered by INV-28's case) | **nothing** — `tools/verify_page.py` renders `page.render()` as a string and never executes its JavaScript. The same standing gap LOTTO-0002 §11's last row records for the poll itself; no roadmap id tracks it, and this item does not close it |
-| §4.4 the `stale` arm blanking the progress span, so a failed opening build stops reading as in-flight (§6) | **nothing** — same JavaScript limit as the row above, and this one has a user-visible consequence rather than a cosmetic one |
+| §4.4 the `stale` arm reloading the page, so a failed opening build stops reading as in-flight (§6) | **nothing** — same JavaScript limit as the row above, and this one has a user-visible consequence rather than a cosmetic one |
 | §4.5 the tray composing only the failure line, now that the success line comes from a function rather than a map lookup | **nothing** — `refresh_reports_the_build` (INV-23) drives `supervise.Supervisor.refresh()` and asserts over the `REFRESH_MESSAGE` *map*; it never imports `tray.py`, and INV-29's case asserts `refresh_message()`'s output rather than the tray's use of it |
 
 Nine rows, **five** with a bolded `nothing`. Three (§4.1 and both §4.4 rows) are

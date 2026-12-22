@@ -101,6 +101,7 @@ DUMP: str                 # DATA + "/lotto_sms_raw.txt"
 THREADS: str              # DATA + "/sms_threads.json"
 ARCHIVE: str              # DATA + "/archive_results.json"
 CACHE: str                # DATA + "/archive_cache"
+MODEL: str                # DATA + "/last_model.json" (LOTTO-0002 INV-137)
 
 def resource(*parts) -> str   # RESOURCES joined with parts
 def ensure_data() -> None     # makedirs(DATA, exist_ok=True); called first in tray.main(),

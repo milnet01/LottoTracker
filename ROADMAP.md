@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=156 -->
+<!-- ants-roadmap-id-high-water: LOTTO=157 -->
 
 # ROADMAP — LottoTracker
 
@@ -3248,7 +3248,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: feature.
   Source: user-request-2026-11-21.
 
-- 📋 [LOTTO-0156] **Keep the phone app working under Battery Saver.**
+- 🚧 [LOTTO-0156] **Keep the phone app working under Battery Saver.**
   - Measured 2026-12-07 on the user's phone (APK 1.1.1): Battery Saver was on, and Android blocked every DNS request the app made while it was off screen (netd "isBlocked=true", blocked=BATTERY_SAVER). On screen every request succeeded.
   - A phone check took about 3 minutes; leaving the app or letting the screen sleep in that time failed it. A fresh process keeps no earlier result, so one failure showed "no ticket could be checked".
   - The error notice shows Python's raw urlopen text.
@@ -3256,9 +3256,28 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   - Fix: (1) keep the last good results on disk and show them, dated, after a restart or a failed check; (2) say in plain words what stopped the check, naming Battery Saver when it is on, and retry on the next return to the app; (3) make the page's progress poll survive a hung request and re-poll when the app returns; (4) remember prize tables of past draws so a check fetches only new ones (overlaps LOTTO-0155).
   Check: verifier cases for each Python half; on the phone with Battery Saver on, a check finishes and a failed one keeps the earlier figures.
   Decided by the user 2026-12-07: all four now; the release steps stay paused.
+  Built 2026-12-22, all four parts (LOTTO-0002 INV-137 to INV-140,
+  LOTTO-0106 INV-130). Desktop refresh with tables kept: 30 requests and
+  56 s became 9 and 19 s, same model. Still to do: the test on the phone
+  with Battery Saver on.
   **Layman:** With Battery Saver on, the phone app often showed "Results unavailable" instead of your tickets.
   Kind: fix.
   Source: user-report-2026-12-07.
+
+- ✅ [LOTTO-0157] **Price feed-era wins from their own draw, not the newest one.**
+  Found 2026-12-22 while testing LOTTO-0156's kept prize tables.
+  results.divisions() named the draw in the field wagerIssue; the site
+  reads issue, and answers any other name with its newest draw's table
+  and no error. With issue, 210 of 230 prizes over 30 draws in 6 pools
+  equalled the results pages; the other 20 were jackpots nobody won.
+  Check: tools/verify_sources.py, live (LOTTO-0001 INV-141).
+  Fixed 2026-12-22: results.divisions() sends issue. verify_sources
+  compares each game's oldest feed draw with its results page; red with
+  wagerIssue put back. The user's 434 winning lines kept their amounts:
+  all are fixed prizes.
+  **Layman:** Lotto and PowerBall prizes since June 2026 could show the newest draw's amount instead of your draw's.
+  Kind: fix.
+  Source: in-session-2026-12-22.
 
 ## Hardening
 

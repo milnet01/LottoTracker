@@ -28,7 +28,8 @@ PACKAGE = "za.co.antsprojectshub.lottotracker"
 
 # Every file that holds the user's data (INV-124), and the cache folder.
 DATA_FILES = {"lotto_sms_raw.txt", "archive_results.json", "accepted.json",
-              "sms_threads.json", "expiry_warned.json", "settings.json"}
+              "sms_threads.json", "expiry_warned.json", "settings.json",
+              "last_model.json"}
 DATA_FOLDER = "archive_cache/"
 
 # The three the app asks for, plus what AndroidX WorkManager merges in, as

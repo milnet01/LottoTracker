@@ -272,6 +272,47 @@ def _android(model):
     return model.get("platform") == "android"
 
 
+def _why_failed(model):
+    """What stopped the last build, in plain words (INV-139). Python's own text
+    is shown only where the cause is not the network: there it is one of this
+    project's own sentences, and names what to look at."""
+    err = model["error"]
+    cause = err.get("cause")
+    if cause == "unreachable":
+        why = "because the app could not reach the results site"
+    elif cause == "refused":
+        why = "because the results site answered with an error"
+    elif cause == "unreadable":
+        why = "because the results it received could not be read"
+    else:
+        why = f"with an error ({_e(err['what'])})"
+    return why
+
+
+def _battery_saver_note(model):
+    if not model.get("battery_saver"):
+        return ""
+    return (
+        " <strong>Battery Saver is on</strong>, and it cuts this app off from the "
+        "internet whenever the app is off the screen. Keep the app open until "
+        "the check finishes."
+    )
+
+
+def _progress(model):
+    """The running count of lookups, which the page's poll() keeps up to date."""
+    # Same singular rule as the poll, or a first paint at requests == 1 reads
+    # "1 lookups so far" until the next tick.
+    n = model.get("requests", 0)
+    return (f'<span id="progress" role="status" aria-live="polite">{n} '
+            f'{"lookup" if n == 1 else "lookups"} so far.</span>')
+
+
+def _checked_at(built):
+    """A build's stamp as the page writes dates: "7 December 2026 at 14:31"."""
+    return f"{_e(long_date(str(built)[:10]))} at {_e(str(built)[11:16])}"
+
+
 def _notice(model):
     """The notice above the page, or "" (LOTTO-0002 §6).
 
@@ -280,6 +321,7 @@ def _notice(model):
     because it says why; the reason is never "you have no wins", so an empty
     page without one of these is the cardinal failure. The fifth, a failed
     refresh after a good build, keeps the earlier figures and says so (INV-18).
+    The sixth shows an earlier run's figures while this run checks (INV-137).
     """
     err = model.get("error")
     built = model.get("built")
@@ -288,21 +330,32 @@ def _notice(model):
         # Before the error arm: fail() sets both, and here something WAS
         # checked, so "no ticket could be checked" would be false. An earlier
         # empty build keeps its own notice below, since it showed no figures.
-        what = f" ({_e(err['what'])})" if err else ""
+        why = f" {_why_failed(model)}" if err else ""
         return (
             '<div class="notice"><strong>These figures are from an earlier '
-            f"fetch.</strong> The last refresh failed{what}, so the previous "
-            "results are still shown rather than being replaced by nothing."
-            "</div>"
+            f"fetch, on {_checked_at(built)}.</strong> The last refresh "
+            f"failed{why}, so the previous results are still shown rather than "
+            "being replaced by nothing. Newer draws and tickets are not "
+            f"included.{_battery_saver_note(model)} Press "
+            "<strong>Refresh results</strong> to try again.</div>"
+        )
+    if model.get("restored") and built:
+        return (
+            '<div class="notice"><strong>These figures are from an earlier '
+            f"fetch, on {_checked_at(built)}.</strong> The app is checking for "
+            "newer results now, and this page updates by itself when that is "
+            "done. Until then, newer draws and tickets are not included. "
+            f"{_progress(model)}</div>"
         )
     if err and not built:
         pools = ", ".join(err.get("pools") or []) or "all pools"
         return (
             '<div class="notice bad"><strong>Results unavailable.</strong> '
-            f"The results source could not be reached ({_e(err['what'])}), so "
+            f"The check stopped {_why_failed(model)}, so "
             f"<strong>no ticket could be checked</strong> — {_e(pools)}. "
             "This is not a statement that you have won nothing: nothing was "
-            "checked at all. Press <strong>Refresh results</strong> to try again.</div>"
+            f"checked at all.{_battery_saver_note(model)} "
+            "Press <strong>Refresh results</strong> to try again.</div>"
         )
     if model.get("no_build"):
         return (
@@ -1707,9 +1760,9 @@ CSS = _themes_css() + BASE_CSS
 # which sections are folded (INV-115), and polling /status while a build is in
 # flight.
 #
-# A %-format template, filled in render(): four %s slots in order (the token,
-# the tab-switch wiring, the built stamp, the building flag). Write every
-# literal % in the script as %%.
+# A %-format template, filled in render(): five %s slots in order (the token,
+# the settings wiring, the built stamp, the stale flag, the building flag).
+# Write every literal % in the script as %%.
 JS = """
 var TOKEN=%s;
 function post(path,body,done){
@@ -1790,7 +1843,7 @@ var rb=document.getElementById("refresh");
 if(rb)rb.addEventListener("click",function(){
  rb.disabled=true;rb.textContent="Refreshing...";
  post("/refresh",null,function(code){
-  if(code===202){poll()}
+  if(code===202){busy=true;poll()}
   else{rb.disabled=false;rb.textContent="Refresh results";
        note(code===409?"A refresh is already running.":"Refresh was declined.")}
  });
@@ -1957,55 +2010,54 @@ if(pf)pf.addEventListener("change",function(){
 // never leaves that state and /status has no consumer at all. It also has to
 // terminate on FAILURE: a failed refresh leaves `built` unchanged, so a poll
 // watching only `built` would wait for a change that never comes.
-var BUILT=%s;
-// Write a sentence where the reader will actually see it: #progress exists on
-// the opening-build page and #settings-msg on a built one, never both.
+var BUILT=%s,STALE=%s;
+// busy: this page is waiting for a build to end. lost: the last request failed.
+var busy=%s,lost=false,asked=null,timer=0;
+// Write a sentence where the reader will actually see it: #progress exists only
+// on a page drawn during an opening build.
 function say(t){
  var p=document.getElementById("progress");
  if(p){p.textContent=t;return}
  note(t);
 }
+// Saying the connection was lost is the whole point (LOTTO-0002 s6): an answer
+// that never came must not read as "still building".
+function gone(){lost=true;say("The tracker is no longer running - "+
+ "the connection was lost. Nothing below is being updated.")}
+function again(){timer=setTimeout(poll,2000)}
+// The newest call wins, so a request or a timer the phone froze while the app
+// was off the screen can never hold up the next one (INV-140).
 function poll(){
- var x=new XMLHttpRequest();x.open("GET","/status",true);
- x.onreadystatechange=function(){
-  if(x.readyState!==4)return;
-  // The STATUS, before the body. status 0 is "the request did not complete"
-  // - the server is gone - and an empty body must not read as "still
-  // building". Saying the connection was lost is the whole point (LOTTO-0002
-  // s6); nothing mechanical checks this because it is browser-side.
-  if(x.status===0||x.status>=500){say("The tracker is no longer running - "+
-    "the connection was lost. Nothing below is being updated.");return}
+ clearTimeout(timer);if(asked)asked.abort();
+ var x=asked=new XMLHttpRequest();x.open("GET","/status",true);
+ x.timeout=10000;x.ontimeout=again;x.onerror=gone;
+ x.onload=function(){
+  // The STATUS, before the body.
+  if(x.status>=500){gone();return}
   // Any other answer that is not 200 - a 403 once the phone's cookie is gone,
   // a 421 after the address changed - is not "still building". Read as an
   // empty body it re-armed the poll forever (LOTTO-0125).
   if(x.status!==200){say("The tracker refused the progress check - reload "+
     "the page to try again.");return}
+  if(lost){lost=false;say("")}
   var s={};try{s=JSON.parse(x.responseText)}catch(e){}
-  if(s.building){var p=document.getElementById("progress");
+  if(s.building){busy=true;var p=document.getElementById("progress");
                  if(p)p.textContent=s.requests+(s.requests===1?" lookup":" lookups")+" so far.";
-                 setTimeout(poll,2000);return}
+                 again();return}
   if(s.built&&s.built!==BUILT){location.reload();return}
-  if(s.stale){
-              // A FIRST build that failed leaves `built` null, so the reload
-              // test above never fires. Reload once so the server can serve
-              // s6's results-unavailable state.
-              // location.reload() changes no URL, so INV-21 is untouched.
-              if(!BUILT){location.reload();return}
-              var b=document.getElementById("refresh");
-              if(b){b.disabled=false;b.textContent="Refresh results"}
-              // A browser open since the bind never re-renders, so a failed
-              // OPENING build would leave the counter frozen under a notice
-              // that still reads as in-flight. The build stopped; the count is
-              // not a result (LOTTO-0019 §6).
-              var p=document.getElementById("progress");
-              if(p)p.textContent="";
-              note("That refresh failed - the figures below are from an earlier fetch.");
-              return}
-  setTimeout(poll,2000);
+  // Asked on a return to the app, and nothing has happened since.
+  if(!busy&&!!s.stale===STALE)return;
+  // It failed. Reload, so the server's notice says why; a page drawn from a
+  // failed build has STALE set, so this cannot repeat (INV-21: no URL change).
+  if(s.stale){location.reload();return}
+  again();
  };
  x.send();
 }
-if(%s)poll();
+// Back on the screen while waiting: ask now, not when a frozen timer thaws.
+document.addEventListener("visibilitychange",function(){
+ if(!document.hidden&&(busy||lost))poll()});
+if(busy)poll();
 """
 
 
@@ -2064,17 +2116,13 @@ def render(model, token):
         # LOTTO-0019 §4.4. The half-minute estimate is KEPT and qualified, not
         # dropped: a retrying build (LOTTO-0012) overshoots it, and an estimate
         # the build silently exceeds is its own small version of a page that
-        # looks broken. Same singular rule as the poll, or a first paint at
-        # requests == 1 reads "1 lookups so far" until the next tick.
-        n = model.get("requests", 0)
+        # looks broken.
         bar = ""
         body = (
             '<div class="notice"><strong>Checking your tickets…</strong> '
             "This takes about half a minute on the first run, longer if the "
             "operator's site is dropping connections. Nothing below is a "
-            "result yet. "
-            f'<span id="progress" role="status" aria-live="polite">{n} '
-            f'{"lookup" if n == 1 else "lookups"} so far.</span></div>'
+            f"result yet. {_progress(model)}</div>"
         )
     elif model.get("no_dump") or model.get("no_tickets") or model.get(
             "no_build") or (model.get("error") and not built):
@@ -2134,8 +2182,7 @@ def render(model, token):
             )
             + "<footer>"
             + (
-                f"Results last checked: {_e(long_date(str(built)[:10]))} "
-                f"at {_e(str(built)[11:16])}."
+                f"Results last checked: {_checked_at(built)}."
                 if built
                 else "No successful build yet."
             )
@@ -2146,6 +2193,7 @@ def render(model, token):
         _js(token),
         _switch_wiring(model),
         _js(built),
+        "true" if model.get("stale") else "false",
         "true" if building else "false",
     )
     return (

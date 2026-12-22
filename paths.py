@@ -59,6 +59,9 @@ CACHE = os.path.join(DATA, "archive_cache")
 # The wins the user accepted as not worth chasing (LOTTO-0104). serve.py is its
 # one reader and one writer.
 ACCEPTED = os.path.join(DATA, "accepted.json")
+# The last good model, shown after a restart until a new build lands (LOTTO-0002
+# INV-137). serve.State is its one reader and one writer.
+MODEL = os.path.join(DATA, "last_model.json")
 
 
 def resource(*parts):

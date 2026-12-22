@@ -136,17 +136,23 @@ def since_ms() -> int
 def start_server() -> tuple[int, str]
     # serve.main()'s steps, on a free port, serving in a daemon thread:
     # paths.ensure_data(), serve.make_server(), then
+    # state.restore(paths.MODEL), which shows the last run's figures while the
+    # build runs (LOTTO-0002 INV-137), then
     # serve.refresh(state, serve.build_model), so each open builds afresh.
     # Clears supervise._warn_state_unsaved first, so an open is the
     # desktop's restart (LOTTO-0034 §3 item 5). Returns (port, token).
     # Requires the token on every route (§4.4).
 
-def resume(written: int, metered: bool) -> tuple[int, str, bool] | None
-    # The app came back with its server running: (port, token, rebuilding),
+def resume(written: int, metered: bool) -> tuple[int, str] | None
+    # The app came back with its server running: (port, token),
     # or None when no server runs (§4.4).
 
-def should_rebuild(written, metered, choice, built_at, now) -> bool
+def should_rebuild(written, metered, choice, built_at, now, failed=False) -> bool
     # §4.4's return rule; pure, so INV-130 tests it with no server.
+
+def battery_saver() -> bool
+    # Android's Battery Saver switch, read when the page is drawn, for
+    # LOTTO-0002 INV-139's notice. False off the phone.
 
 def stop_server() -> None
 
@@ -217,14 +223,15 @@ app is in the background as while it is on screen.
 `ConnectivityManager.isActiveNetworkMetered`. `resume()` returns `None` when
 no server runs, and Kotlin calls `start_server()`; otherwise it returns the
 running port and token, and whether it started a background rebuild. The page
-is not reloaded. When a rebuild started, Kotlin calls the page's `poll()`,
-which reloads the page once the rebuild is done. Whether to rebuild is
+is not reloaded. Kotlin then calls the page's `poll()`, whether or not a
+rebuild started: it reloads the page if a build finished while the app was
+away, and once a running one is done. Whether to rebuild is
 `android_entry.should_rebuild()`'s decision (INV-130). Each build downloads
 results, so on a metered network a return never rebuilds; the user refreshes
 from the ⋮ menu. On an unmetered one the page's *Updating results* choice
 decides: every return (the default), at most hourly, daily or weekly, or
-never. A newly imported lottery SMS also rebuilds, unless the choice is
-never. The choice is `wifi_refresh` in `settings.json`, read by
+never. A newly imported lottery SMS, or a last build that failed, also
+rebuilds, unless the choice is never. The choice is `wifi_refresh` in `settings.json`, read by
 `supervise.read_settings()` and written by `serve.write_settings()`, which
 keeps the file's other key (INV-131). Allowing SMS for the first time always
 starts a fresh server and build, whatever the network: the page built before
@@ -351,8 +358,8 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
 
 - **INV-124** — The APK holds no data file: no member named
   `lotto_sms_raw.txt`, `archive_results.json`, `accepted.json`,
-  `sms_threads.json`, `expiry_warned.json` or `settings.json`, and none under
-  `archive_cache/`.
+  `sms_threads.json`, `expiry_warned.json`, `last_model.json` or
+  `settings.json`, and none under `archive_cache/`.
   *Test:* `tools/verify_apk.py`, by hand, on the built APK — no arrow; it reads
   the APK's zip listing and the listing of every archive inside it. Red under
   `--break data_file`.
@@ -413,11 +420,11 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
 
 - **INV-130** — Returning to the app never downloads results on a metered
   network, nor with the choice `off`; on an unmetered one it rebuilds on a new
-  lottery SMS, or once the stored choice's interval has passed since the last
+  lottery SMS, after a build that failed, or once the stored choice's interval has passed since the last
   build, and on every return with `always`, the default.
   *Test:* `tools/verify_page.py::android_return_rule`, a table of
   `should_rebuild()` rows on each side of each interval; red under `--break`
-  `metered_rebuilds` and `interval_ignored`.
+  `metered_rebuilds`, `interval_ignored` and `failure_not_retried`.
   *Breaks when:* the metered test is dropped, or a choice's interval is not
   read.
 
@@ -452,8 +459,11 @@ phone; this spec adds the boundary above and does not restate them.
   notice, never an empty table. Nothing else is attempted.
 - **The friend revokes SMS later.** The evening import reads nothing; after
   `SMS_QUIET_DAYS` the phone-worded quiet notice says to check the permission.
-- **The results feed is unreachable.** As on the desktop: the page says results
-  could not be fetched, and nothing reads as "did not win".
+- **The results feed is unreachable.** As on the desktop: the page keeps the
+  last good figures, dated, and says what stopped the check (LOTTO-0002 INV-137,
+  INV-139). Battery Saver is the common cause: it cuts the app off from the
+  network whenever it is off the screen (measured on the user's phone,
+  2026-12-07).
 - **HTTPS fails on the phone's Python.** The AppImage needed
   `lottotracker.use_host_certificates()` because its bundled OpenSSL did not find
   the host's certificates (LOTTO-0102). Whether Chaquopy's Python finds a
@@ -461,7 +471,8 @@ phone; this spec adds the boundary above and does not restate them.
   fetch results before anything else is built on it (§15).
 - **Android kills the app while the page is open.** The server thread dies with
   it; the next open starts a new one with a new port and token. Nothing is lost:
-  the dump is written in one append (`watch_sms.append_new()`).
+  the dump is written in one append (`watch_sms.append_new()`), and the last
+  good figures are on disk.
 - **WorkManager defers the evening job for days** (battery saver, a manufacturer's
   task killer). The warning is late. The page's own Overview still says what is
   running out (`serve.running_view()`) whenever the app is opened.
@@ -620,5 +631,5 @@ machine only.
   measure the bytes on the first build and say it on the page if large.
 - **Whether a cold start on mobile data should download.** A return no longer
   rebuilds on a metered network (§4.4), but a process Android has ended starts
-  a fresh build, and so a download, on the next open. Measure its bytes; a
-  model saved to the data folder is the alternative.
+  a fresh build, and so a download, on the next open. Measure its bytes; showing
+  the kept model (LOTTO-0002 INV-137) with no build is the alternative.
