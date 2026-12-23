@@ -32,11 +32,12 @@ class MainActivity : Activity() {
     // The port this activity's WebView has loaded, or 0 before the first.
     private var shownPort = 0
 
-    // Opens run in order on one thread; a slow menu action (Fetch older
-    // results waits for its download) runs on another, so it never holds up
-    // the next open.
+    // Opens run in order on one thread. Each menu item has its own: Fetch older
+    // results waits for its download, and must hold up neither the next open
+    // nor Refresh results.
     private val lifecycle: ExecutorService = Executors.newSingleThreadExecutor()
-    private val actions: ExecutorService = Executors.newSingleThreadExecutor()
+    private val refreshes: ExecutorService = Executors.newSingleThreadExecutor()
+    private val downloads: ExecutorService = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +87,8 @@ class MainActivity : Activity() {
         // The server is left running: the next activity in this process finds
         // it through resume(), and it ends with the process.
         lifecycle.shutdown()
-        actions.shutdown()
+        refreshes.shutdown()
+        downloads.shutdown()
         web.destroy()
         super.onDestroy()
     }
@@ -167,15 +169,15 @@ class MainActivity : Activity() {
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        val call = when (item.itemId) {
-            MENU_REFRESH -> "refresh"
+        val (call, worker) = when (item.itemId) {
+            MENU_REFRESH -> "refresh" to refreshes
             MENU_FETCH_OLDER -> {
                 Toast.makeText(this, R.string.fetch_older_running, Toast.LENGTH_SHORT).show()
-                "fetch_older"
+                "fetch_older" to downloads
             }
             else -> return super.onOptionsItemSelected(item)
         }
-        actions.execute {
+        worker.execute {
             val message = Py.entry(this).callAttr(call).toString()
             runOnUiThread {
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()

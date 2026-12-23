@@ -168,11 +168,14 @@ def refresh() -> str
     # The ⋮ menu's "Refresh results": serve.refresh() on the running
     # server's state. Returns at once with supervise.refresh_message() of
     # REFRESH_RUNNING when it started, or of REFRESH_BUSY when one was
-    # already running; the page shows the result.
+    # already running; the page shows the result. Before the first open has
+    # started a server, it says the app is still starting.
 
 def fetch_older() -> str
     # The ⋮ menu's "Fetch older results": supervise.fetch_older(), waiting
-    # for the download, then its FETCH_MESSAGE sentence.
+    # for the download, then its FETCH_MESSAGE sentence. A success rebuilds,
+    # after any build already running (INV-183). Kotlin gives it a thread of
+    # its own, so it holds up neither a return nor "Refresh results".
 
 def next_evening_ms() -> int
     # Milliseconds from clock.now() to the next supervise.CHECK_AT in South
@@ -543,6 +546,15 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   checked by nothing.
   *Breaks when:* `evening()` makes its notices before asking.
 
+- **INV-183** — Older results fetched while a build runs reach the page:
+  another build starts once that one ends, and `fetch_older()` waits for it
+  without holding the lock. With no server running, `refresh()` says the app is
+  still starting, never that a refresh failed.
+  *Test:* `tools/verify_page.py::android_older_results_reach_page`, which holds a
+  build open while the fetch ends; red under `--break`
+  `fetch_refusal_ignored` and `starting_reads_as_failure`.
+  *Breaks when:* a refused refresh is taken for a started one.
+
 LOTTO-0014's invariants and LOTTO-0034's INV-52 to INV-56 hold unchanged on the
 phone; this spec adds the boundary above and does not restate them.
 
@@ -600,6 +612,7 @@ phone; this spec adds the boundary above and does not restate them.
 | `android_new_day_redraws` | INV-180 | `tools/verify_page.py` |
 | `android_import_failure` | INV-181 | `tools/verify_watch.py` |
 | `unshown_notice_is_not_spent` | INV-182 | `tools/verify_expiry.py` |
+| `android_older_results_reach_page` | INV-183 | `tools/verify_page.py` |
 | `phone_names_no_ticket` | INV-132 | `tools/verify_expiry.py` |
 | `phone_wording` | INV-126 | `tools/verify_expiry.py` |
 | `android_form` | INV-128 | `tools/verify_paths.py` |
@@ -680,6 +693,8 @@ locked phone: it shows only the fixed sentence.
 | INV-180 | `tools/verify_page.py::android_new_day_redraws`; that Kotlin obeys it: **nothing** — a reviewer reading `MainActivity.kt` |
 | INV-181 | `tools/verify_watch.py::android_import_failure`; its Kotlin half: **nothing** — a reviewer reading `SmsReader.kt` |
 | INV-182 | `tools/verify_expiry.py::unshown_notice_is_not_spent`; what Android answers: **nothing** — a reviewer reading `Notices.kt` |
+| INV-183 | `tools/verify_page.py::android_older_results_reach_page` |
+| Each menu item has its own thread (§4.2) | **nothing** — a reviewer reading `MainActivity.kt` |
 | A tapped notice opens no second page (§4.4) | **nothing** — a reviewer reading `AndroidManifest.xml` and `MainActivity.kt` |
 | `start_server()` and `fetch_older()` hold the lock too (§4.2) | **nothing** — a reviewer reading `android_entry.py` |
 | Which answer to the permission prompt starts a build, and which links stay in the app (§4.4) | **nothing** — a reviewer reading `MainActivity.kt` |

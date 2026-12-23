@@ -5158,6 +5158,65 @@ def android_return_state():
         supervise._warn_state_unsaved = False
 
 
+def android_older_results_reach_page():
+    """LOTTO-0106 INV-183 — older results fetched during a build are built in after it.
+
+    The running build may have read the old archive, so one more must start
+    once it ends; a returning app must not wait for that. Before any server
+    runs, a refresh says the app is starting, not that a refresh failed.
+    """
+    import paths
+
+    import android_entry
+    import supervise
+    home = temp_home()
+    gate, began, said = threading.Event(), [], []
+
+    def build():
+        began.append(len(began))
+        if len(began) == 1:
+            gate.wait(10)
+        return fixture_model()
+
+    real = (serve.build_model, paths.MODEL, supervise.fetch_older)
+    try:
+        serve.build_model, paths.MODEL = build, os.path.join(home, "last_model.json")
+        supervise.fetch_older = lambda write=None: supervise.FETCH_DONE
+        android_entry._running = None
+        early = (supervise.refresh_message(supervise.REFRESH_FAILED)
+                 if broken("starting_reads_as_failure") else android_entry.refresh())
+        need("starting" in early and "failed" not in early,
+             f"a refresh before the page is up says: {early!r}")
+        if broken("fetch_refusal_ignored"):
+            start = android_entry._refresh_running
+            android_entry._refresh_running = lambda: start() and None
+        android_entry.start_server()
+        running = android_entry._running
+        if running is None:
+            raise Fail("no server is running after start_server()")
+        deadline = time.monotonic() + 5
+        while not began and time.monotonic() < deadline:
+            time.sleep(0.01)
+        other = threading.Thread(target=lambda: said.append(android_entry.fetch_older()), daemon=True)
+        other.start()
+        other.join(0.2)
+        free = android_entry._lock.acquire(timeout=1)
+        if free:
+            android_entry._lock.release()
+        need(free, "the app cannot be returned to while the fetch waits")
+        gate.set()
+        other.join(5)
+        need(said == [supervise.FETCH_MESSAGE[supervise.FETCH_DONE]], f"it said {said}")
+        need(running[1].wait_idle(5), "a build never ended")
+        need(len(began) == 2, f"{len(began)} build(s) ran: the page never read the "
+             "older results")
+    finally:
+        gate.set()
+        android_entry.stop_server()
+        serve.build_model, paths.MODEL, supervise.fetch_older = real
+        android_entry._built_at = None
+
+
 def android_new_day_redraws():
     """LOTTO-0106 INV-180 — a page drawn on an earlier day is reloaded on return.
 
@@ -5899,6 +5958,7 @@ CASES = [
     ("android_return_rule", "INV-130", android_return_rule),
     ("android_return_state", "INV-142", android_return_state),
     ("android_new_day_redraws", "INV-180", android_new_day_redraws),
+    ("android_older_results_reach_page", "INV-183", android_older_results_reach_page),
     ("android_fresh_start_waits", "INV-144", android_fresh_start_waits),
     ("wifi_choice_stored", "INV-131", wifi_choice_stored),
     ("no_reflected_headers", "INV-14", no_reflected_headers),
@@ -6045,6 +6105,8 @@ BREAKS = {
     "server_unlocked": "android_return_state",
     "import_forgotten": "android_return_state",
     "new_day_page_kept": "android_new_day_redraws",
+    "fetch_refusal_ignored": "android_older_results_reach_page",
+    "starting_reads_as_failure": "android_older_results_reach_page",
     "fresh_start_overlaps": "android_fresh_start_waits",
     "settings_write_one_key": "wifi_choice_stored",
     "wifi_choice_unmarked": "wifi_choice_stored",

@@ -44,6 +44,9 @@ PHONE_WORDING = {
 # app's public version says. The page names the ticket.
 REMINDER = "Lotto Tracker has a reminder for you"
 
+# Refresh results tapped before the first open has started the server.
+STILL_STARTING = "The app is still starting. The page appears when it is ready."
+
 DAY_MS = 24 * 60 * 60 * 1000
 
 # import_messages()'s answer when the messages could not be saved. SmsReader
@@ -275,20 +278,34 @@ def refresh() -> str:
     """The ⋮ menu's Refresh results. Returns at once; the page shows the result."""
     with _lock:
         if _running is None:
-            # Kotlin's menu is on the page, which the first open's server serves.
-            return supervise.refresh_message(supervise.REFRESH_FAILED)
+            # The menu is up while the first open is still under way.
+            return STILL_STARTING
         started = serve.refresh(_running[1], _build)
     return supervise.refresh_message(
         supervise.REFRESH_RUNNING if started else supervise.REFRESH_BUSY)
 
 
+def _refresh_running() -> serve.State | None:
+    """Start a build on the running server; -> its state when one was already
+    running, so none started. None when one started or no server runs."""
+    with _lock:
+        if _running is None or serve.refresh(_running[1], _build):
+            return None
+        return _running[1]
+
+
 def fetch_older() -> str:
     """The ⋮ menu's Fetch older results: waits for the download, then says how
-    it went. On success the page re-scores, as the tray's does."""
+    it went. On success the page re-scores, as the tray's does.
+
+    A build already running may have read the archive as it was, so another
+    starts once it ends (INV-183). Any build that begins during that wait began
+    after the download, so a second refusal needs nothing more.
+    """
     outcome = supervise.fetch_older()
-    with _lock:
-        if outcome == supervise.FETCH_DONE and _running is not None:
-            serve.refresh(_running[1], _build)
+    if outcome == supervise.FETCH_DONE and (busy := _refresh_running()) is not None:
+        busy.wait_idle(None)
+        _refresh_running()
     return supervise.FETCH_MESSAGE[outcome]
 
 
