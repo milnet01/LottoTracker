@@ -550,6 +550,14 @@ def disagreements_are_named():
          [pay(500, a)], "after_last_message"),
         ("one draw unpaid", "high", -1234, whole, [win(500, a), win(1234, b)],
          [pay(500, a)], "no_message_for_draw"),
+        ("one draw unpaid beside an estimate", "high", -1234, whole,
+         [win(500, a, estimate=True), win(1234, b)], [pay(500, a)], "no_message_for_draw"),
+        ("a win after the dump beside an estimate", "high", -1111, whole,
+         [win(500, a, estimate=True), win(1111, late)], [pay(500, a)], "after_last_message"),
+        ("less than an estimate can explain", "high", -600, whole,
+         [win(500, a, estimate=True), win(1234, b)], [pay(1134, a)], "unnamed"),
+        ("more than an estimate can explain", "low", 700, whole,
+         [win(500, a, estimate=True)], [pay(1200, a)], "unnamed"),
         ("a part of one draw", "high", -80, whole, [win(500, a), win(1234, b)],
          [pay(500, a), pay(1154, b)], "unnamed"),
     ]
@@ -565,6 +573,29 @@ def disagreements_are_named():
     recs = check.reconcile([t], [_win(SENTINEL, 500)], [_payout(SENTINEL, 500)])
     assert recs[0]["reason"] is None, f"agree carries a reason: {recs[0]['reason']}"
     return f"{len(cases)} reasons and near misses; reconcile() moves no figure"
+
+
+def report_compares_paid_with_scored():
+    """LOTTO-0029 s4.4: the printed comparison covers the same references on
+    both sides. An unpaid win and an unscorable payment each have one side
+    only, so each is counted on its own line and in neither total."""
+    def rec(category, paid, computed):
+        return {"ref": SENTINEL, "paid_cents": paid, "computed_cents": computed,
+                "category": category, "first_win": None, "reason": None}
+
+    lines, counts = check.reconcile_report([
+        rec("agree", 500, 500), rec("unexplained", 300, 0), rec("unscored", 200, None),
+        rec("unpaid", None, 700), rec("unpaid", None, 900)])
+    text = "\n".join(lines)
+    for want in ("THE BANK PAID R10.00 over 3 references.",
+                 "Of those, 2 could be scored: the bank paid R8.00 and this app computes R5.00.",
+                 "1 reference is OUTSIDE that comparison",
+                 "2 more references with no payment, computed at R16.00, are outside it too",
+                 "difference over the scored references: R3.00"):
+        assert want in text, f"not printed: {want!r} in\n{text}"
+    got = [counts[k] for k in ("unpaid", "scored", "unscorable", "computed_cents")]
+    assert got == [2, 2, 1, 500], f"unpaid, scored, unscorable, computed: {got}"
+    return "2 paid and scored; 1 unscorable and 2 unpaid named apart"
 
 
 def daily_priced_from_its_page():
@@ -786,6 +817,7 @@ CASES = [
     ("plain_two_row_pays", "INV-79", plain_two_row_pays),
     ("reports_what_it_drops", "INV-31", reports_what_it_drops),
     ("disagreements_are_named", "INV-80", disagreements_are_named),
+    ("report_compares_paid_with_scored", "0029", report_compares_paid_with_scored),
     ("empty_source_is_not_a_loss", "0117", empty_source_is_not_a_loss),
 ]
 
@@ -819,6 +851,9 @@ BREAKS = {
     "strange_row_unsaid": "reports_what_it_drops",
     "reason_never_unnamed": "disagreements_are_named",
     "reason_moves_figure": "disagreements_are_named",
+    "estimate_named_first": "disagreements_are_named",
+    "estimate_any_size": "disagreements_are_named",
+    "unpaid_in_the_totals": "report_compares_paid_with_scored",
     "empty_page_two_is_loss": "empty_source_is_not_a_loss",
     "daily_missing_row_estimate": "empty_source_is_not_a_loss",
     "plain_row_any_game": "empty_source_is_not_a_loss",
@@ -959,6 +994,29 @@ def _apply_break(name):
             check.paying_label = one_name
         else:
             check.retired_divisions = quieter
+        return
+    if name in ("estimate_named_first", "estimate_any_size"):
+        real_reason = check.disagreement_reason
+
+        def eager(category, gap, tix, ref_wins, *a):
+            got = real_reason(category, gap, tix, ref_wins, *a)
+            first = name == "estimate_named_first" and category == "high"
+            if ACTIVE_CASE == BREAKS[name] and any(w.get("estimate") for w in ref_wins) \
+                    and (first or got == "unnamed"):
+                return "feed_price"
+            return got
+
+        check.disagreement_reason = eager
+        return
+    if name == "unpaid_in_the_totals":
+        real_report = check.reconcile_report
+
+        def lumped(records):
+            if ACTIVE_CASE == BREAKS[name]:
+                records = [dict(r, paid_cents=r["paid_cents"] or 0) for r in records]
+            return real_report(records)
+
+        check.reconcile_report = lumped
         return
     if name == "reason_never_unnamed":
         real_why = check.disagreement_reason

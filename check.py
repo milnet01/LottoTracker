@@ -588,18 +588,20 @@ def disagreement_reason(category, gap, tix, ref_wins, ref_payouts, newest_paid):
     data, and a reference that fits none reads "unnamed", which is the pile
     sign of success 5 wants empty. It names the disagreement and settles nothing:
     no figure or category moves (INV-43).
+
+    The estimate is asked last, after every reason the figures can show
+    exactly, and only for a gap smaller than the estimated prizes themselves:
+    an estimate elsewhere on the ticket does not explain a missing payment.
     """
+    estimated = sum(round(w["amount"] * 100) for w in ref_wins if w.get("estimate"))
+    otherwise = "feed_price" if abs(gap) < estimated else "unnamed"
     if category == "low":
         if not all(scorable(t, pf) for t in tix for pf, _ in t.pools):
             return "unscorable_entry"
         same = Counter((p.cents, str(p.received)[:10]) for p in ref_payouts)
         if gap == sum(cents * (n - 1) for (cents, _), n in same.items()):
             return "repeated_message"
-        if any(w.get("estimate") for w in ref_wins):
-            return "feed_price"
-        return "unnamed"
-    if any(w.get("estimate") for w in ref_wins):
-        return "feed_price"
+        return otherwise
     per_draw = {}
     for w in ref_wins:
         per_draw[w["date"]] = per_draw.get(w["date"], 0) + round(w["amount"] * 100)
@@ -607,7 +609,7 @@ def disagreement_reason(category, gap, tix, ref_wins, ref_payouts, newest_paid):
         return "after_last_message"
     if -gap in per_draw.values():
         return "no_message_for_draw"
-    return "unnamed"
+    return otherwise
 
 
 def reconcile(tickets, wins, payouts):
@@ -803,17 +805,20 @@ def reconcile_report(records):
     # Folding it in as 0 prices those references at nothing and charges the
     # whole of their payout to the gap - the cardinal rule broken on the money
     # line, "not checkable" read as "checked, won nothing". The comparison is
-    # therefore drawn over the SCORED references on both sides, and the rest
-    # are named rather than absorbed.
-    paid_total = sum(r["paid_cents"] or 0 for r in records)
-    scored = [r for r in records if r["computed_cents"] is not None]
-    unscorable = len(records) - len(scored)
-    paid_scored = sum(r["paid_cents"] or 0 for r in scored)
+    # therefore drawn over the references that are PAID and SCORED, on both
+    # sides, and the rest are named rather than absorbed: an unpaid win has no
+    # payment to compare with, so its prize is on a line of its own.
+    paid = [r for r in records if r["paid_cents"] is not None]
+    unpaid = [r for r in records if r["paid_cents"] is None]
+    paid_total = sum(r["paid_cents"] for r in paid)
+    scored = [r for r in paid if r["computed_cents"] is not None]
+    unscorable = len(paid) - len(scored)
+    paid_scored = sum(r["paid_cents"] for r in scored)
     computed_total = sum(r["computed_cents"] for r in scored)
 
     lines = [
         f"THE BANK PAID R{paid_total / 100:,.2f} over "
-        f"{sum(1 for r in records if r['paid_cents'])} references.",
+        f"{len(paid)} references.",
         f"  Of those, {len(scored)} could be scored: the bank paid "
         f"R{paid_scored / 100:,.2f} and this app computes "
         f"R{computed_total / 100:,.2f}.",
@@ -824,6 +829,13 @@ def reconcile_report(records):
             f"  {unscorable} reference{'s' if unscorable > 1 else ''} "
             f"{'are' if unscorable > 1 else 'is'} OUTSIDE that comparison: "
             f"nothing could be scored, which is not a zero"
+        )
+    if unpaid:
+        unpaid_total = sum(r["computed_cents"] or 0 for r in unpaid)
+        lines.append(
+            f"  {len(unpaid)} more reference{'s' if len(unpaid) > 1 else ''} "
+            f"with no payment, computed at R{unpaid_total / 100:,.2f}, "
+            f"{'are' if len(unpaid) > 1 else 'is'} outside it too"
         )
     for key in CATEGORY_NOTE:
         if counts[key]:

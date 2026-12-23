@@ -288,6 +288,11 @@ normal, and one from 2025 is not.
 LOTTO-0032 consume one convention rather than two. `__main__` prints it above
 the existing claimable list.
 
+**The comparison line covers the references that are both paid and scored**, on
+both sides. A payment nothing could score and a win with no payment each have
+one side only, so each is counted on a line of its own and neither is in the
+two totals or their difference.
+
 **A dump with no parsable payout prints that it has none** (INV-47). This is
 the cardinal rule applied to this feature: after a bank wording change the
 pattern in §4.1 matches nothing, and a reconciliation that then reports
@@ -404,7 +409,7 @@ scoring its 1,238 entries — it is not observable.
   reference the app computed a win for satisfies `unpaid`'s condition, so a
   report that keeps the table announces 78 prizes the bank never paid — the category §4.3
   calls the dangerous direction, filled entirely with fiction.
-- **INV-80** — Every `low` and `high` record carries a `reason` from `check.py::REASON_NOTE`, read from the data by `disagreement_reason()`, and every other category carries `None`. A record that fits no reason reads `unnamed`, and `reconcile_report()` prints each reason's count. A reason moves no figure and no category (INV-43). Added 2026-10-30 (LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-80  disagreements_are_named  PASS  8 reasons and near misses; reconcile() moves no figure`. Breaks `reason_never_unnamed` and `reason_moves_figure` each redden that case alone. *Breaks when:* a classifier names everything, which empties the pile by hiding what is in it; or naming a reason adopts the bank's figure..
+- **INV-80** — Every `low` and `high` record carries a `reason` from `check.py::REASON_NOTE`, read from the data by `disagreement_reason()`, and every other category carries `None`. A record that fits no reason reads `unnamed`, and `reconcile_report()` prints each reason's count. The reasons the figures can show exactly are asked first. `feed_price` is asked last, and only where the gap is smaller than the reference's estimated prizes together, because an estimate elsewhere on the ticket does not explain a missing payment. That bound is a judgement: past it the reference reads `unnamed`, which is the safe side. A reason moves no figure and no category (INV-43). Added 2026-10-30 (LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-80  disagreements_are_named  PASS  14 reasons and near misses; reconcile() moves no figure`. Breaks `reason_never_unnamed`, `reason_moves_figure`, `estimate_named_first` and `estimate_any_size` each redden that case alone. *Breaks when:* a classifier names everything, which empties the pile by hiding what is in it; or naming a reason adopts the bank's figure..
 
 ## 6. Failure modes
 
@@ -500,6 +505,7 @@ be putting real content where that check cannot see it.
 | `unpaid_carries_draw_date` | INV-46 |
 | `no_payouts_is_not_agreement` | INV-47 |
 | `disagreements_are_named` | INV-80 |
+| `report_compares_paid_with_scored` | §4.4's comparison line, break `unpaid_in_the_totals` |
 
 ### 7.1 The census command
 
@@ -635,9 +641,10 @@ print(len(p), len({re.sub(r'VAS\d+','R',re.sub(r'[\d][\d,.]*','N',x)).strip() fo
 | INV-80 | `tools/verify_payouts.py::disagreements_are_named`, on synthetic records. Whether the real pile is empty is printed by `python3 check.py`, not asserted: §8 rejects asserting a count |
 | §4.1 — the payout pattern still matches the bank's wording | **nothing** — INV-47 catches the *consequence* (a census of zero) but nothing validates the pattern against wording that has not been written yet. Same exposure as `GAME_MAP`, which cost LOTTO-0031. |
 | §4.3 — that the seven categories are the *right* seven | **nothing** — INV-45 checks they partition, not that the split is meaningful. A category nobody reads is invisible to every check here. |
-| §4.4 — the report's wording | **nothing** — `reconcile_report()` returns lines, so a case could assert them, and this spec does not require one. Deferred deliberately: LOTTO-0032 renders the same data and its wording rules belong with it. |
+| §4.4 — which references the report's totals cover | `tools/verify_payouts.py::report_compares_paid_with_scored` |
+| §4.4 — the rest of the report's wording | **nothing** — LOTTO-0032 renders the same data, and its wording rules belong with it. |
 
-Three of eleven rows say `nothing`. All three are about the boundary between
+The rows that say `nothing` are all about the boundary between
 this project and the bank's wording, or about a judgement no assertion can make.
 
 ## 11. Cross-doc impact
