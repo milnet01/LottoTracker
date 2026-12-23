@@ -698,7 +698,8 @@ thing on the page with a deadline:
    marked distinctly, because §6's build-time expiry makes today's the one the
    page can be wrong about. **Empty state:** *No unexpired win is waiting on
    the bank.* That sentence is true only because missing payout data puts
-   every win here as *payment unknown* rather than emptying the section.
+   every win here as *payment unknown* rather than emptying the section. It
+   points at the uncheckable banner only when that banner is drawn.
    Where the user has accepted every waiting win, it and the Overview's read
    *No win is waiting on the bank that you have not accepted.* Each row has an
    **Accept** button.
@@ -1412,14 +1413,15 @@ them unqualified.
   headings with no dropdown left to sort by.
 
 - **INV-86** — The page is a centred column, 75% of the window's width and never
-  narrower than `90rem` while the window has room, which is what the widest
+  narrower than `99rem` while the window has room, which is what the widest
   table needs. Ticket-table cells stay on one line, except the *Payment* and *Why
-  not* text. A window of `90rem` or narrower shows each row as a card of labelled
-  lines. Added 2026-11-02 (LOTTO-0087).
+  not* text. A window of `99rem` or narrower shows each row as a card of labelled
+  lines. Added 2026-11-02 (LOTTO-0087); the figure was `90rem` until 2026-12-23,
+  too narrow for the Accept and Undo buttons (LOTTO-0007 (z)).
   *Test:* `tools/verify_page.py`, case `page_follows_window_width` — the rules
   in the rendered CSS. Breaks `capped_width` and `no_cards`. **It reads the CSS;
-  whether a table fits needs a browser**, and was checked by hand at three widths
-  on 2026-11-02.
+  whether a table fits needs a browser**, and was measured in headless Chrome on
+  2026-12-23, with a full Lotto 5 Max win, from 1280 to 2200 px.
   *Breaks when:* the column is capped below what the widest table needs, or the
   narrow rule stops stacking the rows.
 
@@ -2071,6 +2073,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0007-z-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0007 (z): INV-86's column floor and card width move from `90rem` to `99rem`, measured, because the Accept and Undo buttons were cut off; §4.5's empty *Not yet paid* names the banner only when one is drawn (case `empty_wins_name_a_real_banner`). |
 | 0156-impl | 2026-12-22 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0156: the last good model and settled draws' prize tables are kept on disk (INV-137, INV-138), a failure is said in words (INV-139), and the poll survives a hung request (INV-140). INV-17 and INV-18 say how they meet the kept files. |
 | 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.7 names the phone's third setting, `wifi_refresh`; §10 says the HTML is rendered per request, not held. |
 | 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §4.2 names the memos LOTTO-0133 added, and `refresh()` clears every memo before the build and again after it. INV-17 covers all of them; breaks `feed_kept` and `memos_held_after` added. |

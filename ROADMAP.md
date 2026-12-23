@@ -3875,6 +3875,15 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   and the pipe reads as "no code file", so a code push would skip the
   gate. The three other hits can only fail a good run or skip a retry.
   Fix: feed grep with `<<<`.
+  (z) and (aa) fixed 2026-12-23. (z): the column floor and the card
+  width move from 90rem to 99rem (LOTTO-0002 INV-86). Measured in
+  headless Chrome, a full Lotto 5 Max win needed 1517 px of a 1400 px
+  box, so Accept was cut off too; every table now fits from 1280 to
+  2200 px. Not yet paid names the banner only when one is drawn:
+  verify_page.py::empty_wins_name_a_real_banner. (aa): local-CI.sh feeds
+  every grep -q with <<<. The defect is real: with a.py among 3,000 .md
+  files the old script said docs only
+  (verify_hooks.py::long_file_list_keeps_its_code, red then green).
   Source: cold-eyes-2026-08-01 loop 3.
 
 - ✅ [LOTTO-0026] **A feed-side rename of `MATCH n` scores every line as a loss.**

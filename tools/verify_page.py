@@ -791,6 +791,22 @@ def counts_read_as_english():
              f"the {head} heading is not right-aligned over its figures")
 
 
+def empty_wins_name_a_real_banner():
+    """LOTTO-0007 (z): Not yet paid points at the banner only when one is drawn."""
+    temp_home()
+    counts = {"entries": 3, "uncheckable": 0, "too_old": 0, "no_pool": 0,
+              "wholly": 0, "partly": 0}
+    clean = render_pure(fixture_model(wins=[], uncheckable=counts))
+    need("cannot be checked." not in clean, "a banner is drawn with nothing uncheckable")
+    need("see the banner above" not in clean,
+         "Not yet paid points at a banner that is not on the page")
+    some = render_pure(fixture_model(
+        wins=[], uncheckable=dict(counts, uncheckable=1, no_pool=1, partly=1)))
+    need("cannot be checked." in some, "the uncheckable banner is missing")
+    need("see the banner above" in fold_of(some, "wins"),
+         "Not yet paid does not point at the banner that explains it")
+
+
 def deadline_only_when_unpaid():
     """LOTTO-0002 INV-70: a deadline only on an unexpired win the bank has not
     paid, and every win shown names its payment state in words (LOTTO-0011).
@@ -3186,7 +3202,7 @@ def page_follows_window_width():
     if column is None:
         raise Fail("there is no column rule")
     need("margin:0 auto" in column.group(1), "the column is not centred")
-    need("width:max(75%,90rem)" in column.group(1),
+    need("width:max(75%,99rem)" in column.group(1),
          "the column is not 75% of the window, floored at the widest table")
     need("max-width:100%" in column.group(1),
          "the column can run wider than a narrow window")
@@ -3196,6 +3212,9 @@ def page_follows_window_width():
         raise Fail("nothing changes the layout on a narrow window")
     need(".cards td{" in media.group(1) and "display:block" in media.group(1),
          "a narrow window does not stack the rows into cards")
+    # A window between the two figures would get a table its column cannot hold.
+    need(html.count("(max-width:99rem)") == 2,
+         "the cards do not start where the column stops fitting the widest table")
     need("attr(data-label)" in media.group(1),
          "a card's lines carry no labels")
     need('class="tablewrap cards"' in html,
@@ -4631,6 +4650,7 @@ CASES = [
     ("numbers_chosen_and_drawn", "INV-48", numbers_chosen_and_drawn),
     ("theme_is_dark_and_readable", "INV-62", theme_is_dark_and_readable),
     ("counts_read_as_english", "0007(w)", counts_read_as_english),
+    ("empty_wins_name_a_real_banner", "0007(z)", empty_wins_name_a_real_banner),
     ("division_gap_shown", "INV-121", division_gap_shown),
     ("deadline_only_when_unpaid", "INV-70", deadline_only_when_unpaid),
     ("unscored_month_not_zero", "INV-71", unscored_month_not_zero),
@@ -4769,6 +4789,7 @@ BREAKS = {
     "ball_without_colour": "theme_is_dark_and_readable",
     "theme_unreadable_palette": "theme_is_dark_and_readable",
     "plural_ignored": "counts_read_as_english",
+    "banner_always_named": "empty_wins_name_a_real_banner",
     "deadline_on_paid_win": "deadline_only_when_unpaid",
     "unscored_month_shows_zero": "unscored_month_not_zero",
     "quiet_judged_at_build": "sms_quiet_on_page",
@@ -4874,9 +4895,9 @@ def apply_render_breaks():
         page.JS = page.JS.replace(
             'if(r.getAttribute("data-check")==="no")hiddenNo++', "")
     if broken("capped_width"):
-        page.CSS = page.CSS.replace("width:max(75%,90rem)", "width:64rem")
+        page.CSS = page.CSS.replace("width:max(75%,99rem)", "width:64rem")
     if broken("no_cards"):
-        page.CSS = page.CSS.replace("@media(max-width:90rem)", "@media print")
+        page.CSS = page.CSS.replace("@media(max-width:99rem)", "@media print")
     if broken("estimate_unmarked"):
         real_render_e = page.render
         page.render = lambda model, token: real_render_e(model, token).replace(
@@ -5011,6 +5032,10 @@ def apply_render_breaks():
     if broken("deadline_on_paid_win"):
         # The "Claimable now" page INV-70 replaces: section 1 on expiry alone.
         page.waiting_wins = lambda wins: [w for w in wins if not w.get("expired")]
+    if broken("banner_always_named"):
+        real_wins_b = page._wins_section
+        page._wins_section = lambda m: real_wins_b(m).replace(
+            "could be checked.", "could be checked &mdash; see the banner above.")
     if broken("plural_ignored"):
         page._count = lambda n, one, many: f"{n:,} {many}"
     if broken("unscored_month_shows_zero"):

@@ -102,8 +102,10 @@ if [ "$CI_ONLY" -eq 0 ]; then
         fi
     done
     changed=$(printf '%s\n' "$changed" | grep -v '^$' | sort -u)
+    # No `printf | grep -q` in this script: grep stops at its first hit, printf then
+    # fails on the closed pipe, and pipefail reads the hit as a miss.
     if [ "$unknown" -eq 0 ] && [ -n "$changed" ] \
-            && ! printf '%s\n' "$changed" | grep -qv '\.md$'; then
+            && ! grep -qv '\.md$' <<< "$changed"; then
         SCOPE=docs
     fi
     head=$(git rev-parse HEAD 2>/dev/null)
@@ -143,7 +145,7 @@ if [ "$FORCE" -eq 0 ] && [ "$SCOPE" = docs ]; then
         echo "local-CI: FAIL"
         exit 1
     fi
-    if ! printf '%s' "$out" | grep -q 'content+pattern'; then
+    if ! grep -q 'content+pattern' <<< "$out"; then
         printf '  %-32s FAIL\n' "privacy ran at full strength"
         printf '       | %s\n' "verify_privacy.py degraded to pattern-only - lotto_sms_raw.txt is missing, so the content comparison never ran."
         echo "local-CI: FAIL"
@@ -276,7 +278,7 @@ if [ "$CI_ONLY" -eq 0 ]; then
     # mode. Locally the dump is present, so "pattern only" is a broken gate
     # reporting success - precisely the "no data reads as no finding" shape
     # this project forbids everywhere else.
-    if printf '%s' "$PRIVACY_OUT" | grep -q 'content+pattern'; then
+    if grep -q 'content+pattern' <<< "$PRIVACY_OUT"; then
         printf '  %-32s PASS\n' "privacy ran at full strength"
     else
         fail "privacy ran at full strength" \
@@ -326,7 +328,7 @@ if [ "$CI_ONLY" -eq 0 ]; then
         out=$(LOTTO_RESULTS_REPLAY="$RECORDING" LOTTO_GATE_FETCH_CACHE="$FETCH_CACHE" \
               python3 "$1" 2>&1); rc=$?
         if [ "$rc" -ne 0 ] && [ ! -e "$FETCH_CACHE/rerecorded" ] \
-           && printf '%s' "$out" | grep -q 'record_results.py'; then
+           && grep -q 'record_results.py' <<< "$out"; then
             : > "$FETCH_CACHE/rerecorded"   # once per gate run: run() is a subshell
             python3 tools/record_results.py > /dev/null 2>&1
             out=$(LOTTO_RESULTS_REPLAY="$RECORDING" LOTTO_GATE_FETCH_CACHE="$FETCH_CACHE" \

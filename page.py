@@ -699,7 +699,10 @@ def _wins_section(model):
         unread = ('<p class="notcheckable">Your accepted wins could not be read, '
                   "so they show here again.</p>")
     if not live:
-        body = f'<p class="muted">{_none_waiting(wins)} &mdash; see the banner above.</p>'
+        # Only where render() draws that banner: with every entry checkable there is none.
+        ending = (" &mdash; see the banner above."
+                  if _uncheckable_banner(model.get("uncheckable")) else ".")
+        body = f'<p class="muted">{_none_waiting(wins)}{ending}</p>'
     else:
         rows = []
         for w in live:
@@ -1464,7 +1467,7 @@ THEME_BOOT = (
 BASE_CSS = """
 body{font:1.125rem/1.55 "Atkinson Hyperlegible Next",system-ui,sans-serif;margin:0;
  color:var(--fg);background:var(--bg)}
-.column{box-sizing:border-box;width:max(75%,90rem);max-width:100%;margin:0 auto;padding:0 1.25rem}
+.column{box-sizing:border-box;width:max(75%,99rem);max-width:100%;margin:0 auto;padding:0 1.25rem}
 main.column{padding-top:1.5rem;padding-bottom:3rem}
 .topbar{position:sticky;top:0;z-index:10;background:var(--panel);
  background:color-mix(in srgb,var(--panel) 90%,transparent);backdrop-filter:blur(12px);
@@ -1666,10 +1669,10 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
 /* Not checkable is a dashed badge, never a figure: it must not read as a zero. */
 .nc{padding:0 .4rem;border:2px dashed currentColor;border-radius:.4rem;font-weight:700;
  -webkit-box-decoration-break:clone;box-decoration-break:clone}
-/* Narrower than the column's 90rem floor, which is what the widest table needs: each
+/* Narrower than the column's 99rem floor, which is what the widest table needs: each
    row becomes a card, one labelled line per cell. The labels are copied from the
    headings by JS below (INV-86). */
-@media(max-width:90rem){
+@media(max-width:99rem){
  .cards thead{display:none}
  .cards table,.cards tbody,.cards tr,.cards td{display:block}
  .cards tr{background:var(--panel);border:1px solid var(--line);border-radius:.7rem;margin:.8rem 0;padding:.6rem .5rem}
@@ -1722,7 +1725,7 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
  .runfacts{padding:0 1.4rem 1.1rem}
 }
 /* Room for more than one column: a card lays its fields out across, not one long list. */
-@media(min-width:36rem) and (max-width:90rem){
+@media(min-width:36rem) and (max-width:99rem){
  .cards tr{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:0 1rem}
 }
 @media(max-width:36rem){

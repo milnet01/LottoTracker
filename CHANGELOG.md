@@ -46,6 +46,16 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A payout, an account number, a balance or a saved message's header copied
   into a file or a commit message now stops the commit, even with the ticket
   reference removed. Before, only the reference gave such a message away.
+- **The Accept and Undo buttons are no longer cut off** (LOTTO-0007)
+  On many window sizes the Wins tab's tables were wider than the page, so the
+  button at the end of a row needed a sideways scroll. The page is now wide
+  enough for them, and a window too narrow for that shows cards instead.
+- **"See the banner above" shows only when there is a banner** (LOTTO-0007)
+  With no win waiting and every entry checkable, the Wins tab pointed at a
+  notice that was not on the page.
+- **A very long list of changed files can no longer skip the pre-push checks** (LOTTO-0007)
+  The check could take such a push for documentation only, even with code in
+  it. It had not been seen happening on a real push.
 
 ## [1.2.0] - 2026-12-23
 

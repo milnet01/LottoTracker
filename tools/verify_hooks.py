@@ -212,6 +212,25 @@ def unknown_remote_sha_runs_all():
     return "unknown remote sha -> full gate; docs-only range -> docs"
 
 
+def long_file_list_keeps_its_code():
+    """LOTTO-0007 (aa): a code file among thousands of .md files is still seen.
+
+    Under pipefail, `printf | grep -q` reads as "no match" when grep stops at
+    an early hit and printf is still writing. The list must outgrow a pipe."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        write(tmp, "a.py", "x = 1\n")
+        for n in range(3000):
+            write(tmp, f"note-{n:04d}-{'x' * 100}.md", "note\n")
+        git(tmp, "add", "-A")
+        # No hooks: the privacy check over this many files is not the subject.
+        done = git(tmp, "commit", "-q", "-m", "many files", "--no-verify")
+        need(done.returncode == 0, f"commit failed: {done.stderr[-200:]}")
+        out = scope(tmp, f"{base}..HEAD")
+    need("scope: full" in out, f"a code file in a long list read as docs only: {out.strip()!r}")
+    return "a.py among 3,000 .md files -> full gate"
+
+
 def deletion_only_runs_scan_only():
     """A push that only deletes a ref runs the secret scan and no gate; it
     used to fall back to upstream..HEAD and gate unrelated work."""
@@ -367,6 +386,7 @@ CASES = [
     ("hook_refuses_commit", "LOTTO-0004", hook_refuses_commit),
     ("new_ref_reads_its_commits", "LOTTO-0110", new_ref_reads_its_commits),
     ("unknown_remote_sha_runs_all", "LOTTO-0110", unknown_remote_sha_runs_all),
+    ("long_file_list_keeps_its_code", "0007(aa)", long_file_list_keeps_its_code),
     ("deletion_only_runs_scan_only", "LOTTO-0110", deletion_only_runs_scan_only),
     ("pushed_commits_are_read", "LOTTO-0109", pushed_commits_are_read),
     ("tip_not_head_refused", "LOTTO-0109", tip_not_head_refused),
