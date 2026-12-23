@@ -1,6 +1,6 @@
 # ADR-0009 — Every date is South African time, read through `clock.py`
 
-**Status:** Accepted, 2026-09-25 (first recorded in `CLAUDE.md`, commit 3c11027; LOTTO-0066).
+**Status:** Accepted, 2026-09-25 (first recorded in `CLAUDE.md`, commit 54bc82a; LOTTO-0066).
 **Enforced by:** LOTTO-0034 INV-64 (`tools/verify_expiry.py`).
 
 ## Context

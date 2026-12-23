@@ -1,6 +1,6 @@
 # ADR-0012 — Source-agreement comparison is set-based
 
-**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit 57933a9).
+**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit cf12168).
 **Enforced by:** LOTTO-0001 INV-3 (`tools/verify_sources.py`).
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0004 — Lotto Multiplay expands; an oversized PowerBall or Daily board is uncheckable
 
-**Status:** Accepted, 2026-08-01 for Multiplay (commit 57933a9); 2026-10-15 for oversized boards (commit ac6b0bc, LOTTO-0007 (d)).
+**Status:** Accepted, 2026-08-01 for Multiplay (commit cf12168); 2026-10-15 for oversized boards (commit 66c6e06, LOTTO-0007 (d)).
 **Enforced by:** LOTTO-0001 INV-2 and INV-67 (`tools/verify_boards.py`).
 
 ## Context

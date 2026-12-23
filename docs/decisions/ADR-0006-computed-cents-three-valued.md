@@ -1,6 +1,6 @@
 # ADR-0006 — `computed_cents` is three-valued
 
-**Status:** Accepted, 2026-08-19 (first recorded in `CLAUDE.md`, commit ac21c52; LOTTO-0029).
+**Status:** Accepted, 2026-08-19 (first recorded in `CLAUDE.md`, commit fb8de9f; LOTTO-0029).
 **Enforced by:** LOTTO-0009 INV-11; LOTTO-0029's reconciliation cases in `tools/verify_payouts.py`.
 
 ## Context

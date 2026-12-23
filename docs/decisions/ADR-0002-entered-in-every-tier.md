@@ -1,6 +1,6 @@
 # ADR-0002 — A ticket is entered in every tier its price paid for
 
-**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit 13bd21b; LOTTO-0009).
+**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit b4b88c9; LOTTO-0009).
 **Enforced by:** LOTTO-0009 INV-7, INV-8, INV-9 (`tools/verify_pools.py`).
 
 ## Context

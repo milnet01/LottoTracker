@@ -1,6 +1,6 @@
 # ADR-0008 — The re-buy warning reads the calendar, never the results
 
-**Status:** Accepted, 2026-08-22 (first recorded in `CLAUDE.md`, commit 425049b; LOTTO-0034).
+**Status:** Accepted, 2026-08-22 (first recorded in `CLAUDE.md`, commit 3362a06; LOTTO-0034).
 **Enforced by:** LOTTO-0034 INV-49 and INV-50 (`tools/verify_expiry.py`).
 
 ## Context

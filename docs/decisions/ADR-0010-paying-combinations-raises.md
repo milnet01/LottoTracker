@@ -1,6 +1,6 @@
 # ADR-0010 — `paying_combinations()` raises on a pool with no recent draw
 
-**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit 57933a9).
+**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit cf12168).
 **Enforced by:** no invariant is named in the decision's text.
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0007 — No parsable payout means no category census
 
-**Status:** Accepted, 2026-08-19 (first recorded in `CLAUDE.md`, commit ac21c52; LOTTO-0029).
+**Status:** Accepted, 2026-08-19 (first recorded in `CLAUDE.md`, commit fb8de9f; LOTTO-0029).
 **Enforced by:** LOTTO-0029 INV-47 (`tools/verify_payouts.py::no_payouts_is_not_agreement`).
 
 ## Context

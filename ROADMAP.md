@@ -1176,20 +1176,26 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
 
-- 📋 [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
+- 🚧 [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
   Found 2026-11-28 by running the new per-commit privacy scan over all
   history: python3 tools/verify_privacy.py --require-content --commits HEAD
   reports matches in five commits from 2026-08-01 to 2026-08-19, every one
   already on origin (a public repository). Four hold dump lines (board,
   date, header) in tickets.py, the LOTTO-0001 spec and verify_watch.py,
   plus one commit message; one holds three reference-shaped strings in
-  verify_payouts.py. The tree was scrubbed later (e6ff02f, f97e128); the
+  verify_payouts.py. The tree was scrubbed later (a8d545a, eaabfd3); the
   history was not. Fixing it means rewriting history and force-pushing,
   which is the user's call. Not scheduled until they decide.
   User ruling 2026-11-28: rewrite the history, in its own session after
   the review-fix sessions (after session 18's push). Back up first; the
   rewrite replaces the remote history, including the
   claude/eloquent-allen-4dhhz5 branch.
+  Rewritten 2026-12-23 with git filter-repo, the user approving the
+  force-push. Four commits' files and one commit message changed; every
+  tip and release tree is identical. The scan over all rewritten history
+  reports 0 leaks. Commit hashes quoted in the documents were moved to
+  their new values. Still open: GitHub's read-only refs/pull/1/head keeps
+  the old history, and only GitHub Support can remove it.
   **Layman:** Old versions of a few files on GitHub still hold copies of real lottery messages, even though today's files are clean.
   Kind: security.
   Source: LOTTO-0109-history-scan-2026-11-28.
@@ -3232,7 +3238,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Open for the user: a reload after Accept lands on the Overview tab,
   because LOTTO-0002 INV-89 says tabs store nothing. Loop log in the
   spec's section 12.
-  Built 2026-11-18 from the accepted spec (commit bbf8161): Accept and
+  Built 2026-11-18 from the accepted spec (commit 90c7028): Accept and
   Undo on the Wins tab, an Accepted by you fold, POST /accept, and
   accepted.json in the data folder (gitignored). A reload keeps the open
   tab (the user, 2026-11-18). LOTTO-0002 and LOTTO-0014 amended.
@@ -3738,10 +3744,10 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   (t) decided by the user 2026-09-25: remove the verifier counts from
   ci.yml and CLAUDE.md and point both at local-CI.sh, which keeps the
   explanation. No file carries a count.
-  (v) fixed 2026-09-25 (9f57ed4): the three comments now say
+  (v) fixed 2026-09-25 (3e76fd2): the three comments now say
   LOTTO_NO_BUILD skips only the opening build, and that /settings and
   /status, never /refresh, keep the children offline. (t) fixed
-  2026-09-25 (dc20bee): the counts are gone from ci.yml, local-CI.sh and
+  2026-09-25 (89fc86e): the counts are gone from ci.yml, local-CI.sh and
   CLAUDE.md; local-CI.sh names the set.
   (u) fixed 2026-09-25 at the user's request ("please resolve"): all
   four tools now report zero, and each has a contract. yamllint:
@@ -4916,7 +4922,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   lane CRITICAL/HIGH counts and closing commits are supported; raw and
   dismissed counts per lane are not, and the file says so. CLAUDE.md now
   says every review-code sweep leaves a record file in docs/reviews/. The
-  four linters joined ./local-CI.sh's local lane (d04d2b4).
+  four linters joined ./local-CI.sh's local lane (aac4ccb).
   **Layman:** The biggest code review this project has run left no report - only to-do items - so nobody can check what it actually found.
   Kind: doc.
   Source: session-audit-2026-09-02 backlog tally.

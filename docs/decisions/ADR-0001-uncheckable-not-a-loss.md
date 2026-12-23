@@ -1,6 +1,6 @@
 # ADR-0001 — An entry nothing can score is uncheckable, not a loss
 
-**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit 57933a9).
+**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit cf12168).
 **Enforced by:** LOTTO-0009 INV-11 (`tools/verify_pools.py`); `check.py::uncheckable_report()`.
 
 ## Context

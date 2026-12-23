@@ -1,6 +1,6 @@
 # ADR-0003 — The PowerBall is the final number on a board line
 
-**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit 57933a9).
+**Status:** Accepted, 2026-08-01 (first recorded in `CLAUDE.md`, commit cf12168).
 **Enforced by:** LOTTO-0001 INV-1.
 
 ## Context
