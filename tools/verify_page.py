@@ -2226,6 +2226,184 @@ def tray_scores_an_arrival():
          f"the tray said {got['said']}")
 
 
+# A real LottoTray over stand-ins, taken through one failure of each kind.
+# Prints the tooltip and every notice, each with its fault flag.
+TRAY_FAULTS_PROBE = r'''
+import json, os, sys, time
+sys.path.insert(0, {root!r})
+from PySide6.QtWidgets import QApplication
+import supervise, tray
+
+app = QApplication([])
+tray.POLL_MS = 10 ** 7
+tray.dump_size = lambda: 0
+supervise.expiry_notices = lambda today: []
+supervise.sms_quiet_notices = lambda today: []
+
+
+def no_browser(url):
+    raise RuntimeError("no display")
+
+
+supervise.open_browser = no_browser
+brk = os.environ.get("LOTTO_BREAK")
+if brk == "tooltip_sticks":
+    real_begin = tray.LottoTray._begin
+
+    def keeps_shown(self, *a, **k):
+        shown = self.shown_on
+        real_begin(self, *a, **k)
+        self.shown_on = shown
+
+    tray.LottoTray._begin = keeps_shown
+if brk == "refresh_failure_looks_fine":
+    tray.LottoTray._say_refreshed = lambda self, ok, msg: self.note(
+        supervise.refresh_message(msg, self.sup.found))
+if brk == "browser_error_blames_server":
+    tray.opened_in_browser = no_browser
+if brk == "late_death_unsaid":
+    tray.LottoTray.check_watcher = lambda self: None
+
+
+class FakeSup:
+    url = "http://127.0.0.1:65000"
+    found = None
+
+    def is_running(self):
+        return True
+
+    def is_ready(self, timeout=10.0):
+        return True
+
+    def refresh(self, wait_turn=False):
+        return supervise.REFRESH_FAILED
+
+
+def watcher():
+    w = supervise.SmsWatch([sys.executable, "-c", "import time; time.sleep(60)"])
+    w.start()
+    return w
+
+
+w = watcher()
+t = tray.LottoTray(FakeSup(), w)
+t.check_results_this_evening = lambda: None
+said = []
+t.note = lambda body, bad=False: said.append([body, bad])
+
+
+def finish():
+    deadline = time.monotonic() + 10
+    while t.busy and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+out = {{}}
+try:
+    t.sync()
+    out["resting"] = t.toolTip()
+    t.refresh()
+    out["working"] = t.toolTip()
+    finish()
+    out["after"] = t.toolTip()
+    out["refresh"], said[:] = list(said), []
+    t.open_page()
+    finish()
+    out["browser"], said[:] = list(said), []
+    w.child.kill()
+    w.child.wait()
+    t.sync()
+    t.sync()
+    out["died"], said[:] = list(said), []
+    t.watch = w = watcher()
+    w.stop()
+    t.sync()
+    out["stopped"] = list(said)
+finally:
+    w.stop()
+print(json.dumps(out))
+'''
+
+
+def tray_says_what_failed():
+    """INV-152, LOTTO-0013 §4.3 and §6 — the tooltip returns to rest after an
+    action, a failure looks like one, and a watcher that dies late is said once."""
+    temp_home()
+    out = subprocess.run(
+        [sys.executable, "-c", TRAY_FAULTS_PROBE.format(root=ROOT)],
+        cwd=ROOT, capture_output=True, text=True, timeout=60, env=_probe_env(),
+    )
+    need(out.returncode == 0, f"the faults probe died: {out.stderr.strip()[:400]}")
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    need("refreshing" in got["working"], f"no in-flight tooltip: {got['working']!r}")
+    need(got["after"] == got["resting"],
+         f"after a refresh the tooltip still reads {got['after']!r}")
+    need(got["refresh"] == [[supervise.REFRESH_MESSAGE[supervise.REFRESH_FAILED], True]],
+         f"a failed refresh was not shown as a fault: {got['refresh']}")
+    need(len(got["browser"]) == 1 and got["browser"][0][1]
+         and "http://127.0.0.1:65000" in got["browser"][0][0]
+         and "server" not in got["browser"][0][0],
+         f"a browser that raised was reported as {got['browser']}")
+    need(got["died"] == [[supervise.WATCHER_STOPPED_NOTICE, True]],
+         f"a watcher that died later gave {got['died']}")
+    need(got["stopped"] == [], f"a watcher that was stopped gave {got['stopped']}")
+
+
+# Quit from the menu while an older-results download that lasts a minute runs.
+TRAY_QUIT_PROBE = r'''
+import os, sys, time
+sys.path.insert(0, {root!r})
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+import supervise, tray
+
+app = QApplication([])
+tray.POLL_MS = 10 ** 7
+tray.dump_size = lambda: 0
+supervise.fetch_older = lambda: time.sleep(60)
+if os.environ.get("LOTTO_BREAK") == "quit_waits_for_fetch":
+    real_async = tray.run_async
+    tray.run_async = lambda fn, on_done, outlives_quit=False: real_async(fn, on_done)
+
+
+class FakeSup:
+    def stop(self, timeout=5.0, final=False):
+        pass
+
+
+t = tray.LottoTray(FakeSup())
+t.fetch_older()
+QTimer.singleShot(300, t.quit)
+app.exec()
+print("quit", flush=True)
+raise SystemExit(0)
+'''
+
+
+def quit_does_not_wait_for_fetch():
+    """INV-153 — quitting during Fetch older results ends the process inside
+    the bound LOTTO-0013 §4.1 gives a quit."""
+    temp_home()
+    proc = subprocess.Popen(
+        [sys.executable, "-c", TRAY_QUIT_PROBE.format(root=ROOT)],
+        cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        env=_probe_env(),
+    )
+    try:
+        assert proc.stdout is not None
+        need(proc.stdout.readline().strip() == "quit", "the event loop never ended")
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            raise Fail("the tray quit and its process stayed for the download") from None
+        need(proc.returncode == 0, f"the quit exited {proc.returncode}")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate()
+
+
 def _read_pids(path):
     if not os.path.exists(path):
         return {}
@@ -5329,6 +5507,8 @@ CASES = [
     ("tray_has_icon_before_show", "0105(b)", tray_has_icon_before_show),
     ("tray_toggle_stays_usable", "0118", tray_toggle_stays_usable),
     ("tray_scores_an_arrival", "INV-151", tray_scores_an_arrival),
+    ("tray_says_what_failed", "INV-152", tray_says_what_failed),
+    ("quit_does_not_wait_for_fetch", "INV-153", quit_does_not_wait_for_fetch),
     ("tray_startup_failures_reap", "0118", tray_startup_failures_reap),
     ("stop_never_raises_or_misses", "0118", stop_never_raises_or_misses),
     ("no_tray_ends_on_signal", "0118", no_tray_ends_on_signal),
@@ -5469,6 +5649,11 @@ BREAKS = {
     "arrival_not_retried": "arrival_refresh_waits_its_turn",
     "arrival_forgotten": "tray_scores_an_arrival",
     "arrival_skips_rebuy_check": "tray_scores_an_arrival",
+    "tooltip_sticks": "tray_says_what_failed",
+    "refresh_failure_looks_fine": "tray_says_what_failed",
+    "browser_error_blames_server": "tray_says_what_failed",
+    "late_death_unsaid": "tray_says_what_failed",
+    "quit_waits_for_fetch": "quit_does_not_wait_for_fetch",
     "port_silent_fallback": "port_from_environment",
     "lotto_port_wins": "port_from_environment",
     "supervisor_ignores_port": "port_from_environment",

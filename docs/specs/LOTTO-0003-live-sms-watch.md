@@ -277,6 +277,9 @@ Two things, and the first is not optional.
 for the child to fall over on its own imports (dbus-python absent, KDE Connect
 not running), off the GUI thread, and the tray raises a notification naming the
 cost: new tickets will not arrive on their own, import over the cable meanwhile.
+**The state poll says the same of a watcher that dies later**, through
+`SmsWatch.stopped_notice()`, which speaks once per start whichever check finds
+the death first (INV-152). Nothing restarts it.
 Silence here is this project's cardinal failure arriving by a new road — *no
 new tickets collected* looks exactly like *no new tickets won*.
 
@@ -411,6 +414,11 @@ object sets every field when it is made (LOTTO-0137).
 - **INV-36** — The watcher child is spawned, observed and reaped like the
   server; and a watcher that cannot start is reported in words that name what
   is lost, never silently.
+- **INV-152** — A watcher that ended without `stop()`, at startup or hours later,
+  is reported once, as a fault, in `supervise.WATCHER_STOPPED_NOTICE`. One that
+  was stopped is never reported.
+  *Test:* `tools/verify_page.py`, case `tray_says_what_failed`.
+  *Breaks when:* only the first seconds are watched (`--break late_death_unsaid`).
 - **INV-37** — A dump that grew is announced, and re-scored **when the server
   is running**; when it is not, the notice names *Start server* instead of
   claiming a refresh that is not happening. A dump that shrank is not
@@ -469,6 +477,7 @@ object sets every field when it is made (LOTTO-0137).
 
 | What goes wrong | What happens | Why that is the right answer |
 |---|---|---|
+| the watcher dies after startup | the tray says once, within a poll, that new tickets will not arrive | silence would read as "no new tickets" (INV-152) |
 | `dbus-python` absent | watcher exits non-zero naming the cable; tray notifies | nothing will ever work, so saying so beats a page that quietly stops growing |
 | KDE Connect not ready at start-up | says so and waits; retries until it answers | transient, and it is the NORMAL case at login — the tray starts before the phone re-pairs (§4.8) |
 | phone off, asleep or off the network | no signals; nothing written; catch-up on the next start | the dump is append-only, so a gap closes itself later |
@@ -633,6 +642,7 @@ which is idempotent — that is the safe direction of the two.
 | INV-35 | `tools/verify_watch.py::thread_state`, `::catch_up_targets` |
 | INV-36 | `tools/verify_watch.py::watcher_lifecycle`, `::absent_dbus_is_named` — **watcher half only**, see below |
 | INV-37 | `tools/verify_watch.py::notice_names_a_live_action` (the wording), `tools/verify_page.py::tray_scores_an_arrival` (the tray says it and refreshes) |
+| INV-152 | `tools/verify_page.py::tray_says_what_failed` |
 | INV-150 | `tools/verify_page.py::arrival_refresh_waits_its_turn`, `::tray_scores_an_arrival` |
 | INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump`, `::adb_import_keeps_the_dump` (the adb import takes the same lock) |
 | INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start), `::retry_waits_a_minute_after_gone` — see below |
@@ -642,11 +652,10 @@ which is idempotent — that is the safe direction of the two.
 
 **Three gaps, and none is a decision.**
 
-**INV-36's tray half is unchecked.** `absent_dbus_is_named` checks that
+**INV-36's row covers the watcher half only.** `absent_dbus_is_named` checks that
 `watch_sms.py`'s own exit message names the cable; the notification §4.7
-promises — `tray.main()`'s `watcher_checked` — is checked by nothing. The row
-above lists both cases against INV-36 and that is honest about the *watcher*
-half only.
+promises is INV-152's, checked for a watcher that dies later. That `tray._run()`
+runs the startup check is checked by nothing.
 
 **INV-37's wording and its delivery are checked apart.** Moving the decision
 into `supervise.new_ticket_notice()` made the sentence checkable from a

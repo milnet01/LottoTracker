@@ -355,7 +355,9 @@ for the same reason: its `quit()` calls `systemctl("stop", UNIT)` inline before
 timeouts, not one** — `stop()` waits `timeout` after `terminate()` and, if that
 expires, `timeout` again after `kill()` — so ten seconds in the worst case, and
 effectively instant whenever the child honours `SIGTERM`. That is the accepted
-cost.
+cost. **Qt also waits for its thread pool before the process can exit**, so a job
+that a reaped child does not end must not run there: *Fetch older results* runs
+on a daemon thread, which ends with the process (INV-153).
 
 **The token is minted per `start()`, not per process.** A Stop followed by a
 Start is a new run and gets a new token, which is what makes the restart case
@@ -504,7 +506,8 @@ in `Ants_Projects_Hub_Website/tray/ants-stats-tray.py` on 2026-08-02:
   `QThreadPool.globalInstance()`, and calls `on_done(ok, msg)` on the GUI thread
   — `ok` false and `msg` the exception text when `fn` raised. That is the shape
   of `run_async()` in the prior-art tray, and every notification in this section
-  is an `on_done` callback.
+  is an `on_done` callback. `outlives_quit=True` runs `fn` on a daemon thread
+  instead of the pool, for a job a quit cannot cut short (INV-153).
 - **A module-level set keeps each runnable's Python wrapper alive** while
   `QThreadPool` owns the C++ side (`_jobs` in that file). Without it the wrapper
   can be collected while the job is still running, which is a crash rather than
@@ -981,7 +984,7 @@ reason.
 
 ## 5. Invariants
 
-This document holds INV-19, INV-20, INV-23, INV-25, INV-99, INV-102 and INV-103. LOTTO-0001 holds INV-1 to
+This document holds INV-19, INV-20, INV-23, INV-25, INV-99, INV-102, INV-103 and INV-153. LOTTO-0001 holds INV-1 to
 INV-6, INV-22 and INV-26, LOTTO-0009 INV-7 to INV-11, LOTTO-0014 INV-12 to INV-14 and
 INV-21, and LOTTO-0002 INV-15 to INV-18 and INV-24. CHANGELOG.md cites them
 unqualified, so the numbers do not move on a split.
@@ -1194,6 +1197,13 @@ unqualified, so the numbers do not move on a split.
   *Breaks when:* a check with no new win speaks (`--break evening_says_no_wins`),
   or the first failure is announced (`--break evening_failure_said_at_once`).
 
+- **INV-153** — Quitting while *Fetch older results* runs ends the tray's process
+  inside §4.1's ten seconds. `paths.write_atomic()` replaces the archive whole, so
+  a download cut short leaves the previous one.
+  *Test:* `tools/verify_page.py`, case `quit_does_not_wait_for_fetch`.
+  *Breaks when:* the download runs on the thread pool
+  (`--break quit_waits_for_fetch`).
+
 ## 6. Failure modes
 
 - **No system tray on the desktop**, *on the tray path*. `QSystemTrayIcon.isSystemTrayAvailable()`
@@ -1322,6 +1332,8 @@ verification block — five commands — is what a contributor actually runs.
 | `tray_headless_when_managed` | INV-25 |
 | `tray_signal_reaps_children` | INV-99 |
 | `tray_toggle_stays_usable`, `tray_startup_failures_reap`, `stop_never_raises_or_misses`, `no_tray_ends_on_signal` | LOTTO-0118: §4.2, §4.3, §6 |
+| `tray_says_what_failed` | LOTTO-0003 INV-152; §4.3's tooltip; §6's no-browser notice |
+| `quit_does_not_wait_for_fetch` | INV-153 |
 | `evening_check_when_due` | INV-102 |
 | `evening_check_reports_only_wins` | INV-103 |
 
@@ -1537,6 +1549,8 @@ without shipping a second `serve.py`.
 | §4.7 `LWSM_MANAGED` granting nothing — no token, no allowlist, no authorisation decision hanging off it | **nothing** — it is a rule about code that does not exist, and no case can prove an absence. Code review only; the mitigation is that the variable is read in exactly one place, `tray.py::managed()`, which a grep confirms |
 | §4.7 the managed run's stdout actually being read by a manager | **nothing** — it needs a manager. Verified once by hand: `LWSM_MANAGED=1 python3 tray.py` prints the URL and no icon appears |
 | §6 the tray exiting non-zero with no system tray, and SIGTERM ending it while the message shows | `tools/verify_page.py::no_tray_ends_on_signal`, on Qt's offscreen platform with the answer forced |
+| §4.3 the tooltip back at rest after an action, a failed refresh shown as a fault, and §6 an `open_browser()` that raises blamed on the browser | `tools/verify_page.py::tray_says_what_failed`, on Qt's offscreen platform |
+| INV-153 a quit not waiting for *Fetch older results* | `tools/verify_page.py::quit_does_not_wait_for_fetch` |
 | INV-102 when the evening check is due | `tools/verify_page.py::evening_check_when_due` |
 | INV-103 what the evening check says | `tools/verify_page.py::evening_check_reports_only_wins` |
 | §4.8 the tray running the check on its poll, and showing what it is handed | **nothing** — `tray.py` needs a display. Code review only |

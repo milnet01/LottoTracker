@@ -262,7 +262,8 @@ def fetch_older(write=backfill.write_archive) -> str:
 ```
 
 `tray.py` adds the menu item. It runs `supervise.fetch_older` through
-`run_async`, like every long action (LOTTO-0013 §4.3). The item is disabled
+`run_async`, like every long action (LOTTO-0013 §4.3), on a daemon thread so that
+quitting does not wait for it (LOTTO-0013 INV-153). The item is disabled
 and reads "Fetching older results…" while it runs. On `FETCH_DONE` it starts a
 refresh, if the server is running, so the page re-scores. On either outcome it
 shows that outcome's `FETCH_MESSAGE` sentence. A sentence carries no figure,

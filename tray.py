@@ -16,6 +16,8 @@ Details copied from the user's existing stats tray
 import os
 import signal
 import socket
+import sys
+import threading
 import time
 
 from PySide6.QtCore import (QObject, QRunnable, QSocketNotifier, QThreadPool,
@@ -160,7 +162,13 @@ class _Job(QRunnable):
 _jobs = set()  # QThreadPool owns the C++ side; this keeps the Python wrapper alive
 
 
-def run_async(fn, on_done):
+def run_async(fn, on_done, outlives_quit=False):
+    """Run `fn` off the GUI thread, then `on_done(ok, msg)` on it.
+
+    Qt waits for its thread pool before the process can exit. `outlives_quit`
+    is for a job nothing can cut short: it gets a daemon thread, which ends
+    with the process (LOTTO-0013 INV-153).
+    """
     job = _Job(fn)
     _jobs.add(job)
     # No connection type is passed, and that is checked rather than assumed.
@@ -172,7 +180,19 @@ def run_async(fn, on_done):
     # _Job being built on the GUI thread - build one from a worker and the
     # affinity flips silently, with every handler below touching GUI state.
     job.signals.done.connect(lambda ok, msg: (_jobs.discard(job), on_done(ok, msg)))
-    QThreadPool.globalInstance().start(job)
+    if outlives_quit:
+        threading.Thread(target=job.run, daemon=True).start()
+    else:
+        QThreadPool.globalInstance().start(job)
+
+
+def opened_in_browser(url):
+    """open_browser(), with an exception read as its False: no browser opened."""
+    try:
+        return supervise.open_browser(url)
+    except Exception as err:  # noqa: BLE001 - whatever it was, the user needs the URL
+        print(f"Opening a browser failed: {err!r}", file=sys.stderr, flush=True)
+        return False
 
 
 # -------------------------------------------------------------------- the tray
@@ -262,10 +282,17 @@ class LottoTray(QSystemTrayIcon):
         # Needs no server: it writes the archive file, and the refresh after it
         # is skipped while the server is stopped.
         self.act_fetch.setEnabled(True)
+        self.check_watcher()
         self.check_new_tickets()
         self.check_expiring_tickets()
         self.check_quiet_sms()
         self.check_results_this_evening()
+
+    def check_watcher(self):
+        """Say once that the SMS watcher has ended (LOTTO-0003 INV-152)."""
+        body = self.watch.stopped_notice() if self.watch is not None else None
+        if body:
+            self.note(body, bad=True)
 
     def check_results_this_evening(self):
         """Refresh once a night without being asked (LOTTO-0028, INV-102/103).
@@ -374,6 +401,7 @@ class LottoTray(QSystemTrayIcon):
     def _begin(self, action, doing, busy_label=None):
         self.busy = True
         self.setToolTip(f"Lotto Tracker — {doing}…")
+        self.shown_on = None  # so _end()'s sync() puts the resting tooltip back
         action.setEnabled(False)
         # What _end() puts back: the text the item had, never a copy of it.
         self.rest_label = action.text()
@@ -404,7 +432,7 @@ class LottoTray(QSystemTrayIcon):
             if not self.sup.is_ready():
                 raise RuntimeError("timed out waiting for the server")
             # Off the GUI thread: open_browser() may wait on its opener.
-            return "" if supervise.open_browser(self.sup.url) else "no browser"
+            return "" if opened_in_browser(self.sup.url) else "no browser"
 
         run_async(go, finished)
 
@@ -420,7 +448,8 @@ class LottoTray(QSystemTrayIcon):
         (LOTTO-0013 §4.6, INV-23).
         """
         if ok:
-            self.note(supervise.refresh_message(msg, self.sup.found))
+            self.note(supervise.refresh_message(msg, self.sup.found),
+                      bad=msg == supervise.REFRESH_FAILED)
         else:
             self.note(f"Refresh failed: {msg}", bad=True)
 
@@ -456,7 +485,8 @@ class LottoTray(QSystemTrayIcon):
             if outcome == supervise.FETCH_DONE and self.sup.is_running():
                 self.refresh()
 
-        run_async(supervise.fetch_older, finished)
+        # Minutes of downloads, and nothing to interrupt them with.
+        run_async(supervise.fetch_older, finished, outlives_quit=True)
 
     def toggle(self):
         if self.busy:
@@ -561,21 +591,16 @@ def _run(app, sup, watch, tray):
     # printed (LOTTO-0003). Without this child no new ticket ever reaches the
     # dump, and the page would go on rendering an increasingly old set of
     # tickets with nothing anywhere saying collection had stopped. A program
-    # that will not spawn is not an exception: watcher_checked() says so.
+    # that will not spawn is not an exception: tray.check_watcher() says so.
     watch.start()
 
     tray.sync()
 
     # died_early() waits up to three seconds for the child to fall over on its
     # own imports (dbus-python absent, KDE Connect not running), and three
-    # seconds on the GUI thread is a frozen menu.
-    def watcher_checked(ok, msg):
-        if not ok or msg == "died":
-            tray.note("New tickets will NOT arrive on their own — the SMS "
-                      "watcher stopped. Import over the cable meanwhile.",
-                      bad=True)
-
-    run_async(lambda: "died" if watch.died_early() else "", watcher_checked)
+    # seconds on the GUI thread is a frozen menu. A later death is the state
+    # poll's to notice.
+    run_async(lambda: str(watch.died_early()), lambda _ok, _msg: tray.check_watcher())
 
 
     # open_on_start is read here because tray.py is the file that acts on it.

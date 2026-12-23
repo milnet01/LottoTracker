@@ -284,6 +284,13 @@ class Arrivals:
         return True
 
 
+# LOTTO-0003 §4.7, INV-36, INV-152. Said once for each watcher that ends.
+WATCHER_STOPPED_NOTICE = (
+    "New tickets will NOT arrive on their own — the SMS watcher stopped. "
+    "Import over the cable meanwhile."
+)
+
+
 # ------------------------------------------------------------ re-buy warnings
 #
 # LOTTO-0034. The project's primary job: tickets are bought ten draws at a time,
@@ -1095,12 +1102,16 @@ class SmsWatch:
         # Raised by stop() before it terminates, so died_early() can tell a
         # watcher that was stopped from one that fell over at startup.
         self._stopped = False
+        # True from start() until its end is asked for or reported, so
+        # stopped_notice() speaks once.
+        self._expected = False
 
     def start(self):
         """Spawn the watcher. No-op if one is already running."""
         if self.is_running():
             return
         self._stopped = False
+        self._expected = True
         try:
             self.child = subprocess.Popen(
                 self.command,
@@ -1136,6 +1147,17 @@ class SmsWatch:
         # is not reported as the "dbus-python is missing" case.
         return not self._stopped
 
+    def stopped_notice(self):
+        """The sentence owed when the watcher ended without stop(), else None.
+
+        Covers a watcher that never spawned, one that failed at startup, and
+        one that dies hours later. Said once per start(). INV-152.
+        """
+        if not self._expected or self.is_running():
+            return None
+        self._expected = False
+        return WATCHER_STOPPED_NOTICE
+
     def stop(self, timeout=5.0):
         """terminate(), then kill() after the timeout, then wait().
 
@@ -1147,6 +1169,7 @@ class SmsWatch:
         # its wait() on another thread, and it reads this flag once the wait
         # returns to decide whether the exit was a death or a stop.
         self._stopped = True
+        self._expected = False
         _reap(self.child, timeout)
 
 
