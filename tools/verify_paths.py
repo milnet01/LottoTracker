@@ -3,6 +3,7 @@
 starts its helpers. LOTTO-0106 INV-128: where the Android app keeps them.
 LOTTO-0113: how every state file is written (paths.write_atomic()).
 LOTTO-0106 INV-124: the phone's file list covers what its Python imports.
+INV-162: the messages are readable by the owner alone.
 
     python3 tools/verify_paths.py            # every case
     python3 tools/verify_paths.py --list
@@ -348,6 +349,50 @@ def state_writes():
              f"{sorted(set(after) - set(before))} beside the file")
 
 
+def private_files():
+    import datetime
+    import stat
+    import backfill, paths, watch_sms  # noqa: E401
+    os.umask(0o022)  # the common default, under which open() makes 0644
+    if BREAK == "created_open":
+        paths.PRIVATE_FILE, paths.PRIVATE_FOLDER = 0o666, 0o777
+    if BREAK == "existing_left_open":
+        paths._tighten = lambda path, mode: None
+    if BREAK == "users_folder_closed":
+        paths._data_home = lambda: paths.DATA
+
+    def modes(when, folder):
+        """The data folder, the cache folder and the dump, as they must be."""
+        for path, want in ((paths.DATA, folder), (paths.CACHE, 0o700),
+                           (paths.DUMP, 0o600)):
+            got = stat.S_IMODE(os.stat(path).st_mode)
+            need(got == want, f"{when}: {os.path.basename(path)} is {oct(got)}, "
+                 f"not {oct(want)}")
+
+    # EXPECT_OWN: the folder this program names itself, absent so far. Else a
+    # folder the user made and named, which keeps the mode they gave it.
+    own = os.environ["EXPECT_OWN"] == "1"
+    need(os.path.exists(paths.DATA) != own, "the folder is not as the case needs it")
+    paths.ensure_data()
+    msg = ("Std Bank", 1767936736696, "Played R99.00 Lotto\nRef:VAS00000000000")
+    need(watch_sms.append_new([msg]) == 1, "the message was not written")
+    # A page fetched for a past year is cached, and makes the cache folder.
+    backfill.fetch = lambda slug, year: "page"
+    backfill.parse_page = lambda html, slug: {"2024-01-03": {}}
+    backfill.clock.today = lambda: datetime.date(2026, 1, 1)
+    backfill.year_rows("lotto", 2024)
+    modes("created", 0o700 if own else 0o755)
+    # What an earlier version left: open to every account.
+    with open(paths.DUMP, "rb") as fh:
+        before = fh.read()
+    for path, mode in ((paths.DATA, 0o755), (paths.CACHE, 0o755), (paths.DUMP, 0o644)):
+        os.chmod(path, mode)
+    paths.ensure_data()
+    modes("already there", 0o700 if own else 0o755)
+    with open(paths.DUMP, "rb") as fh:
+        need(fh.read() == before, "closing the dump to others changed it")
+
+
 globals()[CASE]()
 '''
 
@@ -525,10 +570,22 @@ def state_writes():
     run("state_writes", "frozen", want, extra)
 
 
+def private_files():
+    """INV-162 — the messages, and the folders of data beside them, are the
+    owner's alone, those already there included; a folder the user chose keeps
+    its own mode."""
+    extra, want = frozen_xdg()
+    run("private_files", "frozen", want, dict(extra, EXPECT_OWN="1"))
+    over = scratch()
+    os.chmod(over, 0o755)
+    run("private_files", "source", over, {"LOTTO_DATA_DIR": over, "EXPECT_OWN": "0"})
+
+
 CASES = [
     ("data_paths", "INV-105", data_paths),
     ("data_override", "INV-105", data_override),
     ("state_writes", "LOTTO-0113", state_writes),
+    ("private_files", "INV-162", private_files),
     ("resources_from_bundle", "INV-106", resources_from_bundle),
     ("child_commands", "INV-107", child_commands),
     ("autostart_exec", "INV-108", autostart_exec),
@@ -555,6 +612,9 @@ BREAKS = {
     "android_data_is_code": "android_form",
     "phone_import_unlisted": "phone_sources",
     "write_no_fsync": "state_writes",
+    "created_open": "private_files",
+    "existing_left_open": "private_files",
+    "users_folder_closed": "private_files",
 }
 
 

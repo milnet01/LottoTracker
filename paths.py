@@ -69,9 +69,42 @@ def resource(*parts):
     return os.path.join(RESOURCES, *parts)
 
 
+# The dump holds real messages, so no other account on the machine reads it or
+# lists what lies beside it.
+PRIVATE_FILE = 0o600
+PRIVATE_FOLDER = 0o700
+
+
+def open_private(path, flags):
+    """open()'s `opener` for a file that holds messages: created owner-only."""
+    return os.open(path, flags, PRIVATE_FILE)
+
+
 def ensure_data():
-    """Create the data folder if it is missing. Never called at import."""
-    os.makedirs(DATA, exist_ok=True)
+    """Create the data folder if it is missing, and keep it private.
+
+    Never called at import. An existing dump, cache folder or data folder that
+    other accounts can read is closed to them: a mode given at creation does
+    nothing for one already there. The data folder itself only where this
+    program names it. In a source checkout it is the user's repository, and
+    under $LOTTO_DATA_DIR a folder the user chose.
+    """
+    os.makedirs(DATA, mode=PRIVATE_FOLDER, exist_ok=True)
+    if DATA == _data_home():
+        _tighten(DATA, PRIVATE_FOLDER)
+    _tighten(CACHE, PRIVATE_FOLDER)
+    _tighten(DUMP, PRIVATE_FILE)
+
+
+def _tighten(path, mode):
+    """Take `path` away from every other account, if any can use it."""
+    try:
+        if os.stat(path).st_mode & 0o077:
+            os.chmod(path, mode)
+    except OSError:
+        # Missing, or a disk or an owner that will not have it. Never a
+        # reason not to start.
+        pass
 
 
 def write_atomic(path, text):

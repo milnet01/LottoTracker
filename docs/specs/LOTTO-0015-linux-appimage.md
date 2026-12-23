@@ -104,9 +104,11 @@ CACHE: str                # DATA + "/archive_cache"
 MODEL: str                # DATA + "/last_model.json" (LOTTO-0002 INV-137)
 
 def resource(*parts) -> str   # RESOURCES joined with parts
-def ensure_data() -> None     # makedirs(DATA, exist_ok=True); called first in tray.main(),
-                              # before its managed-run return, and by each
-                              # child's main(); never at import
+def ensure_data() -> None     # makedirs(DATA), owner-only, and closes an existing
+                              # dump, cache or own data folder (INV-162); called
+                              # first in tray.main(), before its managed-run
+                              # return, and by each child's main(); never at import
+def open_private(path, flags) -> int  # open()'s opener: creates owner-only
 ```
 
 The existing names stay as aliases so no caller changes shape:
@@ -419,6 +421,19 @@ project's modules, because every path is fixed at import.
   *Breaks when:* `ensure_data()` is not called before the watcher writes, or the
   notice shows a path other than the one in use.
 
+- **INV-162** — The dump is readable by its owner alone (mode 0600), and the
+  data folder and `archive_cache/` can be opened by their owner alone (0700).
+  `ensure_data()` closes any of the three that is already there and open to
+  another account, without changing what it holds. The data folder's own mode is
+  left alone where the program did not name it: a source checkout's repository,
+  and a folder given in `$LOTTO_DATA_DIR`. A failed mode change stops nothing
+  (LOTTO-0171).
+  *Test:* `tools/verify_paths.py`, case `private_files`.
+  *Breaks when:* they are created with the default modes
+  (`--break created_open`), those already there are left as they are
+  (`--break existing_left_open`), or a folder the user chose is closed
+  (`--break users_folder_closed`).
+
 ## 6. Failure modes
 
 - **The `.AppImage` is moved after autostart was switched on.** The entry names
@@ -445,7 +460,8 @@ project's modules, because every path is fixed at import.
 
 - `tools/verify_paths.py` — new, both lanes, needs no personal data. Cases
   `data_paths`, `resources_from_bundle`, `child_commands`, `autostart_exec`,
-  `autostart_follows`, `host_env` (INV-105, INV-106, INV-107, INV-108, INV-109). Each case runs in a fresh interpreter, for
+  `autostart_follows`, `host_env` (INV-105, INV-106, INV-107, INV-108, INV-109)
+  and `private_files` (INV-162). Each case runs in a fresh interpreter, for
   the reason §5 opens with. Carries `--break` and `--list` like
   `verify_page.py`.
 - `tools/verify_page.py` — three new cases: `no_dump_names_folder`,
@@ -513,6 +529,7 @@ The new verifiers are added to `.claude/rules/verifiers.md`, and
 | `lottotracker.py` imports each module inside its branch | **nothing** — INV-19's check imports `serve` and `supervise`, never the dispatcher |
 | INV-111 | Partial: `tools/verify_page.py::no_archive_points_at_menu` renders two fixture models; **nothing** checks that `serve.build_model()` sets `no_archive` |
 | INV-112 | `tools/verify_page.py::fetch_older_reports_outcome` |
+| INV-162 | `tools/verify_paths.py::private_files`. **Nothing** checks the failed mode change |
 | INV-113 | Partial: `tools/verify_appimage.py`, hand-run and before a release; **nothing** runs it on push |
 | INV-114 | Partial: `tools/verify_appimage.py`, as INV-113 |
 | The tray menu item is disabled while a fetch runs, and refreshes after | **nothing** — needs a `QSystemTrayIcon`, the gap LOTTO-0013 §11 records for every tray rule |

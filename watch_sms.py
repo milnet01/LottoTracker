@@ -181,7 +181,8 @@ def _append_whole(path, text):
     """
     size = os.path.getsize(path) if os.path.exists(path) else None
     try:
-        with open(path, "a", encoding="utf-8", newline="") as fh:
+        with open(path, "a", encoding="utf-8", newline="",
+                  opener=paths.open_private) as fh:
             fh.write(text)
     except BaseException:
         # After the file is closed, or its buffer would be written again.

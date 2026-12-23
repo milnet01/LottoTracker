@@ -196,7 +196,9 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
   every form, so a verifier that starts a real module points it at a
   throwaway folder (LOTTO-0114). Every module's data path is an alias of a `paths` name — never a
   fresh `os.path.dirname(__file__)` — and nothing in it touches a file at
-  import; `ensure_data()` creates the folder from each `main()`.
+  import; `ensure_data()` creates the folder from each `main()`, and closes the
+  dump, the cache and the program's own data folder to other accounts
+  (LOTTO-0015 INV-162).
   It also holds `write_atomic()`, the one way a state file, a cached page or
   the archive is written: owner-only from creation, fsynced, renamed whole
   (LOTTO-0113).

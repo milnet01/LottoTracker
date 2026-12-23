@@ -169,7 +169,6 @@ def year_rows(slug, year):
     html = fetch(slug, year)
     rows = parse_page(html, slug)
     if rows:
-        os.makedirs(CACHE, exist_ok=True)
         paths.write_atomic(listing_path(slug, year), html)
         return rows, None
     if nothing_drawn_yet(slug, year):
@@ -316,7 +315,6 @@ def _payouts(game, plus_flag, date):
     time.sleep(1)
     out = _prize_rows(html)
     if out:
-        os.makedirs(CACHE, exist_ok=True)
         paths.write_atomic(path, html)
     return out
 

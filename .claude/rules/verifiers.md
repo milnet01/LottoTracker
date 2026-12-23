@@ -115,7 +115,8 @@ python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its d
                                   # relative $XDG_DATA_HOME is ignored.
                                   # LOTTO-0113: every state
                                   # file is written owner-only and fsynced,
-                                  # and a failed write leaves no temp file. Each
+                                  # and a failed write leaves no temp file.
+                                  # INV-162: the messages are the owner's alone. Each
                                   # set-up runs in a fresh interpreter; needs no
                                   # data, so both lanes; --break/--list like
                                   # verify_page
