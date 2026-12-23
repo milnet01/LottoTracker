@@ -249,7 +249,17 @@ _divisions_cache = {}
 # read on draw night may hold prizes not yet final.
 CACHE = paths.CACHE
 SETTLED_DAYS = 7
+# The number says which way of asking a kept table came from. Files without it
+# were saved while the site was asked by the wrong field name and answered with
+# its newest draw's table (INV-141), so they are never read. Raise it whenever
+# a table already on disk could be wrong.
+KEPT_NAME = "divisions-v2-"
 _kept_depth = 0
+
+
+def settled(date, on):
+    """Were the prizes of the draw of `date`, "YYYY-MM-DD", final by day `on`?"""
+    return (on - datetime.date.fromisoformat(date)).days >= SETTLED_DAYS
 
 
 @contextlib.contextmanager
@@ -271,10 +281,9 @@ def _kept_path(key, date):
     """The file this table is kept in, or None where it must be asked for."""
     if not _kept_depth or date is None:
         return None
-    age = (clock.today() - datetime.date.fromisoformat(date)).days
-    if age < SETTLED_DAYS:
+    if not settled(date, clock.today()):
         return None
-    return os.path.join(CACHE, "divisions-" + "-".join(map(str, key)) + ".json")
+    return os.path.join(CACHE, KEPT_NAME + "-".join(map(str, key)) + ".json")
 
 
 def _whole_table(table):

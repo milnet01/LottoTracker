@@ -26,6 +26,7 @@ import urllib.request
 import clock
 import expiry
 import paths
+import results
 
 BASE = "https://za.national-lottery.com"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128.0 Safari/537.36"
@@ -303,10 +304,10 @@ _pages = {}
 def payouts(game, plus_flag, date):
     """{'3': 19.40, '2 + Bonus': 30.00, ...} in rands, for one draw.
 
-    Only a page that has prizes on it is kept on disk. A draw's page can be
-    fetched before its prizes are published, and caching that would freeze it
-    empty for good, so an empty answer is fetched again by the next build, never
-    twice in one (LOTTO-0001 INV-90).
+    A page is kept on disk only when it has prizes on it and was fetched
+    results.SETTLED_DAYS or more after the draw. Sooner, its prizes may be
+    missing or not yet final, and a kept page is priced from for good, so the
+    next build asks again; never twice in one build (LOTTO-0001 INV-90).
     """
     key = (game, plus_flag, date)
     if key not in _pages:
@@ -319,7 +320,7 @@ def _payouts(game, plus_flag, date):
     slug = PAYOUT_SLUG[(game, plus_flag)]
     month = [k for k, v in MONTHS.items() if v == int(m)][0]
     path = f"{CACHE}/payout-{slug}-{date}.html"
-    if os.path.exists(path):
+    if _kept_when_settled(path, date):
         with open(path, encoding="utf-8", errors="replace") as fh:
             out = _prize_rows(fh.read())
         if out:
@@ -330,9 +331,18 @@ def _payouts(game, plus_flag, date):
         html = r.read().decode("utf-8", "replace")
     time.sleep(1)
     out = _prize_rows(html)
-    if out:
+    if out and results.settled(date, clock.today()):
         paths.write_atomic(path, html)
     return out
+
+
+def _kept_when_settled(path, date):
+    """Is there a page at `path`, saved once the draw's prizes were final?"""
+    try:
+        saved = os.path.getmtime(path)
+    except OSError:
+        return False
+    return results.settled(date, clock.from_ms(saved * 1000).date())
 
 
 def _prize_rows(html):

@@ -5599,7 +5599,8 @@ def last_model_survives_restart():
 
 def only_settled_tables_kept():
     """INV-138 — a prize table is answered from disk only for a settled draw
-    whose date was given, and an incomplete table is never kept."""
+    whose date was given, and an incomplete table is never kept. A file saved
+    under the name used before the site was asked correctly is not read."""
     import results
 
     home = temp_home()
@@ -5616,6 +5617,9 @@ def only_settled_tables_kept():
     results._post = post
     if broken("recent_table_kept"):
         results.SETTLED_DAYS = 0
+    kept_name = results.KEPT_NAME
+    if broken("old_table_trusted"):
+        results.KEPT_NAME = "divisions-"
     if broken("empty_table_kept"):
         results._whole_table = lambda t: isinstance(t, list)
 
@@ -5636,6 +5640,10 @@ def only_settled_tables_kept():
     try:
         need(times_asked(1, ago(settled)) == 1, "a settled draw's table was asked for twice")
         need(asked[0].get("issue") == 1, "the draw is not named by the field the site reads")
+        with open(os.path.join(results.CACHE, "divisions-lotto-9-100-0.json"), "w",
+                  encoding="utf-8") as fh:
+            json.dump([dict(table[0], winAmount=1)], fh)
+        need(times_asked(9, ago(settled)) == 1, "a table saved under the old name was used")
         need(times_asked(2, ago(settled - 1)) == 2, "a recent draw's table was kept")
         need(times_asked(3, None) == 2, "a table was kept with no date to judge it by")
         need(times_asked(4, ago(settled), block=False) == 2,
@@ -5646,6 +5654,7 @@ def only_settled_tables_kept():
     finally:
         results._divisions_cache.clear()
         results.CACHE, results._post, results.SETTLED_DAYS, results._whole_table = real
+        results.KEPT_NAME = kept_name
 
 
 def failure_said_in_words():
@@ -5997,6 +6006,7 @@ BREAKS = {
     "undrawable_model_kept": "last_model_survives_restart",
     "recent_table_kept": "only_settled_tables_kept",
     "empty_table_kept": "only_settled_tables_kept",
+    "old_table_trusted": "only_settled_tables_kept",
     "raw_network_error": "failure_said_in_words",
     "archive_blamed_on_site": "failure_said_in_words",
     "battery_saver_unnamed": "failure_said_in_words",

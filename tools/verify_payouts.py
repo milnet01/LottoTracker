@@ -45,6 +45,7 @@ exercise the production code path itself.
 """
 
 import http.client
+import io
 import os
 import re
 import sys
@@ -602,6 +603,55 @@ def daily_priced_from_its_page():
     return "the page answers first, the feed is marked, an empty page is not kept"
 
 
+def young_page_not_kept():
+    """INV-90 - a prize page is kept only once its draw's prizes are final.
+
+    A page read on draw night can carry a prize that later changes, and a kept
+    page is priced from for good. Doubles for the site; dates run from today.
+    """
+    import backfill
+    import clock
+    import results
+    import tempfile
+    import urllib.request
+
+    prize = ["R0.00"]
+
+    def site(*_a, **_k):
+        return io.BytesIO(f"<tr><td>1</td><td>5</td><td>{prize[0]}</td></tr>".encode())
+
+    def ago(days):
+        return (clock.today() - timedelta(days=days)).isoformat()
+
+    def ask(date, says):
+        """What the next build reads when the site's page says `says`."""
+        prize[0] = says
+        backfill._pages.clear()
+        return backfill.payouts("daily", 0, date)["5"]
+
+    young, old = ago(results.SETTLED_DAYS - 1), ago(results.SETTLED_DAYS)
+    real = backfill.CACHE, urllib.request.urlopen, backfill.time.sleep
+    with tempfile.TemporaryDirectory() as tmp:
+        backfill.CACHE, backfill.time.sleep = tmp, lambda _s: None
+        urllib.request.urlopen = site
+        try:
+            ask(young, "R0.00")
+            assert not os.listdir(tmp), "a page too young to be settled was kept"
+            assert ask(young, "R1,000.00") == 1000.0, "a young page was not asked for again"
+            ask(old, "R7.00")
+            kept = os.path.join(tmp, f"payout-daily-lotto-{old}.html")
+            assert os.path.exists(kept), "a settled draw's page was not kept"
+            assert ask(old, "R8.00") == 7.0, "a kept page was asked for again"
+            # The same file, saved the day after its draw.
+            early = (datetime.fromisoformat(old) + timedelta(days=1)).timestamp()
+            os.utime(kept, (early, early))
+            assert ask(old, "R8.00") == 8.0, "a page saved too soon is still priced from"
+        finally:
+            backfill.CACHE, urllib.request.urlopen, backfill.time.sleep = real
+            backfill._pages.clear()
+    return "young pages asked for again, settled ones kept"
+
+
 def empty_source_is_not_a_loss():
     """LOTTO-0117: a source that answers empty never scores a line as a loss.
 
@@ -665,6 +715,7 @@ CASES = [
     ("cents_not_floats", "INV-42", cents_not_floats),
     ("disagreement_keeps_both", "INV-43", disagreement_keeps_both),
     ("daily_priced_from_its_page", "INV-90", daily_priced_from_its_page),
+    ("young_page_not_kept", "INV-90", young_page_not_kept),
     ("unscored_is_not_unexplained", "INV-44", unscored_is_not_unexplained),
     ("categories_partition", "INV-45", categories_partition),
     ("unpaid_carries_draw_date", "INV-46", unpaid_carries_draw_date),
@@ -681,6 +732,8 @@ ACTIVE_CASE = None  # set by main(); a break fires only in its own case
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
 BREAKS = {
     "daily_from_feed": "daily_priced_from_its_page",
+    "young_page_kept": "young_page_not_kept",
+    "early_page_trusted": "young_page_not_kept",
     "accept_debits": "purchase_is_not_a_payout",
     "payout_misread": "payout_amount_is_read",
     "payout_per_message": "multiple_payouts_sum",
@@ -802,6 +855,20 @@ def _apply_break(name):
                  "plain_row_any_game": ("priced", priced),
                  "uncovered_reads_zero": ("covered", covered)}[name]
         setattr(check, *patch)
+        return
+    if name in ("young_page_kept", "early_page_trusted"):
+        import clock
+        import results
+        real_settled = results.settled
+
+        def settled(date, on):
+            # The write asks about today; the read about the day it was saved.
+            writing = on == clock.today()
+            if ACTIVE_CASE == BREAKS[name] and writing == (name == "young_page_kept"):
+                return True
+            return real_settled(date, on)
+
+        results.settled = settled
         return
     if name == "daily_from_feed":
         check.daily_page_price = lambda *a: None

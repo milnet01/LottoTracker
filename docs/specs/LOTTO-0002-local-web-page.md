@@ -629,7 +629,9 @@ A phone's builds are cut off often, and a new process used to know nothing.
   the archive's payout pages. `results.divisions()` reads and writes them only
   inside `results.kept_tables()`, which `build_model()` opens, and only when
   its caller gives the draw's date and that is `results.SETTLED_DAYS` or more
-  ago. `check.paying_combinations()` gives no date, so the set of divisions
+  ago. The file name starts with `results.KEPT_NAME`, whose number is raised when
+  tables already on disk could be wrong; files under an older name are never
+  read, and nothing deletes them. `check.paying_combinations()` gives no date, so the set of divisions
   that pay is asked for on every build. The verifiers open nothing, so they
   ask the site or their recording as before.
 
@@ -1655,10 +1657,11 @@ them unqualified.
 
 - **INV-138** — Only a settled draw's prize table is remembered between builds:
   a draw under `results.SETTLED_DAYS` old, a caller that gives no date, and an
-  empty or incomplete table are all asked for again.
+  empty or incomplete table are all asked for again, and so is a table kept
+  under any name but `results.KEPT_NAME`'s.
   *Test:* `tools/verify_page.py`, case `only_settled_tables_kept` — counts
   requests through a stubbed transport on each side of the limit. Breaks
-  `recent_table_kept` and `empty_table_kept`.
+  `recent_table_kept`, `empty_table_kept` and `old_table_trusted`.
   *Breaks when:* the date test is dropped, so a table read before its prizes
   were final is priced from for ever.
 
@@ -1996,7 +1999,7 @@ LOTTO-0014 §8.)
 | INV-145 the switches show the stored settings | `tools/verify_page.py::settings_read_when_served` — red-tested by `--break settings_frozen_at_build` |
 | INV-146 each answer to the Refresh button said for what it is | `tools/verify_page.py::refresh_button_answers` — red-tested by three breaks. It reads the script; **nothing** runs it in a browser |
 | INV-137 the last good model survives a restart, dated | `tools/verify_page.py::last_model_survives_restart` — red-tested by three breaks |
-| INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept` and `--break empty_table_kept` |
+| INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept`, `--break empty_table_kept` and `--break old_table_trusted` |
 | §4.2 a build whose thread cannot start is a failed refresh | `tools/verify_page.py::unstarted_refresh_fails` — red-tested by `--break failed_start_keeps_building` |
 | INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error`, `--break battery_saver_unnamed` and `--break archive_blamed_on_site`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
 | INV-140 a hung request never ends the poll | `tools/verify_page.py::status_poll_survives_a_hang` — red-tested by `--break poll_without_timeout`. It reads the script; **nothing** runs it in a browser |
