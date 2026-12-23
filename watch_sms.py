@@ -166,9 +166,30 @@ def append_new(messages, path=DUMP):
             # record is folded into the torn body (LOTTO-0120).
             if raw and not raw.endswith("\n"):
                 out[0] = "\n" + out[0]
-            with open(path, "a", encoding="utf-8", newline="") as fh:
-                fh.write("".join(out))
+            _append_whole(path, "".join(out))
     return len(out)
+
+
+def _append_whole(path, text):
+    """Append `text` to the dump, or leave the dump as it was and raise.
+
+    A full disk can take the first half of a write. That half reads back as a
+    message cut short, and the retry would write the whole one beside it: one
+    ticket counted twice. Call it with the lock held. A dump this call created
+    is removed again, since an empty one hides the page's "no messages have
+    been imported" notice (lock_path()).
+    """
+    size = os.path.getsize(path) if os.path.exists(path) else None
+    try:
+        with open(path, "a", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+    except BaseException:
+        # After the file is closed, or its buffer would be written again.
+        if size is not None:
+            os.truncate(path, size)
+        elif os.path.exists(path):
+            os.unlink(path)
+        raise
 
 
 def read_threads(path=THREADS):
@@ -190,16 +211,23 @@ def read_threads(path=THREADS):
 
 
 def write_threads(ids, path=THREADS):
-    """Replace the remembered thread set, through paths.write_atomic().
+    """Add `ids` to the remembered thread set, through paths.write_atomic().
 
-    Its temp name is unique per write. A FIXED one is shared by two watchers - a case INV-38 calls reachable
+    Added to what the file holds, under a lock of its own: a second watcher
+    (INV-38) learns threads this one has not seen, and writing only our own
+    would forget them.
+
+    write_atomic()'s temp name is unique per write. A FIXED one is shared by two watchers - a case INV-38 calls reachable
     rather than theoretical - and they truncate each other's partial JSON.
     read_threads() then swallows the ValueError and returns an empty set, and
     s4.5 says that loss does NOT heal: a ticket under a newer non-matching
     message is neither asked for nor visible in the snapshot until its thread
     matches again.
     """
-    paths.write_atomic(path, json.dumps(sorted(int(i) for i in ids)))
+    with open(lock_path(path), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        every = read_threads(path) | {int(i) for i in ids}
+        paths.write_atomic(path, json.dumps(sorted(every)))
 
 
 def caught_up_path(path=DUMP):
@@ -412,6 +440,9 @@ class Watch:
         self.path = path
         self.threads_path = threads_path
         self.threads = read_threads(threads_path)
+        # True from a new thread until the set is safely on disk, so a failed
+        # write is tried again with the next one.
+        self.threads_unsaved = False
         self.pulled = set()
         self.queue = []         # threads whose history is still to be asked
         self.written = 0
@@ -423,7 +454,7 @@ class Watch:
         # While a catch-up runs, replies are held and written once per tick
         # by flush(), not one dump read per message (LOTTO-0121).
         self.buffering = False
-        self.held, self.held_grew = [], False
+        self.held: list = []
         # Called when a signal's write fails; run() re-runs the catch-up.
         self.on_failure: Optional[Callable[[], None]] = None
 
@@ -457,14 +488,15 @@ class Watch:
         address, date_ms, body, thread = decoded
         if not wanted(body):
             return None
-        self.threads.add(thread)
+        if thread not in self.threads:
+            self.threads.add(thread)
+            self.threads_unsaved = True
         return (address, date_ms, body)
 
-    def record(self, batch, grew):
+    def record(self, batch):
         """Persist what accept_and_note_thread() collected: ONE append, one thread-state write.
 
-        `grew` says whether the thread set changed, so an unchanged set is not
-        rewritten. This is LOTTO-0007 (j)'s fix in one line: `append_new()`
+        An unchanged thread set is not rewritten (threads_unsaved). This is LOTTO-0007 (j)'s fix in one line: `append_new()`
         re-reads and re-parses the whole 210 KB dump on every call, so calling
         it once per accepted message made a catch-up ~543 reads (~114 MB)
         against this phone instead of one. LOTTO-0003 §10.
@@ -474,8 +506,9 @@ class Watch:
         knowledge of threads whose messages were never appended. The next run
         redoes the snapshot, which is idempotent, so that is the safe half.
         """
-        if grew:
+        if self.threads_unsaved:
             write_threads(self.threads, self.threads_path)
+            self.threads_unsaved = False
         if not batch:
             return 0
         n = append_new(batch, self.path)
@@ -498,21 +531,21 @@ class Watch:
             decoded = decode(msg)
         except (IndexError, TypeError, ValueError):
             return  # a struct we do not recognise is not a reason to die
-        before = len(self.threads)
         got = self.accept_and_note_thread(decoded)
-        grew = len(self.threads) != before
         if self.buffering:
             if got:
                 self.held.append(got)
-            self.held_grew = self.held_grew or grew
             return
-        self.record([got] if got else [], grew)
+        self.record([got] if got else [])
 
     def flush(self):
-        """Write what consume() held: one append, one thread-state write."""
-        batch, grew = self.held, self.held_grew
-        self.held, self.held_grew = [], False
-        return self.record(batch, grew)
+        """Write what consume() held: one append, one thread-state write.
+
+        Let go of only once written, so a failed write is tried again.
+        """
+        n = self.record(self.held)
+        self.held = []
+        return n
 
     def idle_for(self):
         return time.monotonic() - self.last_signal
@@ -530,7 +563,6 @@ class Watch:
         is what record() exists for (LOTTO-0003 §10).
         """
         rows, batch = [], []
-        before = len(self.threads)
         for msg in conv.activeConversations():
             try:
                 decoded = decode(msg)
@@ -541,7 +573,7 @@ class Watch:
             got = self.accept_and_note_thread(decoded)
             if got:
                 batch.append(got)
-        self.record(batch, len(self.threads) != before)
+        self.record(batch)
         return len(rows), rows
 
     def pull_history(self, conv, ids):

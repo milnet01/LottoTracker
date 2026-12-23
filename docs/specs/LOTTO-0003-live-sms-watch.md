@@ -421,11 +421,14 @@ object sets every field when it is made (LOTTO-0137).
   time, keyed on `(date_ms, body)`; a message it does not carry, and that reads
   back through `tickets.rows()`, always is, after a torn tail too
   (LOTTO-0120); a body the filter excludes never
-  is. The read-back clause is not a hedge — §4.3 drops an unparseable record at
+  is. An append that fails part-way leaves the dump as it was, absent if it
+  was absent, so the retry adds the message once (LOTTO-0170). The read-back clause is not a hedge — §4.3 drops an unparseable record at
   the door on purpose, and an invariant demanding it be written would undo
   that.
 - **INV-35** — The thread state that makes catch-up possible round-trips, and
-  reads as the empty set when missing or corrupt rather than raising. History
+  reads as the empty set when missing or corrupt rather than raising. A write
+  that failed is tried again with the next one, and a write adds to what the
+  file holds, so two watchers keep each other's threads (LOTTO-0170). History
   is asked for exactly the threads that have moved since everything was last
   collected (INV-160) — never for every matching thread **once the dump holds a record**,
   and never for none of them when a known thread's newest message has stopped
@@ -516,7 +519,8 @@ object sets every field when it is made (LOTTO-0137).
 | KDE Connect not ready at start-up | says so and waits; retries until it answers | transient, and it is the NORMAL case at login — the tray starts before the phone re-pairs (§4.8) |
 | phone off, asleep or off the network | no signals; nothing written; catch-up on the next start | the next catch-up starts from the last one that completed (INV-160) |
 | KDE Connect restarts | said so; the watcher re-activates it and re-runs the catch-up from where the last completed one ended | measured — the held proxy dies while the signals keep arriving, so half of it survives and the half that does not is silent (§4.8) |
-| two watchers running | both write; nothing is lost and no index repeats | an exclusive flock makes the read-and-append one critical section (INV-38) |
+| two watchers running | both write; nothing is lost and no index repeats; `sms_threads.json` keeps the threads of both | an exclusive flock makes the read-and-append one critical section (INV-38), and another does so for the thread file |
+| the disk fills during an append | the half-written record is cut off again, and the message is collected by the next try | left in place it would read as a second, shorter ticket (INV-34) |
 | an SMS body carrying a record header | prefixed with a space, one record | §4.3 |
 | the dump is deleted | catch-up rewrites what the phone still holds | not a recovery plan; adb remains the recovery plan |
 
@@ -672,8 +676,8 @@ which is idempotent — that is the safe direction of the two.
 |---|---|
 | INV-32 | `tools/verify_watch.py::filter_matches_adb` (against SQLite) |
 | INV-33 | `tools/verify_watch.py::round_trip`, `::cr_cannot_forge_a_record` |
-| INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records), `::cr_cannot_forge_a_record` (a CRLF body), `::torn_tail_is_not_swallowed` |
-| INV-35 | `tools/verify_watch.py::thread_state`, `::catch_up_targets` |
+| INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records), `::cr_cannot_forge_a_record` (a CRLF body), `::torn_tail_is_not_swallowed`, `::failed_append_is_undone` (red under `LOTTO_BREAK=append_not_undone`) |
+| INV-35 | `tools/verify_watch.py::thread_state`, `::catch_up_targets`, `::threads_are_not_forgotten` (red under `LOTTO_BREAK=thread_write_not_retried` and `threads_overwritten`) |
 | INV-36 | `tools/verify_watch.py::watcher_lifecycle`, `::absent_dbus_is_named` — **watcher half only**, see below |
 | INV-37 | `tools/verify_watch.py::notice_names_a_live_action` (the wording), `tools/verify_page.py::tray_scores_an_arrival` (the tray says it and refreshes) |
 | INV-152 | `tools/verify_page.py::tray_says_what_failed` |

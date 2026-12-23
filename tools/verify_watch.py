@@ -249,6 +249,52 @@ def thread_state():
     return bad
 
 
+def threads_are_not_forgotten():
+    """LOTTO-0170, INV-35: a remembered thread survives a failed write and a
+    second watcher.
+
+    LOTTO_BREAK=thread_write_not_retried forgets that a write failed, and
+    LOTTO_BREAK=threads_overwritten writes this watcher's own set alone.
+    """
+    brk = os.environ.get("LOTTO_BREAK")
+    real_write = watch_sms.write_threads
+    bad = 0
+
+    def full_disk(ids, path=watch_sms.THREADS):
+        raise OSError(28, "No space left on device")
+
+    if brk == "threads_overwritten":
+        def real_write(ids, path=watch_sms.THREADS):  # noqa: F811 - the defect
+            watch_sms.paths.write_atomic(path, repr(sorted(ids)))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            dump = os.path.join(tmp, "dump.txt")
+            path = os.path.join(tmp, "threads.json")
+            one, two = (watch_sms.Watch(dump, path) for _ in range(2))
+            watch_sms.write_threads = full_disk
+            try:
+                one.consume(conv_msg(BODIES[0], 1700000000001, 11))
+                print("  THREADS: a failed write was not raised")
+                bad += 1
+            except OSError:
+                pass
+            if brk == "thread_write_not_retried":
+                one.threads_unsaved = False
+            watch_sms.write_threads = real_write
+            # The same thread again: already known, still not on disk.
+            one.consume(conv_msg(BODIES[0], 1700000000001, 11))
+            if watch_sms.read_threads(path) != {11}:
+                print("  THREADS: a thread whose write failed was never saved")
+                bad += 1
+            two.consume(conv_msg(BODIES[0], 1700000000002, 12))
+            if watch_sms.read_threads(path) != {11, 12}:
+                print("  THREADS: a second watcher's write forgot the first's")
+                bad += 1
+    finally:
+        watch_sms.write_threads = real_write
+    return bad
+
+
 def catch_up_targets():
     """INV-35: history is asked for exactly the threads that moved.
 
@@ -770,6 +816,60 @@ def torn_tail_is_not_swallowed():
         print("  TORN: the appended message's body changed")
         return 1
     return 0
+
+
+def failed_append_is_undone():
+    """LOTTO-0170, INV-34: an append that fails part-way leaves the dump as it was.
+
+    A real short write: the process's file-size limit is set inside the new
+    record. The half written used to read back as a second ticket once the
+    retry appended the whole one. LOTTO_BREAK=append_not_undone keeps the half.
+    """
+    import resource
+
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    real_undo = (watch_sms.os.truncate, watch_sms.os.unlink)
+    first = ("Std Bank", 1767936736696, BODIES[0])
+    second = ("Std Bank", 1767936736697, BODIES[1])
+    bad = 0
+
+    def fails(path, room):
+        """Append `second` with only `room` more bytes allowed."""
+        if os.environ.get("LOTTO_BREAK") == "append_not_undone":
+            watch_sms.os.truncate = watch_sms.os.unlink = lambda *_a: None
+        resource.setrlimit(resource.RLIMIT_FSIZE, (room, limits[1]))
+        try:
+            watch_sms.append_new([second], path)
+        except OSError:
+            return True
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+            watch_sms.os.truncate, watch_sms.os.unlink = real_undo
+        return False
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+        if not fails(path, 60):
+            print("  UNDONE: the short write did not fail - tested nothing")
+            return 1
+        if os.path.exists(path):
+            print("  UNDONE: a failed first append left a dump behind")
+            bad += 1
+            real_undo[1](path)
+        watch_sms.append_new([first], path)
+        before = tickets.read_dump(path)
+        if not fails(path, os.path.getsize(path) + 60):
+            print("  UNDONE: the short write did not fail - tested nothing")
+            return bad + 1
+        if tickets.read_dump(path) != before:
+            print("  UNDONE: a failed append left half a record in the dump")
+            bad += 1
+        watch_sms.append_new([second], path)
+        n = len(tickets.rows(tickets.read_dump(path)))
+        if n != 2:
+            print(f"  UNDONE: after the retry the dump holds {n} records, not 2")
+            bad += 1
+    return bad
 
 
 def signal_write_failure_is_caught():
@@ -1702,6 +1802,7 @@ CASES = (
     ("round_trip", round_trip),
     ("no_duplicates", no_duplicates),
     ("thread_state", thread_state),
+    ("threads_are_not_forgotten", threads_are_not_forgotten),
     ("catch_up_targets", catch_up_targets),
     ("watcher_lifecycle", watcher_lifecycle),
     ("absent_dbus_is_named", absent_dbus_is_named),
@@ -1712,6 +1813,7 @@ CASES = (
     ("retry_waits_a_minute_after_gone", retry_waits_a_minute_after_gone),
     ("other_device_is_dropped", other_device_is_dropped),
     ("torn_tail_is_not_swallowed", torn_tail_is_not_swallowed),
+    ("failed_append_is_undone", failed_append_is_undone),
     ("signal_write_failure_is_caught", signal_write_failure_is_caught),
     ("history_requests_are_paced", history_requests_are_paced),
     ("interrupted_catch_up_is_finished", interrupted_catch_up_is_finished),
