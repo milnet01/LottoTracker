@@ -229,8 +229,10 @@ class Supervisor:
     def post(self, path, timeout=300.0) -> str # POST carrying X-Lotto-Token
     def status(self, timeout=5.0) -> dict      # GET /status, parsed. No token:
                                                # it is a GET (LOTTO-0014 §4.1)
-    def refresh(self, timeout=300.0, interval=2.0) -> str
+    def refresh(self, timeout=300.0, interval=2.0, wait_turn=False) -> str
                          # POST /refresh, then WAIT for the build to finish.
+                         # wait_turn: on a 409, wait that build out and ask
+                         # again — a new ticket's refresh (LOTTO-0003 INV-150).
                          # Returns one of the four outcomes below (§4.6).
                          # `timeout` is ONE deadline over the whole call; the
                          # POST and each poll get what is left of it, capped.
@@ -719,14 +721,17 @@ LOTTO-0002 §4.1 already has the page polling.
 `Supervisor.refresh()` POSTs, then polls `GET /status` until `building` goes
 false, and returns one of four outcomes. **A 409 returns `REFRESH_BUSY` at once
 and polls nothing** — the build it names is not this call's, and waiting on it
-would report someone else's build as the answer to a request that was declined:
+would report someone else's build as the answer to a request that was declined.
+**With `wait_turn=True` it waits that build out and POSTs again**, so the answer
+is still its own build's; `REFRESH_BUSY` then means the wait ran out. Only a new
+ticket's refresh asks for that (LOTTO-0003 INV-150):
 
 | Outcome | Reached when | What the tray shows |
 |---|---|---|
 | `REFRESH_DONE` | `building` false, `stale` false | Results refreshed. |
 | `REFRESH_FAILED` | `building` false, `stale` true | The refresh failed. The page still shows what it had before, and says so. |
 | `REFRESH_RUNNING` | the budget expired with no observation of `building` false | Still refreshing. The page shows the result when it finishes. |
-| `REFRESH_BUSY` | the POST answered 409 | A refresh is already running. The page shows the result when it finishes. |
+| `REFRESH_BUSY` | the POST answered 409 (with `wait_turn`, to the end of the budget) | A refresh is already running. The page shows the result when it finishes. |
 
 **`REFRESH_FAILED`'s sentence must not name a previous *model***, and that is
 why it says *what it had before* rather than *the previous results*. A first

@@ -239,6 +239,51 @@ def new_ticket_notice(running, busy):
     return "A new lottery SMS arrived — refreshing the page."
 
 
+class Arrivals:
+    """What a grown dump owes the user: a notice, a re-buy check, and a refresh
+    whose build read the new ticket. LOTTO-0003 INV-37, INV-150.
+
+    Qt-free for new_ticket_notice()'s reason. The tray supplies the dump's size
+    and starts the refresh.
+    """
+
+    def __init__(self, size):
+        self.size = size
+        self.refresh_owed = False
+
+    def grew(self, size):
+        """True when the dump is bigger than last time: a ticket arrived."""
+        grew = size > self.size
+        self.size = size
+        if grew:
+            self.refresh_owed = True
+        return grew
+
+    def take_refresh(self, running, busy):
+        """True when the owed refresh should start now; it is then not owed.
+
+        A stopped server owes none: starting it builds from the whole dump.
+        """
+        if not running:
+            self.refresh_owed = False
+        if busy or not self.refresh_owed:
+            return False
+        self.refresh_owed = False
+        return True
+
+    def finished(self, outcome):
+        """True when the refresh was declined, so it is owed again.
+
+        The caller then says nothing: REFRESH_BUSY's sentence promises the
+        running build's page, and that build may have read the dump before the
+        ticket arrived.
+        """
+        if outcome != REFRESH_BUSY:
+            return False
+        self.refresh_owed = True
+        return True
+
+
 # ------------------------------------------------------------ re-buy warnings
 #
 # LOTTO-0034. The project's primary job: tickets are bought ten draws at a time,
@@ -953,7 +998,7 @@ class Supervisor:
         with urllib.request.urlopen(self.url + "/status", timeout=timeout) as res:
             return json.loads(res.read().decode())
 
-    def refresh(self, timeout=300.0, interval=2.0):
+    def refresh(self, timeout=300.0, interval=2.0, wait_turn=False):
         """POST /refresh, then WAIT for the build. Returns one of the four
         outcomes above (LOTTO-0013 §4.6, INV-23).
 
@@ -966,20 +1011,41 @@ class Supervisor:
         State.fail() sets `stale` without touching the model (INV-18), so this
         is a wait on a signal that already exists, not a second opinion.
 
+        `wait_turn` is for a ticket that has just arrived: a build already
+        running read the dump before it, so its page would lack the ticket.
+        This call then waits that build out and asks again (LOTTO-0003
+        INV-150).
+
         `timeout` is ONE deadline over the whole call, never one for the POST
         and another for the poll.
         """
         deadline = time.monotonic() + timeout
-        try:
-            self.post("/refresh", timeout=min(POST_TIMEOUT, timeout))
-        except urllib.error.HTTPError as err:
-            # 409 alone: a refresh declined because one is already running is
-            # not a failure, and the build it names is not this call's - so it
-            # is reported at once and nothing is polled. Everything else (403,
-            # 500, a timeout) still raises and is still reported as a failure.
-            if err.code == 409:
+        while True:
+            left = max(0.1, deadline - time.monotonic())
+            try:
+                self.post("/refresh", timeout=min(POST_TIMEOUT, left))
+                break
+            except urllib.error.HTTPError as err:
+                # 409 alone: a refresh declined because one is already running
+                # is not a failure, and the build it names is not this call's.
+                # Everything else (403, 500, a timeout) still raises and is
+                # still reported as a failure.
+                if err.code != 409:
+                    raise
+            if not wait_turn or self._wait_for_build(deadline, interval) is None:
                 return REFRESH_BUSY
-            raise
+        answer = self._wait_for_build(deadline, interval)
+        if answer is None:
+            return REFRESH_RUNNING
+        # The build is over, so this answer is the one that describes it
+        # (LOTTO-0019 §4.5). BUSY and RUNNING never reach here, so neither
+        # disturbs `found`.
+        self.found = answer.get("found")
+        return REFRESH_FAILED if answer.get("stale") else REFRESH_DONE
+
+    def _wait_for_build(self, deadline, interval):
+        """Poll /status until no build is running. The answer that said so, or
+        None if the deadline came first."""
         while True:
             # Clamped to what is left, which is what keeps `timeout` one
             # deadline. A poll with nothing left simply fails, and the check
@@ -996,15 +1062,11 @@ class Supervisor:
                     raise RuntimeError("the server stopped while refreshing")
             else:
                 if not answer.get("building"):
-                    # The build is over, so this poll's answer is the one that
-                    # describes it (LOTTO-0019 §4.5). BUSY and RUNNING never
-                    # reach here, so neither disturbs `found`.
-                    self.found = answer.get("found")
-                    return REFRESH_FAILED if answer.get("stale") else REFRESH_DONE
-            # The deadline is tested AFTER a poll attempt, never before, so this
+                    return answer
+            # The deadline is tested AFTER a poll attempt, never before, so None
             # is never returned about a build nothing tried to look at.
             if time.monotonic() >= deadline:
-                return REFRESH_RUNNING
+                return None
             time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
 
 

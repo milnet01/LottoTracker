@@ -436,6 +436,12 @@ if today != self.expiry_checked_on:
         self.note(body, bad=body in supervise.FAULT_NOTICES)
 ```
 
+`check_new_tickets()` runs just before it in `sync()`, and sets
+`expiry_checked_on` back to `None` when the dump grew. The first check of a day
+can run before the watcher has caught up, and a ticket collected a minute later
+may already have one draw left (INV-151). A defect notice that is still owed is
+then said again that day.
+
 Recomputing 561 tickets every five seconds would be waste; comparing one date
 is not. The guard also handles the two cases a 24-hour timer gets wrong —
 midnight rollover while the tray is running, and resume from suspend — because
@@ -631,10 +637,7 @@ notice and of `SMS_QUIET_NOTICE`, because both name desktop things
   **Scope: tickets qualifying under §4.4, and `expiry_notices()` rather than
   `sync()`.** The unrecognised-game notice (§4.7) is outside this invariant by
   design — it cannot be keyed, and it is meant to recur. Whether the tray's date guard
-  calls it once a day is §4.6's claim and is checked by nothing, needing a
-  `QSystemTrayIcon`; §10 records that half as uncovered rather than letting
-  this invariant imply coverage it does not have. Same honesty LOTTO-0003
-  INV-37 uses.
+  calls it once a day is §4.6's claim; §10 says how much of that is checked.
 
 - **INV-54** — A notice contains the game's display name, the final draw date
   and the number of draws left, and no other field of the ticket: not the
@@ -715,6 +718,13 @@ notice and of `SMS_QUIET_NOTICE`, because both name desktop things
   changes to a temporary folder and spies on the load, because no notice is also
   a normal answer.
   *Breaks when:* the path is relative again (`--break relative_dump`).
+
+- **INV-151** — A ticket that arrives while the tray runs gets a re-buy check on
+  the same tick, even when the day's check has already run. With no arrival the
+  check runs once a day.
+  *Test:* `tools/verify_page.py`, case `tray_scores_an_arrival`.
+  *Breaks when:* the date guard survives an arrival
+  (`--break arrival_skips_rebuy_check`).
 
 - **INV-82** — `supervise.sms_is_quiet()` is true when the dump's newest record
   of any kind is `SMS_QUIET_DAYS` or more days old, or when there is no record or
@@ -846,6 +856,7 @@ for `verify_page.py`.
 | `sms_quiet_notice_is_fixed` | INV-83 |
 | `two_trays_warn_once`, `tables_share_games` | LOTTO-0119: §4.5, §4.7 |
 | `sms_quiet_on_page` (in `tools/verify_page.py`) | INV-84 |
+| `tray_scores_an_arrival` (in `tools/verify_page.py`) | INV-151 |
 
 **It goes in the data-dependent lane of `local-CI.sh`, not the CI lane.**
 `archive_results.json` is gitignored (`.gitignore` lists it under
@@ -951,11 +962,12 @@ would silently destroy the feature it exists to check, before every push.
 | INV-65 | `tools/verify_expiry.py::unsaved_state_pauses_warnings` |
 | INV-66 | `tools/verify_expiry.py::malformed_ticket_is_named` |
 | INV-81 | `tools/verify_expiry.py::tickets_load_from_any_directory` |
+| INV-151 | `tools/verify_page.py::tray_scores_an_arrival` |
 | INV-82 | `tools/verify_expiry.py::sms_quiet_rule` |
 | INV-83 | `tools/verify_expiry.py::sms_quiet_notice_is_fixed` |
 | INV-84 | `tools/verify_page.py::sms_quiet_on_page` |
 | `tray.py::check_quiet_sms()`: its once-a-day guard and its `SMS_QUIET_GRACE_S` wait | **nothing** — the same exposure as §4.6's date guard above: the project has no Qt-constructing test. |
-| §4.6's date guard firing once a day — INV-53's `sync()` half — and its `bad=` flag | **nothing** — it lives in `tray.py::sync()`, which needs a `QSystemTrayIcon`; the project has no Qt-constructing test. The wording, the selection and the state file are all checkable because §4.7 puts them in `supervise.py`; the call site is not. Same exposure LOTTO-0003 INV-37 records. |
+| §4.6's date guard firing once a day — INV-53's `sync()` half — and its `bad=` flag | `tools/verify_page.py::tray_scores_an_arrival` counts the checks within one day; the date changing and the `bad=` flag are checked by **nothing**. The wording, the selection and the state file are all checkable because §4.7 puts them in `supervise.py`; that part of the call site is not. |
 | A draw day changing in the real world | **nothing in production** — INV-49 catches it only when the verifier is run. Accepted, as for `TIER_PRICES`. |
 | §4.5's write-before-notice ORDERING | **nothing** — inside `expiry_notices()` both orderings look identical to two successive calls, so INV-53 catches the write being removed and not its being moved. Observing it needs the process to die between the two statements. Held by the paragraph in §4.5. |
 | `DISPLAY_NAME` covering every `DRAW_DAYS` key, and a game in one table only reading as unknown (§4.7) | `tools/verify_expiry.py::tables_share_games` |

@@ -197,9 +197,9 @@ class LottoTray(QSystemTrayIcon):
         self.rest_label = ""  # the busy item's text before _begin()
         # The baseline for "has a new ticket arrived?". Taken before the
         # watcher is started, so the first thing it appends is noticed.
-        self.dump_size = dump_size()
+        self.arrivals = supervise.Arrivals(dump_size())
         # The day the re-buy check last ran (LOTTO-0034 §4.6). None so the
-        # first sync() after startup always checks.
+        # first sync() after startup, or after a ticket arrives, checks.
         self.expiry_checked_on = None
         # The same for the stale-data check, which also waits out the grace
         # period from this moment (LOTTO-0034 INV-83).
@@ -300,21 +300,26 @@ class LottoTray(QSystemTrayIcon):
         actually meant it: a ticket that reaches the file but not the page has
         not arrived as far as anyone can see. INV-37.
         """
-        size = dump_size()
-        if size <= self.dump_size:
-            self.dump_size = size
-            return
-        self.dump_size = size
-        # Never "refreshing" when nothing is, and never naming a menu item this
-        # state has disabled: supervise.new_ticket_notice() owns both, so the
-        # wording is checkable without a Qt object (LOTTO-0007 (k)).
         running = self.sup.is_running()
-        self.note(supervise.new_ticket_notice(running, self.busy))
-        if running and not self.busy:
-            self.refresh()
+        if self.arrivals.grew(dump_size()):
+            # The new ticket may already be nearly finished, and today's re-buy
+            # check ran without it (LOTTO-0034 INV-151).
+            self.expiry_checked_on = None
+            # Never "refreshing" when nothing is, and never naming a menu item
+            # this state has disabled: supervise.new_ticket_notice() owns both,
+            # so the wording is checkable without a Qt object (LOTTO-0007 (k)).
+            self.note(supervise.new_ticket_notice(running, self.busy))
+
+        def report(ok, msg):
+            if not (ok and self.arrivals.finished(msg)):
+                self._say_refreshed(ok, msg)
+
+        if self.arrivals.take_refresh(running, self.busy):
+            self._refresh(report, wait_turn=True)
 
     def check_expiring_tickets(self):
-        """Say once a day which tickets are nearly finished (LOTTO-0034 §4.6).
+        """Say once a day, and when a ticket arrives, which tickets are nearly
+        finished (LOTTO-0034 §4.6).
 
         No new timer: sync() already runs at POLL_MS, and comparing one date is
         free where recomputing 561 tickets every five seconds would not be. The
@@ -404,24 +409,24 @@ class LottoTray(QSystemTrayIcon):
         run_async(go, finished)
 
     def refresh(self):
-        def report(ok, msg):
-            # `msg` is one of supervise's four outcomes when ok, and an
-            # exception's text when not. The tray composes only the failure
-            # line - the one path that has no outcome because nothing was
-            # determined about the build (LOTTO-0013 §4.6, INV-23).
-            # refresh_message() replaces the bare map lookup (LOTTO-0019 §4.5):
-            # a DONE refresh now says what it found. The .get()-not-[] guard
-            # that used to be explained here moved into that function with the
-            # lookup itself.
-            if ok:
-                self.note(supervise.refresh_message(msg, self.sup.found))
-            else:
-                self.note(f"Refresh failed: {msg}", bad=True)
+        self._refresh(self._say_refreshed)
 
-        self._refresh(report)
+    def _say_refreshed(self, ok, msg):
+        """Notify how a refresh ended.
 
-    def _refresh(self, report):
-        """One refresh, from the menu or the evening check; `report` says the result."""
+        `msg` is one of supervise's four outcomes when ok, and an exception's
+        text when not. The tray composes only the failure line - the one path
+        that has no outcome because nothing was determined about the build
+        (LOTTO-0013 §4.6, INV-23).
+        """
+        if ok:
+            self.note(supervise.refresh_message(msg, self.sup.found))
+        else:
+            self.note(f"Refresh failed: {msg}", bad=True)
+
+    def _refresh(self, report, wait_turn=False):
+        """One refresh, from the menu, an arrival or the evening check;
+        `report` says the result."""
         if self.busy:
             return
         self._begin(self.act_refresh, "refreshing", REFRESHING_LABEL)
@@ -430,7 +435,7 @@ class LottoTray(QSystemTrayIcon):
             self._end(self.act_refresh)
             report(ok, msg)
 
-        run_async(self.sup.refresh, finished)
+        run_async(lambda: self.sup.refresh(wait_turn=wait_turn), finished)
 
     def fetch_older(self):
         """Download results before the official feed began (LOTTO-0015 §4.6).

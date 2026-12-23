@@ -1329,7 +1329,7 @@ def refresh_reports_the_build():
 
     if broken("notify_on_202"):
         # RED-TEST: the shipped defect - treat the 202 as completion.
-        def early(self, timeout=300.0, interval=2.0):
+        def early(self, timeout=300.0, interval=2.0, wait_turn=False):
             self.post("/refresh", timeout=min(supervise.POST_TIMEOUT, timeout))
             return supervise.REFRESH_DONE
 
@@ -1338,7 +1338,7 @@ def refresh_reports_the_build():
         # RED-TEST: wait correctly, then ignore `stale`. A patient lie.
         real_refresh = supervise.Supervisor.refresh
 
-        def blind(self, timeout=300.0, interval=2.0):
+        def blind(self, timeout=300.0, interval=2.0, wait_turn=False):
             out = real_refresh(self, timeout=timeout, interval=interval)
             return supervise.REFRESH_DONE if out == supervise.REFRESH_FAILED else out
 
@@ -1434,6 +1434,70 @@ def refresh_reports_the_build():
         gate.set()  # or a server thread stays parked inside the builder
         srv.shutdown()
         srv2.shutdown()
+
+
+def arrival_refresh_waits_its_turn():
+    """INV-150 — a ticket that arrives while a build is running is in the model
+    once the refresh it causes reports done."""
+    temp_home()
+    gate = threading.Event()
+    reading = threading.Event()
+    dump = ["old"]
+
+    def build():
+        read = list(dump)  # as build_model() does: read once, at the start
+        reading.set()
+        need(gate.wait(30), "the case never released the build")
+        return fixture_model(wins=[], arrivals_read=read)
+
+    if broken("arrival_not_retried"):
+        # RED-TEST: the arrival's refresh gives up on the 409, like the menu's.
+        real = supervise.Supervisor.refresh
+        supervise.Supervisor.refresh = (
+            lambda self, timeout=300.0, interval=2.0, wait_turn=False:
+            real(self, timeout=timeout, interval=interval))
+
+    srv, state, port, _t = serve_on(build)
+    sup = supervise.Supervisor(port=port)
+    sup.token = "tok"
+    try:
+        serve.refresh(state, build)  # stands for the opening build
+        need(reading.wait(10), "the opening build never read the dump")
+        dump.append("new")
+        out = {}
+        job = threading.Thread(target=lambda: out.update(
+            r=sup.refresh(interval=0.05, wait_turn=True)), daemon=True)
+        job.start()
+        job.join(0.5)
+        need(job.is_alive(), f"the refresh did not wait its turn: {out.get('r')!r}")
+        gate.set()
+        job.join(15)
+        need(out.get("r") == supervise.REFRESH_DONE,
+             f"the arrival's refresh reported {out.get('r')!r}")
+        need(state.get()[0]["arrivals_read"] == ["old", "new"],
+             "the refresh reported done and the page lacks the new ticket")
+
+        # A build that outlasts the wait: declined, never reported as running
+        # or done, and Arrivals keeps the refresh owed.
+        gate.clear()
+        serve.refresh(state, build)
+        late = sup.refresh(timeout=0.3, interval=0.05, wait_turn=True)
+        need(late == supervise.REFRESH_BUSY, f"an outlasted wait reported {late!r}")
+    finally:
+        gate.set()
+        srv.shutdown()
+
+    a = supervise.Arrivals(10)
+    need(not a.grew(10) and not a.take_refresh(True, False), "no growth owed a refresh")
+    need(a.grew(20) and a.take_refresh(True, False), "a grown dump owed no refresh")
+    need(not a.take_refresh(True, False), "one arrival owed two refreshes")
+    need(a.finished(supervise.REFRESH_BUSY) and not a.take_refresh(True, True)
+         and a.take_refresh(True, False), "a declined refresh was not owed again")
+    need(not a.finished(supervise.REFRESH_DONE), "a finished refresh was owed again")
+    need(not a.grew(5) and not a.take_refresh(True, False), "a shrunk dump owed a refresh")
+    a.grew(6)
+    need(not a.take_refresh(False, False) and not a.take_refresh(True, False),
+         "a stopped server still owed a refresh after its start built one")
 
 
 def nothing_in_the_url():
@@ -2076,6 +2140,90 @@ def tray_toggle_stays_usable():
         need(got[run]["enabled"], f"after a {run} Start the item stays greyed out")
         need(got[run]["text"] == label,
              f"after a {run} Start the item reads {got[run]['text']!r}, not {label!r}")
+
+
+# A real LottoTray over a stand-in server whose first refresh is declined: a
+# ticket arrives, and the state poll is stepped by hand.
+TRAY_ARRIVAL_PROBE = r'''
+import json, os, sys, time
+sys.path.insert(0, {root!r})
+from PySide6.QtWidgets import QApplication
+import supervise, tray
+
+app = QApplication([])
+tray.POLL_MS = 10 ** 7
+size = [100]
+tray.dump_size = lambda: size[0]
+expiry_checks, refreshes, said = [], [], []
+supervise.expiry_notices = lambda today: expiry_checks.append(1) or []
+supervise.sms_quiet_notices = lambda today: []
+brk = os.environ.get("LOTTO_BREAK")
+if brk == "arrival_forgotten":
+    supervise.Arrivals.finished = lambda self, outcome: False
+if brk == "arrival_skips_rebuy_check":
+    real_check = tray.LottoTray.check_new_tickets
+
+    def keeps_day(self):
+        day = self.expiry_checked_on
+        real_check(self)
+        self.expiry_checked_on = day
+
+    tray.LottoTray.check_new_tickets = keeps_day
+
+
+class FakeSup:
+    url = "http://127.0.0.1:65000"
+    found = None
+
+    def is_running(self):
+        return True
+
+    def refresh(self, wait_turn=False):
+        refreshes.append(wait_turn)
+        return supervise.REFRESH_BUSY if len(refreshes) == 1 else supervise.REFRESH_DONE
+
+
+t = tray.LottoTray(FakeSup())
+t.check_results_this_evening = lambda: None
+t.note = lambda body, bad=False: said.append(body)
+
+
+def step():
+    t.sync()
+    deadline = time.monotonic() + 10
+    while t.busy and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+step()
+step()
+before = len(expiry_checks)
+size[0] = 200
+for _ in range(3):
+    step()
+print(json.dumps({{"before": before, "after": len(expiry_checks),
+                  "refreshes": refreshes, "said": said}}))
+'''
+
+
+def tray_scores_an_arrival():
+    """INV-150, INV-151 — the tray keeps asking until an arrived ticket's
+    refresh is accepted, and re-runs the day's re-buy check for it."""
+    temp_home()
+    out = subprocess.run(
+        [sys.executable, "-c", TRAY_ARRIVAL_PROBE.format(root=ROOT)],
+        cwd=ROOT, capture_output=True, text=True, timeout=60, env=_probe_env(),
+    )
+    need(out.returncode == 0, f"the arrival probe died: {out.stderr.strip()[:400]}")
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    need(got["before"] == 1, f"{got['before']} re-buy checks in a day with no arrival")
+    need(got["after"] == 2, "the arrived ticket did not get a re-buy check that day")
+    need(got["refreshes"] == [True, True],
+         f"a declined arrival refresh was not asked for again: {got['refreshes']}")
+    need(got["said"] == [supervise.new_ticket_notice(True, False),
+                         supervise.refresh_message(supervise.REFRESH_DONE, None)],
+         f"the tray said {got['said']}")
 
 
 def _read_pids(path):
@@ -5174,11 +5322,13 @@ CASES = [
     ("no_orphan_server", "INV-20", no_orphan_server),
     ("nothing_in_the_url", "INV-21", nothing_in_the_url),
     ("refresh_reports_the_build", "INV-23", refresh_reports_the_build),
+    ("arrival_refresh_waits_its_turn", "INV-150", arrival_refresh_waits_its_turn),
     ("port_from_environment", "INV-24", port_from_environment),
     ("tray_headless_when_managed", "INV-25", tray_headless_when_managed),
     ("tray_signal_reaps_children", "INV-99", tray_signal_reaps_children),
     ("tray_has_icon_before_show", "0105(b)", tray_has_icon_before_show),
     ("tray_toggle_stays_usable", "0118", tray_toggle_stays_usable),
+    ("tray_scores_an_arrival", "INV-151", tray_scores_an_arrival),
     ("tray_startup_failures_reap", "0118", tray_startup_failures_reap),
     ("stop_never_raises_or_misses", "0118", stop_never_raises_or_misses),
     ("no_tray_ends_on_signal", "0118", no_tray_ends_on_signal),
@@ -5316,6 +5466,9 @@ BREAKS = {
     "notify_on_202": "refresh_reports_the_build",
     "stale_is_success": "refresh_reports_the_build",
     "success_wording": "refresh_reports_the_build",
+    "arrival_not_retried": "arrival_refresh_waits_its_turn",
+    "arrival_forgotten": "tray_scores_an_arrival",
+    "arrival_skips_rebuy_check": "tray_scores_an_arrival",
     "port_silent_fallback": "port_from_environment",
     "lotto_port_wins": "port_from_environment",
     "supervisor_ignores_port": "port_from_environment",

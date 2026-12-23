@@ -283,7 +283,13 @@ new tickets collected* looks exactly like *no new tickets won*.
 **A ticket that arrives is scored.** The tray's existing five-second timer
 compares the dump's size against what it was; `watch_sms.py` only ever appends,
 so a bigger file is new records and nothing else. On growth the tray notifies
-and triggers the refresh it already has. A shrunk file is an adb re-pull
+and triggers the refresh it already has. **That refresh waits its turn**
+(`Supervisor.refresh(wait_turn=True)`): a build already running read the dump at
+its own start, so its page can lack the new ticket. At login the server's opening
+build and the watcher's catch-up run together, which makes this the ordinary
+case. A wait that runs out leaves the refresh owed, unannounced, and the next
+tick asks again (`supervise.Arrivals`, INV-150). An arrival also re-runs the day's
+re-buy check (LOTTO-0034 INV-151). A shrunk file is an adb re-pull
 rewriting the dump — it re-baselines silently rather than announcing an arrival
 that did not happen. **When the server is stopped**, the notification names
 *Start server* instead of claiming a refresh is running.
@@ -415,6 +421,15 @@ object sets every field when it is made (LOTTO-0137).
   reintroduced it.) The page must never gain a ticket the user is not told about, nor
   be told about one it did not gain. **Every branch of the notice names an
   action that state leaves available** — see §4.7.
+- **INV-150** — An arrival's refresh reports *done* only for a build that started
+  after the arrival. While another build runs it waits, and when the wait runs
+  out it stays owed and is asked for again without a second announcement. A
+  stopped server owes no refresh: starting it builds from the whole dump.
+  *Test:* `tools/verify_page.py`, cases `arrival_refresh_waits_its_turn` and
+  `tray_scores_an_arrival`.
+  *Breaks when:* the arrival's refresh gives up on the 409 as the menu's does
+  (`--break arrival_not_retried`), or a declined one is forgotten
+  (`--break arrival_forgotten`).
 - **INV-38** — The read and the append are one critical section. Two watchers
   appending at once lose no message and produce no repeated row index. The
   lock is a **sidecar** and never the dump itself: `serve.py::build()` keys its
@@ -617,7 +632,8 @@ which is idempotent — that is the safe direction of the two.
 | INV-34 | `tools/verify_watch.py::no_duplicates` (against real dump records), `::cr_cannot_forge_a_record` (a CRLF body), `::torn_tail_is_not_swallowed` |
 | INV-35 | `tools/verify_watch.py::thread_state`, `::catch_up_targets` |
 | INV-36 | `tools/verify_watch.py::watcher_lifecycle`, `::absent_dbus_is_named` — **watcher half only**, see below |
-| INV-37 | `tools/verify_watch.py::notice_names_a_live_action` — **wording half only**, see below |
+| INV-37 | `tools/verify_watch.py::notice_names_a_live_action` (the wording), `tools/verify_page.py::tray_scores_an_arrival` (the tray says it and refreshes) |
+| INV-150 | `tools/verify_page.py::arrival_refresh_waits_its_turn`, `::tray_scores_an_arrival` |
 | INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump`, `::adb_import_keeps_the_dump` (the adb import takes the same lock) |
 | INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start), `::retry_waits_a_minute_after_gone` — see below |
 | INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; the non-zero exit is unchecked |
@@ -632,13 +648,14 @@ promises — `tray.main()`'s `watcher_checked` — is checked by nothing. The ro
 above lists both cases against INV-36 and that is honest about the *watcher*
 half only.
 
-**INV-37's wording is now checked; its delivery is not.** Moving the decision
+**INV-37's wording and its delivery are checked apart.** Moving the decision
 into `supervise.new_ticket_notice()` made the sentence checkable from a
 headless script, and `notice_names_a_live_action` reads which menu items
 `tray.py` disables **out of `tray.py`'s own source** — so re-enabling one, or
 renaming it, moves the case with it rather than leaving the notice quietly
-wrong again. What is still unchecked is that the tray *shows* it: that half
-needs a `QSystemTrayIcon`.
+wrong again. `tray_scores_an_arrival` drives a real `LottoTray` on Qt's
+offscreen platform up to `note()`; the desktop showing the notification is
+unchecked.
 
 **INV-39's reading is checked; its action is checked by running it.**
 `daemon_restart_is_read` covers `daemon_change()`, a pure function. That the
@@ -656,12 +673,7 @@ reach for KDE Connect again. Seen at boot on 2026-11-06 (LOTTO-0097): the
 device object answered before its conversations plugin had loaded, and that
 first call sat outside every retry guard.
 
-The unchecked halves are all one shape: they live in `tray.py` or need a phone,
-and the one tray case that exists
-(`tools/verify_page.py::tray_headless_when_managed`) runs the managed path
-precisely because it constructs no Qt object. Closing either would mean the
-first Qt-constructing case in the project. What is exercised instead is
-reality: the growth path runs on every real ticket, and the watcher-failure
+The unchecked halves live in `tray.py` or need a phone. The watcher-failure
 message was observed by running the watcher with `dbus` made unimportable.
 Recorded here so none is mistaken for covered.
 
