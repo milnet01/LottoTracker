@@ -108,7 +108,8 @@ if [ "$CI_ONLY" -eq 0 ]; then
     fi
     head=$(git rev-parse HEAD 2>/dev/null)
     for tip in ${GATE_TIPS:-}; do
-        [ "$tip" = "$head" ] || TIP_OK=0
+        # An annotated tag has a sha of its own: compare the commit it names.
+        [ "$(git rev-parse -q --verify "$tip^{commit}")" = "$head" ] || TIP_OK=0
     done
 fi
 PRIVACY_ARGS=()

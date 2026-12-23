@@ -113,6 +113,9 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   cheap to redo (spec-format.md section 1). Proved red then green:
   verify_hooks pushed_commits_are_read, tip_not_head_refused,
   message_with_reference_refused.
+  Fixed 2026-12-23: the gate compared an annotated tag's own sha with HEAD, so
+  it refused the 1.2.0 release push. local-CI.sh now compares the commit the
+  tag names; tools/verify_hooks.py tip_not_head_refused covers both ways.
   **Layman:** The safety check before publishing looks at your current files instead of what is actually sent, so a private detail added and later removed could slip out.
   Kind: security.
   Source: review-code-2026-11-28.

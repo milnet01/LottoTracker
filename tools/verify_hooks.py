@@ -262,9 +262,18 @@ def tip_not_head_refused():
         head = commit(tmp, "lib.py", "y = 2\n")
         away = scope(tmp, f"{base}..{other}", other)
         here = scope(tmp, f"{base}..{head}", head)
+        git(tmp, "tag", "-a", "v9", "-m", "release")
+        tag = git(tmp, "rev-parse", "v9").stdout.strip()
+        need(tag != head, "the scratch tag is not annotated - wrong scenario")
+        tagged = scope(tmp, f"{base}..{head} {tag}", f"{head} {tag}")
+        git(tmp, "tag", "-a", "v8", "-m", "release", other)
+        old = git(tmp, "rev-parse", "v8").stdout.strip()
+        old_tag = scope(tmp, old, old)
     need("refuse" in away, f"a tip that is not HEAD was gated: {away.strip()!r}")
     need("refuse" not in here, f"a tip that IS HEAD was refused: {here.strip()!r}")
-    return "tip not HEAD refused; tip at HEAD gated"
+    need("refuse" not in tagged, f"an annotated tag on HEAD was refused: {tagged.strip()!r}")
+    need("refuse" in old_tag, f"an annotated tag off HEAD was gated: {old_tag.strip()!r}")
+    return "tip or tag not at HEAD refused; tip or tag at HEAD gated"
 
 
 def message_with_reference_refused():
