@@ -495,6 +495,14 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   from `time.monotonic()`, `resume()` trusts its own import's count alone, or
   `_running` is read outside the lock.
 
+- **INV-144** — A server that replaces a running one begins its build after the
+  replaced one's build has ended, so the model saved last read the newest
+  messages.
+  *Test:* `tools/verify_page.py::android_fresh_start_waits`, which holds the
+  first build open and starts a second server; red under
+  `--break fresh_start_overlaps`.
+  *Breaks when:* `start_server()` starts its build at once.
+
 LOTTO-0014's invariants and LOTTO-0034's INV-52 to INV-56 hold unchanged on the
 phone; this spec adds the boundary above and does not restate them.
 
@@ -544,6 +552,7 @@ phone; this spec adds the boundary above and does not restate them.
 | `android_return_rule` | INV-130 | `tools/verify_page.py` |
 | `wifi_choice_stored` | INV-131 | `tools/verify_page.py` |
 | `android_return_state` | INV-142 | `tools/verify_page.py` |
+| `android_fresh_start_waits` | INV-144 | `tools/verify_page.py` |
 | `phone_names_no_ticket` | INV-132 | `tools/verify_expiry.py` |
 | `phone_wording` | INV-126 | `tools/verify_expiry.py` |
 | `android_form` | INV-128 | `tools/verify_paths.py` |
@@ -620,6 +629,7 @@ locked phone: it shows only the fixed sentence.
 | INV-131 | `tools/verify_page.py::wifi_choice_stored` |
 | INV-132 | `tools/verify_expiry.py::phone_names_no_ticket` |
 | INV-142 | `tools/verify_page.py::android_return_state` |
+| INV-144 | `tools/verify_page.py::android_fresh_start_waits` |
 | `start_server()` and `fetch_older()` hold the lock too (§4.2) | **nothing** — a reviewer reading `android_entry.py` |
 | Which answer to the permission prompt starts a build, and which links stay in the app (§4.4) | **nothing** — a reviewer reading `MainActivity.kt` |
 | The page kept, and a rebuild run, on a return (§4.4) | **nothing** — the manual recipe in §7 |

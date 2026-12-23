@@ -4311,6 +4311,56 @@ def android_return_state():
         supervise._warn_state_unsaved = False
 
 
+def android_fresh_start_waits():
+    """LOTTO-0106 INV-144 — a server started over a running build builds after it.
+
+    Allowing SMS replaces the server while the first build may still run. The
+    first is held open here; the second may not begin until it ends, so the
+    model saved last is the one that read the new messages.
+    """
+    import paths
+
+    import android_entry
+    home = temp_home()
+    gate, began = threading.Event(), []
+
+    def build():
+        n = len(began)
+        began.append(n)
+        if n == 0:
+            gate.wait(10)
+        return fixture_model(marker=f"build-{n}")
+
+    real = (serve.build_model, paths.MODEL, serve.State.wait_idle)
+    wait_idle = serve.State.wait_idle
+    try:
+        serve.build_model, paths.MODEL = build, os.path.join(home, "last_model.json")
+        if broken("fresh_start_overlaps"):
+            serve.State.wait_idle = lambda self, timeout: True
+        android_entry.start_server()
+        first = android_entry._running
+        if first is None:
+            raise Fail("no server is running after start_server()")
+        deadline = time.monotonic() + 5
+        while not began and time.monotonic() < deadline:
+            time.sleep(0.01)
+        android_entry.start_server()
+        second = android_entry._running
+        if second is None:
+            raise Fail("no server is running after a second start_server()")
+        time.sleep(0.2)
+        need(began == [0], "a second build began while the first was running")
+        gate.set()
+        need(wait_idle(first[1], 5) and wait_idle(second[1], 5), "a build never ended")
+        with open(paths.MODEL, encoding="utf-8") as fh:
+            need("build-1" in fh.read(), "the model saved last is the older one")
+    finally:
+        gate.set()
+        android_entry.stop_server()
+        serve.build_model, paths.MODEL, serve.State.wait_idle = real
+        android_entry._built_at = None
+
+
 def wifi_choice_stored():
     """LOTTO-0106 INV-131 — the phone's refresh choice is shown, saved, and keeps the other setting.
 
@@ -4791,6 +4841,7 @@ CASES = [
     ("desktop_get_needs_no_token", "INV-123", desktop_get_needs_no_token),
     ("android_return_rule", "INV-130", android_return_rule),
     ("android_return_state", "INV-142", android_return_state),
+    ("android_fresh_start_waits", "INV-144", android_fresh_start_waits),
     ("wifi_choice_stored", "INV-131", wifi_choice_stored),
     ("no_reflected_headers", "INV-14", no_reflected_headers),
     ("uncheckable_not_a_loss", "INV-15", uncheckable_not_a_loss),
@@ -4919,6 +4970,7 @@ BREAKS = {
     "return_keeps_pause": "android_return_state",
     "server_unlocked": "android_return_state",
     "import_forgotten": "android_return_state",
+    "fresh_start_overlaps": "android_fresh_start_waits",
     "settings_write_one_key": "wifi_choice_stored",
     "wifi_choice_unmarked": "wifi_choice_stored",
     "reflect_path": "no_reflected_headers",

@@ -1263,7 +1263,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: chore.
   Source: user-ruling-2026-12-23.
 
-- 📋 [LOTTO-0161] **Allowing SMS again while the phone app is checking must not run two checks at once.**
+- ✅ [LOTTO-0161] **Allowing SMS again while the phone app is checking must not run two checks at once.**
   android_entry.start_server() replaces the running server without waiting
   for its build. When a dump already exists and SMS was revoked and is
   allowed again during that build, two builds run side by side: the first
@@ -1271,6 +1271,8 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   second, and if it ends last it saves a model lacking the new tickets.
   Check: a case where the replaced state's build is held open; the new
   build must start after it ends, and the saved model must be the new one.
+  Shipped 2026-12-23: the new server's build waits for the replaced
+  one's to end. Contract: docs/specs/LOTTO-0106-android-app.md INV-144.
   **Layman:** If you turn the phone app's SMS permission off and on again at the wrong moment, it could briefly show an older list of tickets.
   Kind: fix.
   Source: review-code-2026-12-23.

@@ -157,6 +157,7 @@ def start_server() -> tuple[int, str]:
     """
     global _running
     with _lock:
+        replaced = _running[1] if _running is not None else None
         stop_server()
         supervise._warn_state_unsaved = False
         paths.ensure_data()
@@ -166,8 +167,16 @@ def start_server() -> tuple[int, str]:
                                           token_on_every_route=True,
                                           battery_saver=battery_saver)
         state.restore(paths.MODEL)
+
+        def first_build() -> serve.Record:
+            # After the replaced server's build: side by side they would clear
+            # each other's memos, and the older model could be saved last.
+            if replaced is not None:
+                replaced.wait_idle(None)
+            return _build()
+
         # Bound before the build, as in serve.main(): the page answers at once.
-        serve.refresh(state, _build)
+        serve.refresh(state, first_build)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         _running = (server, state, port, token)
         return port, token
