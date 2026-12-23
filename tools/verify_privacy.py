@@ -30,9 +30,11 @@ maintainer would look to learn whether a green tick means anything.
 copy is committed past a clean run.
 
 `--commits SPEC` (repeatable) also reads every commit SPEC selects - its
-message and each file as it wrote it - because a leak one pushed commit adds
+message, each file as it wrote it and that file's name - and the message of
+every annotated tag SPEC names, because a leak one pushed commit adds
 and a later one removes is not in the tree at all (LOTTO-0109). local-CI.sh
-passes the pushed ranges. `--message FILE` reads one commit message and no
+passes the pushed ranges. A tracked file's name is read as its text is.
+`--message FILE` reads one commit message and no
 tracked file; .githooks/commit-msg passes it.
 
 Three things here exist because a run that checks NOTHING must not look like a
@@ -44,6 +46,7 @@ clean one -- the failure this file is least able to afford:
   * a tracked file that cannot be read is named and counted, never skipped.
 """
 
+import argparse
 import os
 import re
 import subprocess
@@ -54,17 +57,18 @@ DUMP = os.path.join(ROOT, "lotto_sms_raw.txt")
 
 # Sample references must be obviously fake. Case-insensitive: a reference
 # written lowercase in prose is still a reference, and both earlier leaks got
-# past because of formatting rather than because the shape was wrong.
+# past because of formatting rather than because the shape was wrong. No \b
+# before it: "ticket_" and a reference have no word boundary between them.
 SENTINEL = "VAS00000000000"
-REFERENCE = re.compile(r"\bVAS[0-9]{6,}", re.I)
+REFERENCE = re.compile(r"VAS[0-9]{6,}", re.I)
 
 # Shapes that carry ticket identity: played board lines, and purchase headers
 # with their amount and game. The last four carry the bank's side (LOTTO-0154):
 # a payout, an account number, a balance, and the dump's own record header.
+# A board's label is any single letter, as tickets.parse() reads it.
 IDENTIFYING = (
-    re.compile(r"A: (?:\d\d[ -]?)+"),
-    re.compile(r"B: (?:\d\d[ -]?)+"),
-    re.compile(r"Played R[\d.]+ [A-Za-z0-9 ]+"),
+    re.compile(r"(?<![A-Za-z])[A-Z]: (?:\d\d[ -]?)+"),
+    re.compile(r"Played R[\d.,]+ [A-Za-z0-9 ]+"),
     re.compile(r"Date \d{2}/\d{2}/\d{4}"),
     re.compile(r"Date \d{2} [A-Z][a-z]{2} \d{4}"),
     re.compile(r"winnings of R[\d.,]*\d"),
@@ -188,15 +192,37 @@ def git_out(*args):
     return out.stdout
 
 
+def tag_texts(spec):
+    """(name, text) for each annotated tag `spec` pushes: the whole tag object,
+    its name and message included.
+
+    rev-list turns a tag into the commit it names, so the message is read here.
+    A tag can name another tag, which is pushed with it. What stands before
+    ".." or after --not is what the other side already has.
+    """
+    for word in spec.split():
+        if word == "--not":
+            return
+        if word.startswith(("-", "^")):
+            continue
+        ref = word.split("..")[-1].lstrip(".") or "HEAD"
+        while git_out("cat-file", "-t", ref).strip() == b"tag":
+            text = git_out("cat-file", "tag", ref).decode("utf-8", "replace")
+            yield f"tag {ref[:12]} message", text
+            ref = text.split("\n", 1)[0].split()[1]  # "object <sha>"
+
+
 def pushed_texts(spec):
-    """(name, text) for every commit `spec` selects: its message, and each
-    file as that commit wrote it (LOTTO-0109).
+    """(name, text) for every annotated tag `spec` names and every commit it
+    selects: the messages, and each file as that commit wrote it with the
+    file's name (LOTTO-0109).
 
     `spec` is git rev-list arguments, whitespace-separated ("a..b", or
     "b --not --remotes"). The tree at the tip is not enough: a leak one commit
     adds and a later one removes is absent from the tip and present in what
     is pushed. A file a commit deletes carries nothing; a gitlink is skipped.
     """
+    yield from tag_texts(spec)
     for commit in git_out("rev-list", *spec.split()).decode().split():
         short = commit[:12]
         yield (f"commit {short} message",
@@ -210,39 +236,58 @@ def pushed_texts(spec):
             if len(fields) < 4 or fields[1] == "160000" or (path, fields[3]) in seen:
                 continue
             seen.add((path, fields[3]))
+            yield f"commit {short} file name", path
             yield (f"commit {short} {path}",
                    git_out("cat-file", "blob", fields[3]).decode("utf-8", "replace"))
 
 
+# The line `git commit -v` puts above the diff it shows, after a comment mark.
+SCISSORS = re.compile(r"\S+ -{24} >8 -{24}")
+
+
 def message_text(path):
-    """A commit message as git will record it: comment lines dropped, and
-    nothing below the scissors line `git commit -v` adds."""
+    """Everything git may record of a commit message.
+
+    A "#" line is kept: git drops it only when an editor was used, and not
+    under every cleanup setting. The text below `git commit -v`'s scissors line
+    is that commit's diff, which can show a leak being removed, so it is left
+    out - but only when an editor was used. Without one git records every line,
+    and it tells the hook so by setting GIT_EDITOR to ":".
+    """
     with open(path, encoding="utf-8", errors="replace") as fh:
-        text = fh.read()
-    kept = []
-    for line in text.splitlines():
-        if line.startswith("# ") and ">8" in line:
-            break
-        if not line.startswith("#"):
-            kept.append(line)
-    return "\n".join(kept)
+        lines = fh.read().splitlines()
+    if os.environ.get("GIT_EDITOR") != ":":
+        for n, line in enumerate(lines):
+            if SCISSORS.fullmatch(line):
+                return "\n".join(lines[:n])
+    return "\n".join(lines)
+
+
+def options(argv):
+    """The command line, parsed. An unknown option, or one missing its value,
+    exits 2: read as nothing, it would drop the check it asked for."""
+    p = argparse.ArgumentParser(
+        allow_abbrev=False, description="No real SMS content is tracked by git.")
+    p.add_argument("--require-content", action="store_true",
+                   help="fail when the SMS dump is absent")
+    p.add_argument("--staged", action="store_true",
+                   help="read git's index, not the working copy")
+    p.add_argument("--commits", action="append", default=[], metavar="SPEC",
+                   help="also read every commit and tag SPEC names; repeatable")
+    p.add_argument("--message", metavar="FILE",
+                   help="read one commit message and nothing else (commit-msg)")
+    return p.parse_args(argv)
 
 
 def main(argv=()):
-    argv = list(argv)
-    require_content = "--require-content" in argv
-    staged = "--staged" in argv
-    # --commits SPEC, repeatable: also read every commit SPEC selects.
-    specs = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--commits"]
-    # --message FILE: read one commit message and nothing else (commit-msg).
-    message = next((argv[i + 1] for i, a in enumerate(argv[:-1])
-                    if a == "--message"), None)
+    asked = options(list(argv))
+    staged, specs, message = asked.staged, asked.commits, asked.message
 
     dump = None
     if os.path.exists(DUMP):
         with open(DUMP, encoding="utf-8", errors="replace") as fh:
             dump = fh.read()
-    if dump is None and require_content:
+    if dump is None and asked.require_content:
         print("  NO DUMP: lotto_sms_raw.txt is absent, so the content "
               "comparison cannot run and --require-content was asked for.")
         return 1
@@ -266,6 +311,7 @@ def main(argv=()):
     leaks = 0
     unreadable = []
     for rel in files:
+        leaks += scan("a tracked file's name", rel, dump, hits)
         try:
             text = read_text(rel, staged)
         except IsADirectoryError:

@@ -18,6 +18,7 @@ and nothing here prints it.
 import contextlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -312,6 +313,102 @@ def message_with_reference_refused():
     return "reference in message refused, clean message recorded"
 
 
+def every_message_line_is_read():
+    """A "#" line, or text below a scissors line, that git records is read.
+
+    With -m no editor runs and git records both. After an editor, the text
+    below the scissors line is only the diff being shown, so a commit that
+    removes a leak must still go through.
+    """
+    cut = "# " + "-" * 24 + " >8 " + "-" * 24
+    with tempfile.TemporaryDirectory() as tmp:
+        write(tmp, "comment.txt", f"fix\n\n# see {FAKE_REF}\n")
+        write(tmp, "below.txt", f"fix\n\n{cut}\nsee {FAKE_REF}\n")
+
+        def answer(name, editor):
+            with privacy_in(tmp, "no-dump-here.txt"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                os.environ["GIT_EDITOR"] = editor
+                try:
+                    return verify_privacy.main(["--message", os.path.join(tmp, name)])
+                finally:
+                    del os.environ["GIT_EDITOR"]
+        need(answer("comment.txt", ":") == 1, "a reference on a # line passed")
+        need(answer("below.txt", ":") == 1,
+             "a reference below a scissors line passed, with no editor used")
+        need(answer("below.txt", "vi") == 0, "the diff an editor showed was read as the message")
+
+        # The same through git, whose GIT_EDITOR the rule rests on.
+        scratch_repo(tmp)
+        write(tmp, "notes.md", f"sample {FAKE_REF}\n")
+        git(tmp, "add", "notes.md")
+        git(tmp, "commit", "-q", "-m", "leak", "--no-verify")
+        shutil.copy2(os.path.join(REPO, ".githooks", "commit-msg"),
+                     os.path.join(tmp, ".githooks", "commit-msg"))
+        refused = git(tmp, "commit", "-q", "--allow-empty", "-m", f"fix\n\n# see {FAKE_REF}")
+        need(refused.returncode != 0, "git recorded a # line carrying a reference")
+        write(tmp, "notes.md", "sample clean\n")
+        git(tmp, "add", "notes.md")
+        write(tmp, "editor.sh", 'printf "remove it\\n" | cat - "$1" > "$1.new" && mv "$1.new" "$1"\n')
+        editor = "sh " + os.path.join(tmp, "editor.sh")
+        done = git(tmp, "-c", f"core.editor={editor}", "commit", "-q", "-v")
+        need(done.returncode == 0, "a commit -v that removes a leak was refused: "
+             + (done.stdout + done.stderr).strip()[-200:])
+    return "# line and text below scissors refused; commit -v removing a leak recorded"
+
+
+def names_and_tags_are_read():
+    """A reference in a file's name or an annotated tag's message is refused:
+    both leave the machine with the push."""
+    def run(*args):
+        with privacy_in(tmp, "no-dump-here.txt"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return verify_privacy.main(list(args))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        commit(tmp, f"{FAKE_REF}.txt", "clean\n", hooks=False)
+        named = run()
+        git(tmp, "rm", "-q", f"{FAKE_REF}.txt")
+        git(tmp, "commit", "-q", "-m", "remove it")
+        need(run() == 0, "the tree is clean, yet the plain run failed - wrong scenario")
+        pushed = run("--commits", f"{base}..HEAD")
+
+        # No commit is new to the remote: only the tags are.
+        git(tmp, "update-ref", "refs/remotes/origin/master", "HEAD")
+        git(tmp, "tag", "-a", "v1", "-m", "release")
+        git(tmp, "tag", "-a", "v2", "-m", f"see {FAKE_REF}")
+        git(tmp, "tag", "-a", "v3", "-m", "outer", "v2")
+        tags = {t: run("--commits", f"{git(tmp, 'rev-parse', t).stdout.strip()} --not --remotes")
+                for t in ("v1", "v2", "v3")}
+        moved = run("--commits", f"{base}..{git(tmp, 'rev-parse', 'v3').stdout.strip()}")
+    need(named == 1, "a tracked file named after a reference passed")
+    need(pushed == 1, "a file name one pushed commit adds and another removes passed")
+    need(tags["v1"] == 0, "a clean tag was refused")
+    need(tags["v2"] == 1, "a reference in a pushed tag's message passed")
+    need(tags["v3"] == 1 and moved == 1, "a tag that names a leaking tag passed")
+    return "file name refused in the tree and in a push; tag messages read"
+
+
+def unknown_option_refused():
+    """A mistyped option, or one with no value, stops the run. Read as nothing,
+    it would drop the check it asked for and pass."""
+    with tempfile.TemporaryDirectory() as tmp:
+        need(git(tmp, "init", "-q").returncode == 0, "git init failed")
+        write(tmp, "clean.md", "clean\n")
+        git(tmp, "add", "clean.md")
+        for args in (["--require-contents"], ["--require"], ["--message"], ["--commits"], ["x"]):
+            with privacy_in(tmp, "no-dump-here.txt"), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                try:
+                    code = verify_privacy.main(args)
+                except SystemExit as exc:
+                    code = exc.code
+            need(code == 2, f"{args} exited {code}, not 2")
+    return "five bad command lines each exit 2"
+
+
 # --- the content match (LOTTO-0131) ----------------------------------------
 # A synthetic dump holding every IDENTIFYING shape, with values no real SMS can
 # carry (R99.00, 1970, the ball 99), as verify_watch.py's fixtures do.
@@ -341,6 +438,34 @@ def pasted_line_with_extra_words_found():
          f"a dump header with a word after it was not found: {out.strip()!r}")
     need("clean.md" not in out, f"a clean file was reported: {out.strip()!r}")
     return "header plus ' today' found; clean file not reported"
+
+
+def every_board_and_amount_found():
+    """A board line is found whatever its letter, a header whatever its commas,
+    and a reference whatever stands before it."""
+    dump = (SYNTH_DUMP + "C: 99 99 99 99 99 -99\nZ: 99 98 99 98 99 98\n"
+            "Played R9,999.00 Lotto for 1 draw(s)\n")
+    leaks = {
+        "third.md": "C: 99 99 99 99 99 -99\n",
+        "last.md": "my line _Z: 99 98 99 98 99 98_\n",
+        "comma.md": "Played R9,999.00 Lotto for 1 draw(s)\n",
+        "joined.md": f"ticket_{FAKE_REF}\n",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        need(git(tmp, "init", "-q").returncode == 0, "git init failed")
+        write(tmp, "dump.txt", dump)
+        write(tmp, "clean.md", "D: 11 12 13 14 15 16\nUTC: 99 99\nPlayed R8,888.00 Lotto\n")
+        for name, text in leaks.items():
+            write(tmp, name, text)
+        git(tmp, "add", "clean.md", *leaks)
+        buf = io.StringIO()
+        with privacy_in(tmp, "dump.txt"), contextlib.redirect_stdout(buf):
+            verify_privacy.main([])
+    out = buf.getvalue()
+    missed = [name for name in leaks if f"LEAK {name}" not in out]
+    need(not missed, f"text from the dump was not found in {missed}")
+    need("clean.md" not in out, f"values the dump does not hold were reported: {out.strip()!r}")
+    return "lines C and Z, a comma amount and a joined reference each found"
 
 
 def bank_line_without_reference_found():
@@ -391,6 +516,10 @@ CASES = [
     ("pushed_commits_are_read", "LOTTO-0109", pushed_commits_are_read),
     ("tip_not_head_refused", "LOTTO-0109", tip_not_head_refused),
     ("message_with_reference_refused", "LOTTO-0109", message_with_reference_refused),
+    ("every_message_line_is_read", "LOTTO-0174", every_message_line_is_read),
+    ("names_and_tags_are_read", "LOTTO-0174", names_and_tags_are_read),
+    ("unknown_option_refused", "LOTTO-0174", unknown_option_refused),
+    ("every_board_and_amount_found", "LOTTO-0174", every_board_and_amount_found),
     ("pasted_line_with_extra_words_found", "LOTTO-0131", pasted_line_with_extra_words_found),
     ("bank_line_without_reference_found", "LOTTO-0154", bank_line_without_reference_found),
     ("privacy_label_is_one_constant", "LOTTO-0131", privacy_label_is_one_constant),
@@ -400,6 +529,15 @@ CASES = [
 BREAKS = {
     "staged_reads_working_copy": "staged_copy_is_read",
     "hook_skips_check": "hook_refuses_commit",
+    "comment_lines_skipped": "every_message_line_is_read",
+    "scissors_always_cut": "every_message_line_is_read",
+    "diff_read_as_message": "every_message_line_is_read",
+    "file_names_skipped": "names_and_tags_are_read",
+    "tag_messages_skipped": "names_and_tags_are_read",
+    "options_guessed": "unknown_option_refused",
+    "two_board_letters_only": "every_board_and_amount_found",
+    "amount_without_commas": "every_board_and_amount_found",
+    "reference_needs_a_space": "every_board_and_amount_found",
 }
 
 BROKEN = None
@@ -416,6 +554,43 @@ def _apply_break(name):
             return real(rel, False)
 
         verify_privacy.read_text = patched
+    elif name in ("comment_lines_skipped", "scissors_always_cut", "diff_read_as_message"):
+        real_message = verify_privacy.message_text
+
+        def misread(path):
+            if name == "scissors_always_cut":
+                editor = os.environ.get("GIT_EDITOR")
+                os.environ["GIT_EDITOR"] = "vi"
+                try:
+                    return real_message(path)
+                finally:
+                    if editor is not None:
+                        os.environ["GIT_EDITOR"] = editor
+            if name == "diff_read_as_message":
+                with open(path, encoding="utf-8") as fh:
+                    return fh.read()
+            return "\n".join(line for line in real_message(path).splitlines()
+                             if not line.startswith("#"))
+        verify_privacy.message_text = misread
+    elif name == "file_names_skipped":
+        real_scan = verify_privacy.scan
+        verify_privacy.scan = lambda where, *rest: (
+            0 if where.endswith("name") else real_scan(where, *rest))
+    elif name == "tag_messages_skipped":
+        verify_privacy.tag_texts = lambda spec: iter(())
+    elif name == "options_guessed":
+        real_options = verify_privacy.options
+        verify_privacy.options = lambda argv: real_options(
+            [] if ACTIVE_CASE == BREAKS[name] else argv)
+    elif name in ("two_board_letters_only", "amount_without_commas"):
+        board, amount, *rest = verify_privacy.IDENTIFYING
+        if name == "two_board_letters_only":
+            board = re.compile(r"[AB]: (?:\d\d[ -]?)+")
+        else:
+            amount = re.compile(r"Played R[\d.]+ [A-Za-z0-9 ]+")
+        verify_privacy.IDENTIFYING = (board, amount, *rest)
+    elif name == "reference_needs_a_space":
+        verify_privacy.REFERENCE = re.compile(r"\bVAS[0-9]{6,}", re.I)
     # hook_skips_check is applied inside its case, to the scratch repo's copy.
 
 

@@ -612,8 +612,13 @@ in the project, not the next free number in this file.
   output, which drops the prefix; and a reference-only check misses a
   verbatim message whose reference was scrubbed but whose numbers, date and
   amount identify the ticket anyway. `tools/verify_privacy.py` therefore
-  compares tracked files against the dump itself, not against a guessed
-  pattern, and falls back to pattern-only on a clone with no dump. Sample
+  compares tracked files, and their names, against the dump itself, not against
+  a guessed pattern. A board line counts whatever its letter, and an amount
+  whatever its commas. In a push it also reads each commit's files, file names
+  and message, and each annotated tag's message. A commit message is read
+  whole; only the diff `git commit -v` shows below its scissors line is left
+  out, and only when an editor was used. An unknown option exits 2. The check
+  falls back to pattern-only on a clone with no dump. Sample
   references must be the sentinel `VAS00000000000`. Red-tested 2026-08-01 by
   pasting a real board line into `README.md`: 1 leak, exit 1.
 
@@ -1280,7 +1285,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-1 | §5 command, `tickets.py::parse()` |
 | INV-2 | §5 command, `tickets.py::parse()` |
 | INV-3 | `tools/verify_sources.py` |
-| INV-4 | `tools/verify_privacy.py`, run by `local-CI.sh` and so by `.githooks/pre-push` (LOTTO-0025) with `--commits` over every pushed commit's files and message (LOTTO-0109); with `--staged` by `.githooks/pre-commit` on the copy a commit records (LOTTO-0004); and with `--message` by `.githooks/commit-msg`. `tools/verify_hooks.py` proves each hook refuses its leak, and that the gate reads a push by its commits (LOTTO-0110). Neither catches inferred identity — a figure that pins a ticket without quoting it |
+| INV-4 | `tools/verify_privacy.py`, run by `local-CI.sh` and so by `.githooks/pre-push` (LOTTO-0025) with `--commits` over every pushed commit's files, file names and message, and every pushed annotated tag's message (LOTTO-0109); with `--staged` by `.githooks/pre-commit` on the copy a commit records (LOTTO-0004); and with `--message` by `.githooks/commit-msg`. `tools/verify_hooks.py` proves each hook refuses its leak, that the gate reads a push by its commits (LOTTO-0110), and that no board line, file name, tag or message line is passed over (LOTTO-0174). Neither catches inferred identity — a figure that pins a ticket without quoting it |
 | INV-5 | §5 grep, production modules only — labels only; **nothing** catches a hardcoded prize *amount*, and nothing checks the `tools/` literals the glob deliberately excludes. It also cannot see a feed-side **rename**, and no widening fixes that: `api_label()` builds three of its four forms with f-strings and the fourth as the plain literal `"MATCH POWERBALL"`, so a pattern broad enough to see them fires on correct code — and since LOTTO-0027 the widened glob also matches the comments quoting the old labels. INV-26 is what catches a rename, and closes LOTTO-0007(c) in place of a wider glob |
 | INV-6 | `tools/verify_coverage.py` |
 | §4.3 special-ball-is-last | `tools/verify_sources.py` — catches a change on either source alone; blind only if both change the same way together |
