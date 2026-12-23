@@ -165,7 +165,7 @@ def reaches(ticket, plus_flag):
 # pools' sampled pages spell it.
 _LOTTO_TIERS = ((6, False), (5, True), (5, False), (4, True), (4, False),
                 (3, True), (3, False), (2, True))
-GAP_PROBE_COUNT = 6
+GAP_PROBE_COUNT = 8
 
 
 def division_gap_probes():
@@ -176,7 +176,7 @@ def division_gap_probes():
     real paying_combinations() after the memo was cleared, they fetched again,
     so a feed outage ended the whole run in a traceback.
 
-    The ambiguous-label arm is not a hypothetical: all three Lotto pools
+    The two-names arm is not a hypothetical: all three Lotto pools
     sample a page whose bottom row reads "2" rather than "2 + Bonus", and
     both spellings are Division 8 (each page states "eight prize divisions"
     and carries eight rows). Read as a distinct "Match 2" division it would
@@ -213,13 +213,25 @@ def division_gap_probes():
             ("a genuinely retired division", "MATCH 3 + BONUS", ["MATCH 3 + BONUS"]),
             # The plain "2" key when the current set carries neither reading
             # of it: no reading places it, so it is a real gap and must NOT be
-            # swallowed by the ambiguity rule.
+            # swallowed by the two-names rule.
             ("the plain key when neither reading exists", "MATCH 2 + BONUS", ["MATCH 2"]),
             # The converse, and the arm that guards the live result: with the
             # whole set nothing may be reported, or every run cries wolf.
             ("a healthy pool", None, []),
+            # A division whose row spells it in a way no label builds.
+            ("a row in words", None, ["Three plus Bonus"]),
+            # The page's "3" row is not another name for "3 + Bonus": check()
+            # drops its winners, so it is reported.
+            ("a plain row whose Bonus row is gone", "MATCH 3", ["MATCH 3"]),
         ]
+        whole = dict(page)
         for name, drop, want in gap_probes:
+            page.clear()
+            page.update(whole)
+            if name == "a row in words":
+                page["Three plus Bonus"] = page.pop("3 + Bonus")
+            elif drop == "MATCH 3":
+                del page["3 + Bonus"]
             check.paying_combinations = current(drop)
             check._retired.clear()
             if (got := check.retired_divisions("lotto", 0, 100)) != want:
@@ -613,8 +625,14 @@ def main(argv=()):
         ("a page with no prize rows", ("daily", 1, 101), {}, True),
         ("a page with a division it cannot name", ("daily", 1, 101),
          {"5": 1.0, "2 + Star": 2.0}, True),
+        ("a page with a gap in its divisions", ("daily", 1, 101),
+         {"4": 3.0, "3": 2.0, "2": 1.0}, True),
+        ("a page with a gap lower down", ("daily", 1, 101),
+         {"5": 9.0, "4": 3.0, "2": 1.0}, True),
         ("a good page", ("daily", 1, 101),
          {"5": 9.0, "4": 3.0, "3": 2.0, "2": 1.0}, False),
+        ("a good page, lowest match first", ("daily", 1, 101),
+         {"2": 1.0, "3": 2.0, "4": 3.0, "5": 9.0}, False),
         ("a feed pool with no rows, with draws in the archive", ("lotto", 2, 102),
          {"3": 1.0}, True),
     ]

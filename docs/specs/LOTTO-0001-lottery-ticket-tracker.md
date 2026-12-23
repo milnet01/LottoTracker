@@ -558,14 +558,10 @@ pool the dump reaches; INV-26 states both halves in full.
 eras** — `check.py::check()` tests the match label against
 `paying_combinations()` before `priced()` is reached. Only the amount is
 era-specific. A pre-handover division with no current equivalent is therefore
-dropped, not priced at zero. **A drop is silent, and it is the one place this
-document leaves the cardinal rule in its "omission" form with no planned
-repair**: a genuine
-win in a retired division leaves no row, no count and no diagnostic, and is
-indistinguishable from a losing line. It is not unreportable by construction —
-the draw's *own* division set would separate the two cases — so read §11's
-`nothing` here as work not yet done rather than as a limit of the sources.
-Tracked by LOTTO-0023.
+dropped, not priced at zero. **The drop is reported per pool, not per line**:
+`check.py::division_gaps()` names the pool and the division (INV-31, INV-121),
+and no line it cost is counted or marked. The report samples one draw per pool
+and era, so a division between the sampled draws is dropped in silence.
 
 Pre-handover draws did not share a single division structure: some list a
 bottom tier of `2 + Bonus`, others a plain `2`. When the bonus-qualified
@@ -769,7 +765,10 @@ in the project, not the next free number in this file.
   `unnameable-division guard: 3 probes, 0 unguarded` (2026-08-04) for the
   raise. `daily/1` has no feed, so `archive_divisions()` reads its
   divisions from its newest results page and refuses the same way
-  (`archive-page divisions: 4 probes, 0 wrong`, 2026-11-02; ADR-0014).
+  (`archive-page divisions: 7 probes, 0 wrong`, 2026-12-24; ADR-0014). It
+  refuses a page without its top row, or with a gap below it, too: every win in
+  the missing division would read as a loss. A page missing only its **lowest**
+  row passes, because nothing on it says the row is missing.
   An empty newest table falls back to the row before it, and none raises
   (`undrawn-row guard: 2 probes, 0 unguarded`, 2026-11-28; ADR-0010).
   Seven is also the **ceiling**: `history.py::POOL_NAMES` holds
@@ -851,13 +850,16 @@ in the project, not the next free number in this file.
   is evidence rather than a default.** Lotto archive pages spell Division 8 as
   `2 + Bonus` on some draws and a bare `2` on others; both shapes state *"eight
   prize divisions"* in prose and carry exactly eight rows, so the two spellings
-  are one division (measured 2026-08-12 across 26 cached Lotto pages —
-  `check.py::amount()` already leans on the same equivalence from the other
-  direction). A bare key whose bonus-qualified sibling is absent from that page
-  is therefore read as whichever tier the current set does carry, and only a
-  key that **no** reading can place is reported. All three Lotto pools sample a
+  are one division (measured 2026-08-12 across 26 cached Lotto pages). A
+  current set carrying either name therefore carries Division 8, and no other
+  division has a second name. `check.py::paying_label()` is the one place that
+  says so, and scoring, the feed's prize lookup, this report and INV-121's all
+  ask it: a sampled division is reported exactly when its winners are dropped.
+  All three Lotto pools sample a
   bare-`2` page, so read the other way the check reports a retired division on
-  every one of them. What that row pays is INV-79's question, not this report's.
+  every one of them. Which lines a bare `2` pays is INV-79's question.
+  **A page row whose label `site_label()` cannot build is reported as the page
+  spells it**, since no line can ever match it.
   **Reported, not scored.** The report names the pool and the label; it prices
   nothing and moves no total. Every archive draw predates 2026-06-01, so any
   such prize is already past its 365-day claim window (§4.4) and a rand figure
@@ -865,17 +867,20 @@ in the project, not the next free number in this file.
   follow-up this makes possible, and is worth building once there is something
   to count.
   *Test:* `python3 tools/verify_pools.py` (repo root, after `backfill.py`) →
-  `retired-division guard: 7 live pools, 0 carrying a retired division, 3
-  probes, 0 blind` (2026-11-02). Zero is the entire live population today,
-  which is precisely why the three probes are part of the check rather than a
+  `retired and drifted divisions: 7 live pools, 0 carrying a gap, 8 probes, 0
+  blind`, INV-121's probes included. Zero is the entire live population today,
+  which is precisely why the probes are part of the check rather than a
   supplement to it: a detector that has gone blind and a set of healthy pools
   print the same zero. Both directions were observed red before the case was
   believed — a detector stubbed to return nothing misses both gap probes, and
-  the ambiguity rule deleted reports a false gap on all three Lotto pools.
+  the two-names rule deleted reports a false gap on all three Lotto pools.
+  `tools/verify_payouts.py`, case `reports_what_it_drops`, breaks
+  `one_name_for_eight`, `any_plain_row_is_a_name` and `strange_row_unsaid`,
+  scores one winning line per page row and holds that each wins or is reported.
   *Breaks when:* the operator retires a division, or a payout page's label
-  grammar drifts so a tier no longer resolves. It also breaks if the ambiguity
-  rule above is deleted — which reports three false gaps — or inverted so that
-  an unplaceable key is swallowed, which is the original silent drop wearing a
+  grammar drifts so a tier no longer resolves. It also breaks if the two-names
+  rule above is deleted — which reports three false gaps — or widened so that
+  a division `check()` drops is swallowed, which is the original silent drop wearing a
   tidier filter.
 
 - **INV-121** — Every division a pool's **oldest feed draw** paid is either
@@ -887,8 +892,8 @@ in the project, not the next free number in this file.
   `check.py::division_gaps()` returns both eras' gaps as records; `python3
   check.py` prints them, and the page names them as not losses (LOTTO-0002
   §4.5). Added 2026-11-21 by LOTTO-0105 (c), the user's choice.
-  *Test:* `python3 tools/verify_pools.py` → `feed-era division guard: 7 live
-  pools, 0 drifted, 3 probes, 0 blind in total` (2026-11-21). The probes: a
+  *Test:* `python3 tools/verify_pools.py`, on INV-31's printed line. The
+  probes: a
   division removed from the current set is reported; the real set reports
   nothing; an empty division list raises. With the detector stubbed to return
   nothing, two probes were observed red. The page half is
@@ -1393,7 +1398,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-6 | `tools/verify_coverage.py` |
 | §4.3 special-ball-is-last | `tools/verify_sources.py` — catches a change on either source alone; blind only if both change the same way together |
 | §4.4 expiry / `CLAIM_DAYS` | `tools/verify_payouts.py::claim_deadline_boundary` (LOTTO-0058) — `check.claim_deadline()` a day either side of the deadline and late on it; against a deadline written out as a date; red under `deadline_day_expired`, `deadline_never_expires` and `claim_period_wrong` |
-| INV-31 §4.4 current-era pay gate | `check.py::retired_divisions()`, swept per live pool by `tools/verify_pools.py` with three probes driving both failure directions, on stub tables (LOTTO-0130). Was **nothing** until 2026-08-12 (LOTTO-0023). What remains unchecked is narrower: the sample is one archive page per pool, so a division retired *within* the archive era rather than at the handover is seen only if the sampled draw carries it |
+| INV-31 §4.4 current-era pay gate | `check.py::retired_divisions()`, swept per live pool by `tools/verify_pools.py` with probes driving both failure directions, on stub tables (LOTTO-0130), and `tools/verify_payouts.py::reports_what_it_drops`, which compares the report with what scoring drops. What remains unchecked is narrower: the sample is one archive page per pool, so a division retired *within* the archive era rather than at the handover is seen only if the sampled draw carries it |
 | INV-26 §4.4 label grammar reachable | `check.py::paying_combinations()`, which raises on a division no label `api_label()` builds can equal, and `tools/verify_pools.py`, which sweeps the same rule ahead of a run plus three probes driving the raise itself. The sweep reads only the pools the dump reaches; the raise covers whatever pool a run scores, so a pool nobody holds a ticket in is checked from the moment one is. That division of labour is the design |
 | INV-22 unpriceable win raises | `tools/verify_pools.py` — four blind-lookup probes (empty and unrecognised division tables, both branches), plus the converse that a source-stated R0.00 still prices as 0.0; `tools/verify_payouts.py::empty_source_is_not_a_loss` for an empty or incomplete page and the Lotto-only plain-row fallback |
 | INV-141 a prize table is the asked draw's own | `tools/verify_sources.py::prize_tables_are_the_draws_own`, live |

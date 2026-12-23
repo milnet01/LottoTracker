@@ -450,6 +450,67 @@ def plain_two_row_pays():
     return f"{len(want)} match, page and era combinations"
 
 
+def reports_what_it_drops():
+    """LOTTO-0001 INV-31: a division is reported missing exactly when check()
+    drops its winners, whichever of its two names Division 8 goes by.
+
+    Each current set is tried against a page of each spelling. One winning line
+    per row of the page must either win or have its division reported.
+    """
+    rows_ = {"6": (6, False), "5 + Bonus": (5, True), "5": (5, False), "4 + Bonus": (4, True),
+             "4": (4, False), "3 + Bonus": (3, True), "3": (3, False)}
+    full = {check.api_label("lotto", *tier): f"DIV {n}" for n, tier in enumerate(rows_.values(), 1)}
+    date = "2026-05-30"
+    history._cache[("lotto", 0)] = [
+        {"date": date, "main": [1, 2, 3, 4, 5, 6], "special": 7, "issue": None,
+         "source": "archive"},
+        {"date": "2026-06-03", "main": [1, 2, 3, 4, 5, 6], "special": 7, "issue": 1,
+         "source": "api"}]
+    real = check.paying_combinations, check.payouts, check.divisions
+
+    def wins_for(day, hits, special):
+        board = [*range(1, hits + 1), *([7] if special else []), *range(40, 46)][:6]
+        t = _ticket(SENTINEL, start=day, boards=[("A", board, None)])
+        t.ndraws = 1
+        return check.check([t])
+
+    pairs = 0
+    try:
+        for eight in ("MATCH 2 + BONUS", "MATCH 2"):
+            for gone in (None, "MATCH 3 + BONUS", "MATCH 3", eight):
+                pays = {k: v for k, v in {**full, eight: "DIV 8"}.items() if k != gone}
+                check.paying_combinations = lambda *a, _p=pays: _p
+                for last in ({"2 + Bonus": (2, True)}, {"2": (2, False)}):
+                    page = {**rows_, **last}
+                    prices = {row: float(n) for n, row in enumerate(page, 1)}
+                    check.payouts = lambda *a, _p=prices: _p
+                    check._retired.clear()
+                    said = check.retired_divisions("lotto")
+                    for row, tier in page.items():
+                        won = wins_for(date, *tier)
+                        what = f"set without {gone}, naming {eight}: page row {row!r}"
+                        assert bool(won) != (check.api_label("lotto", *tier) in said), (
+                            f"{what}: {len(won)} wins, reported {said}")
+                        assert not won or won[0]["amount"] == prices[row], (
+                            f"{what}: priced {won[0]['amount']}")
+                        pairs += 1
+            # A feed draw naming the division either way pays the same line.
+            check.paying_combinations = lambda *a, _e=eight: {_e: "DIV 8"}
+            check.divisions = lambda *a, _e=eight, **k: [{"matches": _e, "winAmount": 3000}]
+            won = wins_for("2026-06-03", 2, True)
+            assert [w["amount"] for w in won] == [30.0], f"feed naming {eight}: {won}"
+        check.payouts = lambda *a: {"Three plus Bonus": 5.0, "3": 2.0}
+        check.paying_combinations = lambda *a: full
+        check._retired.clear()
+        said = check.retired_divisions("lotto")
+        assert said == ["Three plus Bonus"], f"a row no label can build: reported {said}"
+    finally:
+        check.paying_combinations, check.payouts, check.divisions = real
+        check._retired.clear()
+        history._cache.update(_STUB)
+    return f"{pairs} page rows each won or were reported"
+
+
 def disagreements_are_named():
     """LOTTO-0029 INV-80: every `low` and `high` carries a reason, read from data.
 
@@ -723,6 +784,7 @@ CASES = [
     ("payment_follows_record", "INV-69", payment_follows_record),
     ("claim_deadline_boundary", "LOTTO-0058", claim_deadline_boundary),
     ("plain_two_row_pays", "INV-79", plain_two_row_pays),
+    ("reports_what_it_drops", "INV-31", reports_what_it_drops),
     ("disagreements_are_named", "INV-80", disagreements_are_named),
     ("empty_source_is_not_a_loss", "0117", empty_source_is_not_a_loss),
 ]
@@ -752,6 +814,9 @@ BREAKS = {
     "plain_two_never_pays": "plain_two_row_pays",
     "plain_two_ignores_page": "plain_two_row_pays",
     "plain_two_ignores_date": "plain_two_row_pays",
+    "one_name_for_eight": "reports_what_it_drops",
+    "any_plain_row_is_a_name": "reports_what_it_drops",
+    "strange_row_unsaid": "reports_what_it_drops",
     "reason_never_unnamed": "disagreements_are_named",
     "reason_moves_figure": "disagreements_are_named",
     "empty_page_two_is_loss": "empty_source_is_not_a_loss",
@@ -872,6 +937,28 @@ def _apply_break(name):
         return
     if name == "daily_from_feed":
         check.daily_page_price = lambda *a: None
+        return
+    if name in ("one_name_for_eight", "any_plain_row_is_a_name", "strange_row_unsaid"):
+        real_label, real_retired = check.paying_label, check.retired_divisions
+
+        def one_name(pays, game, hits, special, plain_two=False):
+            if ACTIVE_CASE != BREAKS[name]:
+                return real_label(pays, game, hits, special, plain_two)
+            label = check.api_label(game, hits, special or plain_two)
+            return label if label in pays else None
+
+        def quieter(*a):
+            said = real_retired(*a)
+            if ACTIVE_CASE != BREAKS[name]:
+                return said
+            if name == "strange_row_unsaid":
+                return [s for s in said if s in check.buildable_labels("lotto")]
+            return [s for s in said if s != "MATCH 3"]
+
+        if name == "one_name_for_eight":
+            check.paying_label = one_name
+        else:
+            check.retired_divisions = quieter
         return
     if name == "reason_never_unnamed":
         real_why = check.disagreement_reason

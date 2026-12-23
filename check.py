@@ -107,8 +107,11 @@ def archive_divisions(game, plus_flag):
     """paying_combinations() for a pool the feed never carried (ADR-0014).
 
     Read from the results page of the pool's newest draw, so the divisions are
-    still read and never hardcoded (INV-5). The page lists them best first,
-    which is their division number. Raises for paying_combinations()'s reasons.
+    still read and never hardcoded (INV-5). A division's number is its place
+    counted from the top match. Raises for paying_combinations()'s reasons, and
+    on a page without its top row or with a gap below it: every win in the
+    missing division would read as a loss. A missing BOTTOM row cannot be told
+    from a game that pays nothing there.
 
     Builds labels with no special ball only, which fits daily/1, the one pool
     in ARCHIVE_ONLY. A Lotto or PowerBall pool added there would raise here.
@@ -119,13 +122,15 @@ def archive_divisions(game, plus_flag):
         site_label(game, hits, False): api_label(game, hits, False)
         for hits in range(MAINS[game] + 1)
     }
-    if not page or set(page) - set(named):
+    ran = [label for label in reversed(named) if label in page]
+    whole = list(reversed(named))[:len(page)]
+    if not page or ran != whole:
         raise RuntimeError(
             f"{game} plusFlag={plus_flag}: its newest results page carries "
-            f"divisions {sorted(page)}, which cannot be named as a complete set, "
+            f"divisions {sorted(page)}, which cannot be read as a complete set, "
             f"so nothing in this pool can be scored"
         )
-    return {named[label]: f"DIV {n}" for n, label in enumerate(page, 1)}
+    return {named[label]: f"DIV {n}" for n, label in enumerate(ran, 1)}
 
 
 def match(ticket, board, draw):
@@ -181,6 +186,27 @@ def site_label(game, hits, special):
     return f"{hits}" + (tag if special else "")
 
 
+def paying_label(pays, game, hits, special, plain_two=False):
+    """The label in `pays` this match is paid under, or None when it won nothing.
+
+    Lotto's Division 8 is one division with two names, "2 + Bonus" and a plain
+    "2", so a set naming either one names it (INV-31). Two mains without the
+    bonus take it only where the draw's page says they were paid: `plain_two`,
+    from plain_two_pays(). No other division has a second name.
+
+    check() scores by this, priced() finds the feed's row by it and
+    the retired_divisions() and drifted_divisions() reports ask it, so a
+    division is reported exactly when its winners are dropped.
+    """
+    label = api_label(game, hits, special)
+    if label in pays:
+        return label
+    if game == "lotto" and hits == 2 and (special or plain_two):
+        other = api_label(game, hits, not special)
+        return other if other in pays else None
+    return None
+
+
 def plain_two_pays(game, plus_flag, draw, hits, special):
     """Did two mains WITHOUT the bonus pay on this draw? (INV-79, LOTTO-0033)
 
@@ -227,14 +253,13 @@ def retired_divisions(game, plus_flag=0, pool_id=100):
     line reaches this same branch: hundreds of fetches to answer a structural
     question six of them settle.
 
-    **A plain "<n>" key is not a retired division when its sibling tier is
-    carried.** Lotto archive pages name Division 8 "2 + Bonus" on some draws
-    and a plain "2" on others; both state "eight prize divisions" and carry
-    eight rows, so it is one division, not two. A key whose sibling shape is
-    absent from the page is therefore read as whichever tier the current set
-    does carry - in BOTH directions - and only a key that no reading can place
-    is reported. What a plain "2" PAYS is plain_two_pays()'s question, not this
-    report's: the two spellings name one division but not one rule (INV-79).
+    **Division 8's two names are one division.** Lotto archive pages call it
+    "2 + Bonus" on some draws and a plain "2" on others; both state "eight
+    prize divisions" and carry eight rows. paying_label() decides which current
+    division a row is paid under, for this report and for check() alike.
+
+    **A row label site_label() cannot build is reported too**, as the page
+    spells it: no line can ever match it, so its winners would be dropped.
     """
     key = (game, plus_flag, pool_id)
     if key not in _retired:
@@ -257,22 +282,13 @@ def retired_divisions(game, plus_flag=0, pool_id=100):
                 f"retired division can be detected"
             )
         pays = paying_combinations(game, plus_flag, pool_id)
-        gap = set()
-        for hits, special in match_domain(game):
-            if site_label(game, hits, special) not in table:
-                continue
-            label = api_label(game, hits, special)
-            if label in pays:
-                continue
-            # The ambiguous key, both directions. Read one-directionally,
-            # a page spelling the tier "2 + Bonus" where the current set
-            # says "MATCH 2" is reported as retired when nothing retired.
-            if (
-                site_label(game, hits, not special) not in table
-                and api_label(game, hits, not special) in pays
-            ):
-                continue
-            gap.add(label)
+        tiers = {site_label(game, *tier): tier for tier in match_domain(game)}
+        gap = set(table) - set(tiers)
+        for row in set(table) & set(tiers):
+            hits, special = tiers[row]
+            plain_two = plain_two_pays(game, plus_flag, old[-1], hits, special)
+            if paying_label(pays, game, hits, special, plain_two) is None:
+                gap.add(api_label(game, hits, special))
         _retired[key] = sorted(gap)
     return _retired[key]
 
@@ -304,7 +320,10 @@ def drifted_divisions(game, plus_flag=0, pool_id=100):
                 f"dropped since cannot be detected"
             )
         old = {lvl["matches"].upper().strip() for lvl in levels}
-        _drifted[key] = sorted(old - set(paying_combinations(game, plus_flag, pool_id)))
+        pays = paying_combinations(game, plus_flag, pool_id)
+        named = {api_label(game, *tier) for tier in match_domain(game)
+                 if paying_label(pays, game, *tier)}
+        _drifted[key] = sorted(old - named)
     return _drifted[key]
 
 
@@ -373,8 +392,10 @@ def priced(ticket, plus_flag, pool_id, draw, hits, special):
             estimate = True
         want = api_label(ticket.game, hits, special)
         rows = divisions(ticket.game, draw["issue"], pool_id, plus_flag, draw["date"])
+        names = {lvl["matches"].upper().strip() for lvl in rows}
+        paid_as = paying_label(names, ticket.game, hits, special)
         for lvl in rows:
-            if lvl["matches"].upper().strip() == want:
+            if lvl["matches"].upper().strip() == paid_as:
                 return lvl["winAmount"] / 100, estimate
         raise RuntimeError(
             f"{where}: won {want!r} but the API's division table "
@@ -432,11 +453,9 @@ def check(tickets=None, today=None):
             for board in t.boards:
                 for d in drawn_over:
                     hits, special = match(t, board, d)
-                    label = api_label(t.game, hits, special)
-                    if plain_two_pays(t.game, plus_flag, d, hits, special):
-                        # The same Division 8, so it takes that division's name.
-                        label = api_label(t.game, hits, True)
-                    if label not in pays:
+                    plain_two = plain_two_pays(t.game, plus_flag, d, hits, special)
+                    label = paying_label(pays, t.game, hits, special, plain_two)
+                    if label is None:
                         continue
                     drawn = datetime.strptime(d["date"], "%Y-%m-%d")
                     expired, expires = claim_deadline(drawn, today)
