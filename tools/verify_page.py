@@ -5553,8 +5553,13 @@ def failure_said_in_words():
     real = (serve.DUMP, history.ARCHIVE, tickets.records, tickets.load)
     serve.DUMP = os.path.join(home, "dump.txt")
     history.ARCHIVE = os.path.join(home, "older.json")
-    tickets.records = lambda path: []
-    tickets.load = lambda path, recs=None: [object()]
+
+    def no_records(path):
+        return []
+
+    def one_ticket(path, recs=None):
+        return [object()]
+    tickets.records, tickets.load = no_records, one_ticket
     if broken("archive_blamed_on_site"):
         serve._load_archive = history.archive_pools
     try:
