@@ -47,7 +47,7 @@ sys.path.insert(0, ROOT)
 def need(cond, msg):
     if not cond:
         sys.stderr.write(msg + "\n")
-        raise SystemExit(1)
+        raise SystemExit(3)  # a failed check; a crash exits 1
 
 
 def data_paths():
@@ -81,7 +81,8 @@ def data_override():
     if anchor:
         import types
         src = open(os.path.join(ROOT, "paths.py")).read()
-        need(anchor[0] in src, "BREAK ANCHOR GONE: paths.py changed")
+        if anchor[0] not in src:
+            raise RuntimeError("BREAK ANCHOR GONE: paths.py changed")
         mod = types.ModuleType("paths")
         mod.__file__ = os.path.join(ROOT, "paths.py")
         exec(compile(src.replace(anchor[0], anchor[1]), mod.__file__, "exec"),
@@ -113,7 +114,8 @@ def android_form():
         # at import, so the defect is put into the source and that is imported.
         import types
         src = open(os.path.join(ROOT, "paths.py")).read()
-        need("if FROZEN or ANDROID else" in src, "BREAK ANCHOR GONE: paths.py changed")
+        if "if FROZEN or ANDROID else" not in src:
+            raise RuntimeError("BREAK ANCHOR GONE: paths.py changed")
         mod = types.ModuleType("paths")
         mod.__file__ = os.path.join(ROOT, "paths.py")
         exec(compile(src.replace("if FROZEN or ANDROID else", "if FROZEN else"),
@@ -444,7 +446,9 @@ def run(case, mode, expect, extra=None):
                        env=env, cwd=scratch(), capture_output=True, text=True,
                        timeout=120)
     tail = (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
-    need(r.returncode == 0, f"{mode}: {tail}")
+    need(r.returncode != 3, f"{mode}: {tail}")
+    if r.returncode != 0:
+        raise RuntimeError(f"{mode}: {tail}")
 
 
 def frozen_xdg():
@@ -640,6 +644,7 @@ def main(argv):
         print(f"RED TEST: break={BREAK} — {only} is expected to FAIL\n")
 
     failures = 0
+    errors = 0
     ran = 0
     try:
         for name, inv, fn in CASES:
@@ -654,12 +659,16 @@ def main(argv):
                 print(f"  FAIL  {inv}  {name}\n          {exc}")
             except Exception as exc:  # noqa: BLE001 - report, do not mask
                 failures += 1
+                errors += 1
                 print(f"  ERROR {inv}  {name}\n          {type(exc).__name__}: {exc}")
     finally:
         for d in _TEMP:
             shutil.rmtree(d, ignore_errors=True)
 
     if BREAK:
+        if errors:
+            print(f"\nRED TEST PROVED NOTHING: {only} crashed under {BREAK}, it did not fail a check")
+            return 1
         if failures:
             print(f"\nred test OK: {only} failed as it should")
             return 0

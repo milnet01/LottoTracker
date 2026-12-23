@@ -108,7 +108,11 @@ python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # it. LOTTO-0174: every board line, file name,
                                   # tag and message line is read, and code pushed
                                   # from a changed folder is refused. The build
-                                  # containers are handed tracked files alone;
+                                  # containers are handed tracked files alone.
+                                  # A real git push must start the gate, a hook
+                                  # that is not executable fails it, and the CI
+                                  # lane never prints what the privacy check
+                                  # matched;
                                   # --break/--list like verify_page
 python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its data
                                   # in the user's data folder and its icons in the
@@ -200,7 +204,9 @@ for a missing answer is run once more, after one re-record.
 asserts the named case goes red; `--list` shows the breaks. It is not a
 debugging aid: there was no pre-fix code to red-test against, and the flag is
 what makes "every case observed failing" reproducible rather than a one-off
-hand edit. It caught a real defect in a *case* rather than in the code — see
+hand edit. A case that crashes under its break proves nothing, and
+`verify_page.py` and `verify_paths.py` then report the red test as failed.
+It caught a real defect in a *case* rather than in the code — see
 CHANGELOG.
 
 `verify_page.py` and `verify_paths.py` need PySide6 installed — the first's

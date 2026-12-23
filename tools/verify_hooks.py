@@ -6,8 +6,8 @@ only at the push.
     python3 tools/verify_hooks.py --list
     python3 tools/verify_hooks.py --break hook_skips_check  # must FAIL
 
-Both cases build a throwaway git repository, so neither needs the SMS dump,
-the scraped archive or this clone's history. That is why this runs in
+Every case builds a throwaway git repository or reads this clone's scripts, so
+none needs the SMS dump, the scraped archive or this clone's history. That is why this runs in
 local-CI.sh's CI lane.
 
 PRIVACY. The leak planted is an INVENTED reference assembled at run time, so
@@ -55,6 +55,18 @@ def _clean_env():
 # A break of a shell script or of ci.yml: the file, and the text replaced in the
 # scratch copy. The files in this clone are never changed.
 SCRIPT_BREAKS = {
+    "hook_reads_working_copy": (".githooks/pre-commit", "verify_privacy.py --staged\n",
+                                "verify_privacy.py\n"),
+    "docs_push_unread": ("local-CI.sh", ' "${PRIVACY_ARGS[@]}" 2>&1); rc=$?', " 2>&1); rc=$?"),
+    "code_push_unread": ("local-CI.sh", '--require-content "${PRIVACY_ARGS[@]}"\nelse',
+                         "--require-content\nelse"),
+    "other_tip_gated": ("local-CI.sh", 'if [ "$TIP_OK" -eq 0 ]; then', "if false; then"),
+    "push_starts_no_gate": (".githooks/pre-push", "exec ./local-CI.sh", "exit 0"),
+    "push_range_is_empty": (".githooks/pre-push", '"$ranges $remote_sha..$local_sha"',
+                            '"$ranges $local_sha..$local_sha"'),
+    "hook_mode_unchecked": ("local-CI.sh", 'elif [ -n "$unrunnable" ]; then', "elif false; then"),
+    "ci_prints_the_match": ("local-CI.sh", '[ "$CI_ONLY" -eq 1 ] && [ "$label"',
+                            '[ "$CI_ONLY" -eq 0 ] && [ "$label"'),
     "uncommitted_code_gated": ("local-CI.sh", 'if [ -n "$UNCOMMITTED" ]; then', "if false; then"),
     "untracked_code_unseen": ("local-CI.sh", "-- '*.py' '*.sh')", "-- '*.none')"),
     "renamed_code_unseen": ("local-CI.sh", "--no-renames ", ""),
@@ -157,11 +169,11 @@ def staged_copy_is_read():
 
 
 def hook_refuses_commit():
-    """A real `git commit` of a staged leak is refused by the hook, and a
-    clean commit is not."""
+    """A real `git commit` of a staged leak is refused by the hook, also once the
+    working copy is clean again, and a clean commit is not."""
     with tempfile.TemporaryDirectory() as tmp:
         scratch_repo(tmp)
-        if ACTIVE_CASE == BREAKS.get(BROKEN or ""):
+        if BROKEN == "hook_skips_check":
             write(tmp, os.path.join(".githooks", "pre-commit"),
                   "#!/bin/sh\nexit 0\n")
 
@@ -173,6 +185,9 @@ def hook_refuses_commit():
              "the hook failed but a commit was still recorded")
 
         write(tmp, "notes.md", "sample clean\n")
+        refused = git(tmp, "commit", "-q", "-m", "leak")
+        need(refused.returncode != 0,
+             "a staged leak went through once the working copy was clean")
         git(tmp, "add", "notes.md")
         clean = git(tmp, "commit", "-q", "-m", "clean")
         need(clean.returncode == 0,
@@ -303,6 +318,60 @@ def deletion_only_runs_scan_only():
     return "deletion-only push: gate not started, push allowed"
 
 
+def push_starts_the_gate():
+    """A real `git push` runs the gate with what is being pushed, and lands only
+    if the gate passes. The remote is a scratch folder, the gate a stand-in that
+    writes down what it was given."""
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as remote:
+        base = gate_repo(tmp)
+        need(git(remote, "init", "-q", "--bare").returncode == 0, "git init failed")
+        git(tmp, "remote", "add", "origin", remote)
+        env = _clean_env()
+        env["ANTS_GLOBAL_HOOKS"] = os.path.join(tmp, "no-shared-hooks")
+        said = os.path.join(tmp, ".git", "gate-said")
+
+        def push(target, gate_answer):
+            """-> (did the push land, the ranges and tips the gate was given)"""
+            write(tmp, "local-CI.sh", f'#!/bin/sh\necho "$GATE_RANGES|$GATE_TIPS" > "{said}"\n'
+                                      f"exit {gate_answer}\n")
+            if os.path.exists(said):
+                os.remove(said)
+            done = subprocess.run(["git", "-C", tmp, "push", "-q", "origin", f"HEAD:{target}"],
+                                  capture_output=True, text=True, env=env)
+            if not os.path.exists(said):
+                return done.returncode == 0, None
+            with open(said, encoding="utf-8") as fh:
+                return done.returncode == 0, fh.read().strip()
+
+        new_refused = push("refs/heads/main", 1)
+        new_passed = push("refs/heads/main", 0)
+        tip = commit(tmp, "code.py", "x = 1\n")
+        later = push("refs/heads/main", 1)
+        os.chmod(os.path.join(tmp, ".githooks", "pre-push"), 0o644)
+        skipped = push("refs/heads/other", 1)
+    need(new_refused == (False, f"{base}|{base}"), f"a push of a new branch: {new_refused}")
+    need(new_passed == (True, f"{base}|{base}"), f"a push the gate passed: {new_passed}")
+    need(later == (False, f"{base}..{tip}|{tip}"), f"a push to a known branch: {later}")
+    need(skipped == (True, None), "git ran a hook that is not executable, so the gate "
+         "need not check for one")
+    return "gate given the pushed range and tip; its refusal stops the push"
+
+
+def unrunnable_hook_is_reported():
+    """git skips a hook that is not executable, so the gate must not call the
+    push hook wired."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        install(tmp, os.path.join(".githooks", "commit-msg"))
+        wired = run_gate(tmp, "--force", GATE_RANGES=f"{base}..HEAD").stdout
+        os.chmod(os.path.join(tmp, ".githooks", "pre-push"), 0o644)
+        skipped = run_gate(tmp, "--force", GATE_RANGES=f"{base}..HEAD").stdout
+    line = "push hook wired                  "
+    need(line + "PASS" in wired, "three executable hooks were not called wired")
+    need(line + "FAIL" in skipped, "a hook git skips was called wired")
+    return "executable hooks pass; one that is not fails the gate"
+
+
 def pushed_commits_are_read():
     """A leak committed and removed by a later commit in the same push is
     refused: each pushed commit is read, not only the tree at the tip."""
@@ -316,6 +385,18 @@ def pushed_commits_are_read():
             tree = verify_privacy.main([])
             commits = verify_privacy.main(["--commits", f"{base}..HEAD"])
         out = scope(tmp, f"{base}..HEAD")
+
+        # The gate itself, with a dump beside it as on this machine. Only the
+        # pushed commits hold the leak, on a docs push and on a full run.
+        write(tmp, "lotto_sms_raw.txt", SYNTH_DUMP)
+        docs = run_gate(tmp, GATE_RANGES=f"{base}..HEAD")
+        code = run_gate(tmp, "--force", GATE_RANGES=f"{base}..HEAD")
+        clean = run_gate(tmp, GATE_RANGES="HEAD~1..HEAD")
+    need(clean.returncode == 0, f"a clean docs push was refused: {clean.stdout.strip()[-200:]!r}")
+    need("verify_privacy.py                FAIL" in docs.stdout,
+         "a docs push carried a leak that a later commit removed")
+    need("verify_privacy.py                FAIL" in code.stdout,
+         "a full run did not read the pushed commits")
     need(tree == 0, "the tip's tree is clean, yet the plain run failed - wrong scenario")
     need(commits == 1, "a leak in a pushed commit, removed later, passed --commits")
     need(f"commits: {base}..HEAD" in out,
@@ -333,6 +414,7 @@ def tip_not_head_refused():
         git(tmp, "checkout", "-q", "-")
         head = commit(tmp, "lib.py", "y = 2\n")
         away = scope(tmp, f"{base}..{other}", other)
+        real = run_gate(tmp, GATE_RANGES=f"{base}..{other}", GATE_TIPS=other)
         here = scope(tmp, f"{base}..{head}", head)
         git(tmp, "tag", "-a", "v9", "-m", "release")
         tag = git(tmp, "rev-parse", "v9").stdout.strip()
@@ -342,6 +424,8 @@ def tip_not_head_refused():
         old = git(tmp, "rev-parse", "v8").stdout.strip()
         old_tag = scope(tmp, old, old)
     need("refuse" in away, f"a tip that is not HEAD was gated: {away.strip()!r}")
+    need(real.returncode == 1 and "REFUSED - a ref being pushed is not HEAD" in real.stdout,
+         f"the gate ran on a tip that is not HEAD: {real.stdout.strip()[-200:]!r}")
     need("refuse" not in here, f"a tip that IS HEAD was refused: {here.strip()!r}")
     need("refuse" not in tagged, f"an annotated tag on HEAD was refused: {tagged.strip()!r}")
     need("refuse" in old_tag, f"an annotated tag off HEAD was gated: {old_tag.strip()!r}")
@@ -651,6 +735,23 @@ def bank_line_without_reference_found():
     return "payout, account, balance and dump header each found"
 
 
+def ci_output_is_withheld():
+    """On the CI lane the gate never prints what verify_privacy.py matched: that
+    log is public. The local run is the control that it would have."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        commit(tmp, "notes.md", f"sample {FAKE_REF}\n", hooks=False)
+        public = run_gate(tmp, "--ci")
+        write(tmp, "lotto_sms_raw.txt", SYNTH_DUMP)
+        local = run_gate(tmp, "--force", GATE_RANGES=f"{base}..HEAD")
+    # The message must not quote the output: this case runs on that same runner.
+    need(FAKE_REF not in public.stdout + public.stderr, "the CI lane printed the text it matched")
+    need(FAKE_REF in local.stdout, "the local run did not show the match - wrong scenario")
+    need("output withheld" in public.stdout and public.returncode == 1,
+         "the CI lane did not fail and say its output is withheld")
+    return "leak fails both lanes; only the local one shows it"
+
+
 def privacy_label_is_one_constant():
     """local-CI.sh withholds verify_privacy's output on the CI lane by
     comparing its label. Typed by hand in several places, a rename of one
@@ -670,6 +771,8 @@ CASES = [
     ("unknown_remote_sha_runs_all", "LOTTO-0110", unknown_remote_sha_runs_all),
     ("long_file_list_keeps_its_code", "0007(aa)", long_file_list_keeps_its_code),
     ("deletion_only_runs_scan_only", "LOTTO-0110", deletion_only_runs_scan_only),
+    ("push_starts_the_gate", "LOTTO-0174", push_starts_the_gate),
+    ("unrunnable_hook_is_reported", "LOTTO-0174", unrunnable_hook_is_reported),
     ("pushed_commits_are_read", "LOTTO-0109", pushed_commits_are_read),
     ("tip_not_head_refused", "LOTTO-0109", tip_not_head_refused),
     ("uncommitted_code_refused", "LOTTO-0174", uncommitted_code_refused),
@@ -683,6 +786,7 @@ CASES = [
     ("every_board_and_amount_found", "LOTTO-0174", every_board_and_amount_found),
     ("pasted_line_with_extra_words_found", "LOTTO-0131", pasted_line_with_extra_words_found),
     ("bank_line_without_reference_found", "LOTTO-0154", bank_line_without_reference_found),
+    ("ci_output_is_withheld", "LOTTO-0174", ci_output_is_withheld),
     ("privacy_label_is_one_constant", "LOTTO-0131", privacy_label_is_one_constant),
 ]
 
@@ -690,6 +794,14 @@ CASES = [
 BREAKS = {
     "staged_reads_working_copy": "staged_copy_is_read",
     "hook_skips_check": "hook_refuses_commit",
+    "hook_reads_working_copy": "hook_refuses_commit",
+    "docs_push_unread": "pushed_commits_are_read",
+    "code_push_unread": "pushed_commits_are_read",
+    "other_tip_gated": "tip_not_head_refused",
+    "push_starts_no_gate": "push_starts_the_gate",
+    "push_range_is_empty": "push_starts_the_gate",
+    "hook_mode_unchecked": "unrunnable_hook_is_reported",
+    "ci_prints_the_match": "ci_output_is_withheld",
     "uncommitted_code_gated": "uncommitted_code_refused",
     "untracked_code_unseen": "uncommitted_code_refused",
     "renamed_code_unseen": "renamed_code_is_not_docs",

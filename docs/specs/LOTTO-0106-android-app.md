@@ -458,7 +458,9 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   build, and on every return with `always`, the default.
   *Test:* `tools/verify_page.py::android_return_rule`, a table of
   `should_rebuild()` rows on each side of each interval; red under `--break`
-  `metered_rebuilds`, `interval_ignored` and `failure_not_retried`.
+  `metered_rebuilds`, `interval_ignored` and `failure_not_retried`. That
+  `resume()` passes the failure on: `::android_return_state`; red under
+  `failure_not_passed`.
   *Breaks when:* the metered test is dropped, or a choice's interval is not
   read.
 
@@ -626,7 +628,7 @@ locked phone: it shows only the fixed sentence.
 | INV-127 | `tools/verify_page.py::android_page_wording` |
 | INV-128 | `tools/verify_paths.py::android_form` |
 | INV-129 | `tools/verify_watch.py::android_import` |
-| INV-130 | `tools/verify_page.py::android_return_rule` |
+| INV-130 | `tools/verify_page.py::android_return_rule`, `::android_return_state` for the failed build |
 | INV-131 | `tools/verify_page.py::wifi_choice_stored` |
 | INV-132 | `tools/verify_expiry.py::phone_names_no_ticket` |
 | INV-142 | `tools/verify_page.py::android_return_state` |

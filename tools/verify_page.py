@@ -260,7 +260,24 @@ def serve_on(builder, token="tok", **kw):
             (self.headers.get("Host") or "").lower().endswith(allow)
         )
     if broken("no_security_headers"):
-        serve.SECURITY_HEADERS = ()
+        # Dropped as each is sent: _send() took the tuple as a default when the
+        # handler was made, so emptying the name here would change nothing.
+        dropped = {k for k, _v in serve.SECURITY_HEADERS}
+        real_send = handler.send_header
+
+        def send_others(self, k, v):
+            if k not in dropped:
+                real_send(self, k, v)
+        handler.send_header = send_others
+    if broken("cors_echoes_origin"):
+        # RED-TEST for INV-12: name the caller's origin, only when it sends one.
+        real_end = handler.end_headers
+
+        def echo_origin(self):
+            if self.headers.get("Origin"):
+                self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            real_end(self)
+        handler.end_headers = echo_origin
     if broken("token_exempt_refresh"):
         # RED-TEST for INV-13: the likeliest breach — exempt the one route the
         # tray uses, leaving /settings guarded.
@@ -367,10 +384,13 @@ def host_allowlist():
         ]
         routes = [("GET", "/"), ("GET", "/status"), ("POST", "/refresh"),
                   ("POST", "/settings"), ("POST", "/accept")]
+        # What a page of another site sends. A server that answers by naming that
+        # origin lets the site read the page, so each reply below is checked for it.
+        evil = {"Origin": "http://evil.example"}
         for method, path in routes:
             for h in poison:
                 st, hdrs, body = req(port, method, path, host=h,
-                                      headers={"X-Lotto-Token": "tok"},
+                                      headers={"X-Lotto-Token": "tok", **evil},
                                       body={} if method == "POST" else None)
                 need(st == 421, f"{method} {path} Host={h}: expected 421, got {st}")
                 need(body == b"", f"{method} {path} Host={h}: 421 must have no body")
@@ -389,6 +409,13 @@ def host_allowlist():
             check_headers(hdrs, f"GET / Host={h}")
             st, _, _ = req(port, "GET", "/status", host=h)
             need(st == 200, f"GET /status Host={h}: expected 200, got {st}")
+        for method, path in routes:
+            st, hdrs, _ = req(port, method, path, host=good[0],
+                               headers={"X-Lotto-Token": "tok", **evil},
+                               body={} if method == "POST" else None)
+            want = 403 if method == "POST" else 200
+            need(st == want, f"{method} {path} from another site: expected {want}, got {st}")
+            check_headers(hdrs, f"{method} {path} from another site")
         st, _, _ = req(port, "POST", "/settings", host=good[0],
                         headers={"X-Lotto-Token": "tok"}, body={"autostart": False})
         need(st == 200, f"tokened POST /settings: expected 200, got {st}")
@@ -1130,16 +1157,12 @@ def serve_is_headless():
     if broken("qt_import") or broken("pyqt_import"):
         binding = "PySide6.QtCore" if broken("qt_import") else "PyQt6.QtCore"
         root = tempfile.mkdtemp(prefix="lotto-qt-")
-        # expiry.py is on this list because supervise.py imports it at module
-        # level and serve.py imports supervise. Without it `import serve` in
-        # the copied tree died with ModuleNotFoundError BEFORE the Qt check
-        # below ran - so both Qt breaks reddened this case for a reason that
-        # has nothing to do with Qt, and printed "red test OK" anyway. INV-19
-        # is the one invariant with no other verifier, and its only evidence
-        # was void (measured 2026-09-02).
-        for f in ("serve.py", "page.py", "supervise.py", "check.py", "history.py",
-                  "tickets.py", "results.py", "backfill.py", "expiry.py"):
-            shutil.copy(os.path.join(ROOT, f), root)
+        # Every module, not a list: with one missing, `import serve` in the
+        # copied tree fails before the Qt check below runs, and the break
+        # proves nothing. BREAK_SAYS holds these two breaks to that check.
+        for f in os.listdir(ROOT):
+            if f.endswith(".py"):
+                shutil.copy(os.path.join(ROOT, f), root)
         with open(os.path.join(root, "serve.py"), "a") as fh:
             fh.write(f"\nimport {binding}  # noqa: F401\n")
 
@@ -4978,6 +5001,21 @@ def android_return_state():
         android_entry.resume(0, False)
         need(len(rebuilt) == 1, "a build did not restart the hour")
 
+        # A build that failed is retried on the next return, inside the hour.
+        android_entry._running[1].stale = True
+        real_rule = android_entry.should_rebuild
+        if broken("failure_not_passed"):
+            def without_failure(*args, failed=False):
+                return real_rule(*args)
+            android_entry.should_rebuild = without_failure
+        try:
+            android_entry.resume(0, False)
+        finally:
+            android_entry.should_rebuild = real_rule
+            android_entry._running[1].stale = False
+        need(len(rebuilt) == 2, "a return after a failed build did not rebuild")
+        rebuilt.pop()
+
         # A ticket SMS read on mobile data waits for the next Wi-Fi return.
         real_append = android_entry.watch_sms.append_new
 
@@ -5840,6 +5878,7 @@ BREAKS = {
     "disclaimer_with_data_only": "disclaimer_on_every_state",
     "host_endswith": "host_allowlist",
     "no_security_headers": "host_allowlist",
+    "cors_echoes_origin": "host_allowlist",
     "token_exempt_refresh": "token_required",
     "get_token_unchecked": "android_routes_need_token",
     "cookie_ignored": "android_routes_need_token",
@@ -5963,6 +6002,14 @@ BREAKS = {
     "battery_saver_unnamed": "failure_said_in_words",
     "poll_without_timeout": "status_poll_survives_a_hang",
     "failure_not_retried": "android_return_rule",
+    "failure_not_passed": "android_return_state",
+}
+
+# Words the failure must hold, for a break whose case can fail earlier for
+# another reason.
+BREAK_SAYS = {
+    "qt_import": "pulled in Qt",
+    "pyqt_import": "pulled in Qt",
 }
 
 
@@ -6290,6 +6337,7 @@ def main(argv):
     apply_render_breaks()
 
     failures = 0
+    unproven = ""  # why a red under --break is not the break's own
     for name, inv, fn in CASES:
         if only and name != only:
             continue
@@ -6298,9 +6346,12 @@ def main(argv):
             print(f"  PASS  {inv}  {name}")
         except Fail as exc:
             failures += 1
+            if BREAK_SAYS.get(BREAK, "") not in str(exc):
+                unproven = f"it did not say {BREAK_SAYS[BREAK]!r}"
             print(f"  FAIL  {inv}  {name}\n          {exc}")
         except Exception as exc:  # noqa: BLE001 - report, do not mask
             failures += 1
+            unproven = "it crashed instead of failing a check"
             print(f"  ERROR {inv}  {name}\n          {type(exc).__name__}: {exc}")
 
     for d in _TEMP_HOMES:
@@ -6308,6 +6359,9 @@ def main(argv):
     _TEMP_HOMES.clear()
 
     if BREAK:
+        if unproven:
+            print(f"\nRED TEST PROVED NOTHING: {BREAKS[BREAK]} with {BREAK} applied: {unproven}")
+            return 1
         if failures:
             print(f"\nred test OK: {BREAKS[BREAK]} failed as it should")
             return 0

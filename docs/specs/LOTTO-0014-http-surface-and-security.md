@@ -444,7 +444,10 @@ names only what the splits moved.
   The same case asserts, on every one of the responses including the 421s, that
   no `Access-Control-Allow-*` header is present and that
   `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` and
-  `Cache-Control: no-store` are.
+  `Cache-Control: no-store` are. The refused requests, and one per route with a
+  good `Host`, carry another site's `Origin`: a server that names the caller's
+  origin only when it is sent one passes without them
+  (`--break cors_echoes_origin`).
   *Breaks when:* the check becomes a substring, prefix or suffix test (§4.2's
   table pairs each with the host that defeats it); the header is absent and
   treated as trusted; or a CORS header is added, which §4.4 explains would let a

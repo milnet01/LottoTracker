@@ -287,11 +287,19 @@ if [ "$CI_ONLY" -eq 0 ]; then
     # asserted it, so a clone that skipped that one command had an entirely
     # inert push gate with no signal at all: every push went straight out, and
     # a green verdict here said nothing about it.
-    if [ "$(git config --get core.hooksPath 2>/dev/null)" = ".githooks" ]; then
-        printf '  %-32s PASS\n' "push hook wired"
-    else
+    # git also skips a hook file that is not executable, with only a hint.
+    unrunnable=""
+    for hook in pre-commit commit-msg pre-push; do
+        [ -x ".githooks/$hook" ] || unrunnable="$unrunnable $hook"
+    done
+    if [ "$(git config --get core.hooksPath 2>/dev/null)" != ".githooks" ]; then
         fail "push hook wired" \
              "core.hooksPath is not .githooks, so .githooks/pre-push never runs and this gate is not on the push. Fix, once per clone: git config core.hooksPath .githooks"
+    elif [ -n "$unrunnable" ]; then
+        fail "push hook wired" \
+             "git skips a hook that is not executable. Fix: chmod +x in .githooks for$unrunnable"
+    else
+        printf '  %-32s PASS\n' "push hook wired"
     fi
 
     # The privacy check above is only worth its exit code in content+pattern

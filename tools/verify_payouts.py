@@ -36,12 +36,12 @@ Three constraints, from LOTTO-0029 §7 and binding on every case:
 What IS asserted: 0 purchase debits accepted as payouts, 0 references dropped
 by the partition, and the synthetic fixtures below. Exit code is the signal.
 
-RED-TESTING. `--break accept_debits` patches the real production regex. The
-rest patch the OUTPUT of reconcile() or, for INV-69, payment_status() to
-produce exactly what the named
-defect would produce, which is indistinguishable from the buggy code at the
-boundary the case observes. Said plainly rather than implied: only the first
-exercises the production code path itself.
+RED-TESTING. `--break accept_debits` patches the real production regex, and
+`payout_misread` the function that reads an amount. The rest patch the OUTPUT
+of reconcile() or, for INV-69, payment_status() to produce exactly what the
+named defect would produce, which is indistinguishable from the buggy code at the
+boundary the case observes. Said plainly rather than implied: only those two
+exercise the production code path itself.
 """
 
 import http.client
@@ -153,6 +153,17 @@ def purchase_is_not_a_payout():
     # vacuous here: a debit does not parse as a ticket either, so it would pass
     # against exactly the widening this forbids. Asserted directly instead.
     return f"{len(debits)} debits, none accepted"
+
+
+def payout_amount_is_read():
+    """INV-40: a prize payment parses to its reference and its exact cents.
+    The amounts are invented."""
+    for amount, cents in (("99", 9900), ("99.90", 9990), ("9,999.90", 999990)):
+        got = parse_payout(f"The winnings of R{amount} for ticket ref: {SENTINEL} were paid")
+        assert got is not None, f"a prize payment of R{amount} was not read"
+        assert (got.ref, got.cents) == (SENTINEL, cents), (
+            f"R{amount} read as {got.cents} cents, want {cents}")
+    return "whole rands, cents and a comma each read exactly"
 
 
 def multiple_payouts_sum():
@@ -377,7 +388,8 @@ def claim_deadline_boundary():
     reasoning in verify_expiry.py).
     """
     drawn = datetime(2025, 3, 10)
-    last = drawn + timedelta(days=check.CLAIM_DAYS)
+    # Written out, not worked out from check.CLAIM_DAYS, which is under test.
+    last = datetime(2026, 3, 10)
     cases = [
         ("day before the deadline", last - timedelta(days=1), False),
         ("the deadline, late in the day", last.replace(hour=23, minute=59), False),
@@ -648,6 +660,7 @@ def empty_source_is_not_a_loss():
 
 CASES = [
     ("purchase_is_not_a_payout", "INV-40", purchase_is_not_a_payout),
+    ("payout_amount_is_read", "INV-40", payout_amount_is_read),
     ("multiple_payouts_sum", "INV-41", multiple_payouts_sum),
     ("cents_not_floats", "INV-42", cents_not_floats),
     ("disagreement_keeps_both", "INV-43", disagreement_keeps_both),
@@ -669,6 +682,7 @@ ACTIVE_CASE = None  # set by main(); a break fires only in its own case
 BREAKS = {
     "daily_from_feed": "daily_priced_from_its_page",
     "accept_debits": "purchase_is_not_a_payout",
+    "payout_misread": "payout_amount_is_read",
     "payout_per_message": "multiple_payouts_sum",
     "compare_in_rands": "cents_not_floats",
     "adopt_bank_figure": "disagreement_keeps_both",
@@ -681,6 +695,7 @@ BREAKS = {
     "other_category_reads_paid": "payment_follows_record",
     "deadline_day_expired": "claim_deadline_boundary",
     "deadline_never_expires": "claim_deadline_boundary",
+    "claim_period_wrong": "claim_deadline_boundary",
     "plain_two_never_pays": "plain_two_row_pays",
     "plain_two_ignores_page": "plain_two_row_pays",
     "plain_two_ignores_date": "plain_two_row_pays",
@@ -722,13 +737,21 @@ def _apply_break(name):
 
         check.payment_status = broken_ps
         return
-    if name in ("deadline_day_expired", "deadline_never_expires"):
+    if name == "payout_misread":
+        real_rands = tickets._rands
+        tickets._rands = lambda text: (
+            real_rands(text) / (10 if ACTIVE_CASE == BREAKS[name] else 1))
+        return
+    if name in ("deadline_day_expired", "deadline_never_expires", "claim_period_wrong"):
         real_cd = check.claim_deadline
 
         def broken_cd(drawn, today):
             expired, expires = real_cd(drawn, today)
             if ACTIVE_CASE != BREAKS[name]:
                 return expired, expires
+            if name == "claim_period_wrong":       # 400 days, not 365
+                return ((today - drawn).days > 400,
+                        (drawn + timedelta(days=400)).date().isoformat())
             if name == "deadline_day_expired":     # `>=`: the last day lost
                 return (today - drawn).days >= check.CLAIM_DAYS, expires
             return False, expires                  # the far side never fires

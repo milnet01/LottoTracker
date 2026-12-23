@@ -308,8 +308,10 @@ scoring its 1,238 entries — it is not observable.
 - **INV-40** — A prize payment parses to a `Payout`; a purchase debit never
   does. *Test:* `tools/verify_payouts.py::purchase_is_not_a_payout` → every
   dump body matching `paid from Acc` parses to `None` as a payout; 14 such
-  bodies today, 0 accepted. *Breaks when:* the pattern is widened toward
-  `paid` or a bare `R… VAS…`, at which point those 14 debits — money the user
+  bodies today, 0 accepted; and `::payout_amount_is_read` → invented payments
+  with whole rands, cents and a comma each parse to their reference and exact
+  cents (`--break payout_misread`). *Breaks when:* an amount is misread; or the
+  pattern is widened toward `paid` or a bare `R… VAS…`, at which point those 14 debits — money the user
   *spent*, in three wordings naming LOTTO and PowerBall — are counted as
   winnings. **The obvious clause here is the wrong one**: asserting that no
   body parses as both a ticket and a payout is vacuous, because a debit does
@@ -469,8 +471,8 @@ to red-test against, and the flag is what makes "every case observed failing"
 reproducible rather than a one-off hand edit.
 
 **Amended 2026-08-19 by the implementation, and it is a real limitation rather
-than a detail.** Only `--break accept_debits` patches the production path (the
-`PAYOUT` pattern itself). The other seven patch `reconcile()`'s *output* to
+than a detail.** Only `--break accept_debits` (the `PAYOUT` pattern itself) and
+`payout_misread` (the amount reader) patch the production path. The others patch `reconcile()`'s *output* to
 produce what the named defect would produce, which is indistinguishable from
 the buggy code at the boundary the case observes — but is not the same thing as
 executing it. The file says so in its own header rather than implying otherwise.
@@ -489,6 +491,7 @@ be putting real content where that check cannot see it.
 | Case | Invariant |
 |---|---|
 | `purchase_is_not_a_payout` | INV-40 |
+| `payout_amount_is_read` | INV-40 |
 | `multiple_payouts_sum` | INV-41 |
 | `cents_not_floats` | INV-42 |
 | `disagreement_keeps_both` | INV-43 |
@@ -621,7 +624,7 @@ print(len(p), len({re.sub(r'VAS\d+','R',re.sub(r'[\d][\d,.]*','N',x)).strip() fo
 
 | Rule | What catches a breach |
 |------|----------------------|
-| INV-40 | `tools/verify_payouts.py::purchase_is_not_a_payout` |
+| INV-40 | `tools/verify_payouts.py::purchase_is_not_a_payout`, `::payout_amount_is_read` |
 | INV-41 | `tools/verify_payouts.py::multiple_payouts_sum` |
 | INV-42 | `tools/verify_payouts.py::cents_not_floats` |
 | INV-43 | `tools/verify_payouts.py::disagreement_keeps_both` |
