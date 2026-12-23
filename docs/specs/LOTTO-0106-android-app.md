@@ -284,7 +284,7 @@ desktop thing to its phone form, and passes every other string through:
 | `WARN_STATE_NOTICE` | "Re-buy warnings are paused: the app could not save which tickets it has already warned you about. Closing and reopening the app will try again." |
 
 `supervise.expiry_notice()` is not in the table: its sentence names nothing on
-the desktop and goes out unchanged.
+the desktop. On the phone `evening()` replaces it with `REMINDER` (§4.6).
 
 ### 4.6 Notifications
 

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Cleartext to the app's own loopback server only (LOTTO-0106 §4.1).
-     Everything else, the results fetches included, must be HTTPS. -->
+     It governs the WebView and Android's own network code, not Python's
+     sockets: the results fetches are HTTPS because results.py and backfill.py
+     ask for HTTPS addresses, and nothing here stops a redirect to HTTP. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
