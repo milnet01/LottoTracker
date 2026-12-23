@@ -147,9 +147,10 @@ def start_server() -> tuple[int, str]
     # desktop's restart (LOTTO-0034 §3 item 5). Returns (port, token).
     # Requires the token on every route (§4.4).
 
-def resume(written: int, metered: bool) -> tuple[int, str] | None
-    # The app came back with its server running: (port, token),
-    # or None when no server runs (§4.4). Clears the re-buy pause, as
+def resume(written: int, metered: bool) -> tuple[int, str, bool] | None
+    # The app came back with its server running: (port, token, reload),
+    # or None when no server runs (§4.4). reload is True when the page was
+    # drawn on an earlier day (INV-180). Clears the re-buy pause, as
     # start_server() does.
 
 def should_rebuild(written, metered, choice, built_at, now, failed=False) -> bool
@@ -229,8 +230,10 @@ app is in the background as while it is on screen.
 `android_entry.resume(written, metered)`, with `metered` from
 `ConnectivityManager.isActiveNetworkMetered`. `resume()` returns `None` when
 no server runs, and Kotlin calls `start_server()`; otherwise it returns the
-running port and token. The page
-is not reloaded. Kotlin then calls the page's `poll()`, whether or not a
+running port and token, and whether to reload the page. Kotlin reloads a page
+drawn on an earlier South African day, rebuild or not: what is running out is
+worked out when the page is drawn (INV-180). Any other page is
+not reloaded. Kotlin then calls the page's `poll()`, whether or not a
 rebuild started: it reloads the page if a build finished while the app was
 away, and once a running one is done. Kotlin calls it again whenever a page
 finishes loading, because a call made during a reload is lost. Whether to rebuild is
@@ -246,7 +249,8 @@ rebuilds, unless the choice is never. The choice is `wifi_refresh` in `settings.
 keeps the file's other key (INV-131). Allowing SMS in the app's
 prompt always starts a fresh server and build, whatever the network: the page
 built before holds no tickets. An answer about notifications alone starts
-nothing.
+nothing. A tapped notice counts as a return: the activity is `singleTop`, so
+the tap reaches the page already open and opens no second one.
 
 **Links.** Only the app's own page, address and port both, loads in the
 `WebView`; another app may be serving a page on another port. Any other link
@@ -506,6 +510,13 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   `--break fresh_start_overlaps`.
   *Breaks when:* `start_server()` starts its build at once.
 
+- **INV-180** — A return on another South African date than the one the page was
+  last loaded on reloads it, whether or not a rebuild starts; a second return
+  the same day does not.
+  *Test:* `tools/verify_page.py::android_new_day_redraws`, three returns on a
+  metered network across a change of day; red under `--break new_day_page_kept`.
+  *Breaks when:* the page is reloaded only when a build ends.
+
 LOTTO-0014's invariants and LOTTO-0034's INV-52 to INV-56 hold unchanged on the
 phone; this spec adds the boundary above and does not restate them.
 
@@ -556,6 +567,7 @@ phone; this spec adds the boundary above and does not restate them.
 | `wifi_choice_stored` | INV-131 | `tools/verify_page.py` |
 | `android_return_state` | INV-142 | `tools/verify_page.py` |
 | `android_fresh_start_waits` | INV-144 | `tools/verify_page.py` |
+| `android_new_day_redraws` | INV-180 | `tools/verify_page.py` |
 | `phone_names_no_ticket` | INV-132 | `tools/verify_expiry.py` |
 | `phone_wording` | INV-126 | `tools/verify_expiry.py` |
 | `android_form` | INV-128 | `tools/verify_paths.py` |
@@ -633,6 +645,8 @@ locked phone: it shows only the fixed sentence.
 | INV-132 | `tools/verify_expiry.py::phone_names_no_ticket` |
 | INV-142 | `tools/verify_page.py::android_return_state` |
 | INV-144 | `tools/verify_page.py::android_fresh_start_waits` |
+| INV-180 | `tools/verify_page.py::android_new_day_redraws`; that Kotlin obeys it: **nothing** — a reviewer reading `MainActivity.kt` |
+| A tapped notice opens no second page (§4.4) | **nothing** — a reviewer reading `AndroidManifest.xml` and `MainActivity.kt` |
 | `start_server()` and `fetch_older()` hold the lock too (§4.2) | **nothing** — a reviewer reading `android_entry.py` |
 | Which answer to the permission prompt starts a build, and which links stay in the app (§4.4) | **nothing** — a reviewer reading `MainActivity.kt` |
 | The page kept, and a rebuild run, on a return (§4.4) | **nothing** — the manual recipe in §7 |

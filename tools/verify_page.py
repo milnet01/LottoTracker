@@ -5088,7 +5088,7 @@ def android_return_state():
         android_entry._build()
         supervise._warn_state_unsaved = True
         got = android_entry.resume(0, False)
-        need(got == (1, "first"), f"resume() returned {got!r}")
+        need(got is not None and got[:2] == (1, "first"), f"resume() returned {got!r}")
         if broken("return_keeps_pause"):
             supervise._warn_state_unsaved = True
         need(not supervise._warn_state_unsaved,
@@ -5156,6 +5156,49 @@ def android_return_state():
         android_entry._running = android_entry._built_at = None
         android_entry._unread = False
         supervise._warn_state_unsaved = False
+
+
+def android_new_day_redraws():
+    """LOTTO-0106 INV-180 — a page drawn on an earlier day is reloaded on return.
+
+    What is running out is worked out for the day the page is drawn, so on a
+    later day the page is reloaded though no build starts: the network here is
+    metered. A second return that day keeps it, so the place read to is not lost.
+    """
+    import datetime
+    import types
+
+    import android_entry
+    import clock
+    import supervise
+    day = [datetime.date(2026, 8, 21)]
+    rebuilt = []
+    server = types.SimpleNamespace(shutdown=lambda: None, server_close=lambda: None,
+                                   serve_forever=lambda: None)
+    state = types.SimpleNamespace(stale=False, restore=lambda path: None)
+    real = (clock.today, serve.make_server, serve.refresh, supervise.read_settings)
+    try:
+        clock.today = lambda: day[0]
+        serve.make_server = lambda *a, **k: (server, state)
+        serve.refresh = lambda *a: bool(rebuilt.append(a)) or True
+        supervise.read_settings = lambda: {"wifi_refresh": "always"}
+        if broken("new_day_page_kept"):
+            android_entry._drawn_earlier = lambda: False
+        android_entry.start_server()
+        del rebuilt[:]
+        reloads = []
+        for step in (0, 1, 0):
+            day[0] += datetime.timedelta(days=step)
+            got = android_entry.resume(0, True)
+            if got is None or len(got) != 3:
+                raise Fail(f"resume() does not say whether to reload: {got!r}")
+            reloads.append(got[2])
+        need(not rebuilt, "a return on mobile data rebuilt")
+        need(reloads == [False, True, False],
+             f"same day, next day, same day again: reload={reloads}")
+    finally:
+        clock.today, serve.make_server, serve.refresh, supervise.read_settings = real
+        android_entry._running = android_entry._built_at = None
 
 
 def android_fresh_start_waits():
@@ -5855,6 +5898,7 @@ CASES = [
     ("desktop_get_needs_no_token", "INV-123", desktop_get_needs_no_token),
     ("android_return_rule", "INV-130", android_return_rule),
     ("android_return_state", "INV-142", android_return_state),
+    ("android_new_day_redraws", "INV-180", android_new_day_redraws),
     ("android_fresh_start_waits", "INV-144", android_fresh_start_waits),
     ("wifi_choice_stored", "INV-131", wifi_choice_stored),
     ("no_reflected_headers", "INV-14", no_reflected_headers),
@@ -6000,6 +6044,7 @@ BREAKS = {
     "return_keeps_pause": "android_return_state",
     "server_unlocked": "android_return_state",
     "import_forgotten": "android_return_state",
+    "new_day_page_kept": "android_new_day_redraws",
     "fresh_start_overlaps": "android_fresh_start_waits",
     "settings_write_one_key": "wifi_choice_stored",
     "wifi_choice_unmarked": "wifi_choice_stored",

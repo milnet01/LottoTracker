@@ -67,6 +67,9 @@ _running: tuple[ThreadingHTTPServer, serve.State, int, str] | None = None
 # _elapsed() when the last build started, or None before the first. Set by
 # _build(), so a build the page's own button starts counts too.
 _built_at: float | None = None
+# The South African date the page on screen was last loaded on, or None. A page
+# that reloaded itself after a build leaves it behind, which costs one reload.
+_drawn_on: datetime.date | None = None
 # Whether a message was imported that no build has read yet. A return that may
 # not rebuild (mobile data, a build already running) leaves it for the next.
 _unread = False
@@ -155,7 +158,7 @@ def start_server() -> tuple[int, str]:
     the desktop's restart, so it clears the re-buy pause (LOTTO-0034 §3 item 5),
     and it builds afresh.
     """
-    global _running
+    global _running, _drawn_on
     with _lock:
         replaced = _running[1] if _running is not None else None
         stop_server()
@@ -179,6 +182,7 @@ def start_server() -> tuple[int, str]:
         serve.refresh(state, first_build)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         _running = (server, state, port, token)
+        _drawn_on = clock.today()
         return port, token
 
 
@@ -211,16 +215,24 @@ def should_rebuild(written: int, metered: bool, choice: str,
             or now - built_at >= interval)
 
 
-def resume(written: int, metered: bool) -> tuple[int, str] | None:
+def _drawn_earlier() -> bool:
+    """Whether the page on screen was loaded on another day (INV-180)."""
+    return _drawn_on != clock.today()
+
+
+def resume(written: int, metered: bool) -> tuple[int, str, bool] | None:
     """The app came back to the screen with its server still running.
 
     `written` is what import_messages() just wrote; `metered` is Android's
     word on the network. -> None when no server is running, so Kotlin calls
-    start_server(); else (port, token). The page stays as it is:
-    a rebuild runs in the background and the page's own poll(), which Kotlin
-    calls on every return, reloads it once the rebuild finishes.
+    start_server(); else (port, token, reload). `reload` is True for a page drawn
+    on an earlier day: what is running out is worked out for the day the page
+    is drawn. Otherwise the page stays as it is: a rebuild runs in the
+    background and the page's own poll(), which Kotlin calls on every return,
+    reloads it once the rebuild finishes.
     A return clears the re-buy pause, as PHONE_WORDING's sentence promises.
     """
+    global _drawn_on
     with _lock:
         if _running is None:
             return None
@@ -230,7 +242,9 @@ def resume(written: int, metered: bool) -> tuple[int, str] | None:
         if should_rebuild(max(int(written), int(_unread)), bool(metered), choice,
                           _built_at, _elapsed(), failed=state.stale):
             serve.refresh(state, _build)
-        return port, token
+        reload = _drawn_earlier()
+        _drawn_on = clock.today()
+        return port, token, reload
 
 
 def stop_server() -> None:

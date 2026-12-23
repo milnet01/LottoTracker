@@ -75,6 +75,13 @@ class MainActivity : Activity() {
         open()
     }
 
+    /** A tapped notice, with the page already open: the same as a return. The
+     *  manifest's singleTop brings the tap here, not to a second activity. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        open()
+    }
+
     override fun onDestroy() {
         // The server is left running: the next activity in this process finds
         // it through resume(), and it ends with the process.
@@ -86,7 +93,7 @@ class MainActivity : Activity() {
 
     /** Import the inbox, then resume the running server or start one: the
      *  first build reads what was just imported (§4.2). A page already on
-     *  screen is kept; its own poll() reloads it if a build ended while the
+     *  screen is kept unless resume() says to reload it (INV-180); its own poll() reloads it if a build ended while the
      *  app was away, or once one resume() started is done. `fresh` starts a new server and
      *  build whatever the network: the page built before SMS was allowed
      *  holds no tickets. */
@@ -107,8 +114,10 @@ class MainActivity : Activity() {
             val r = resumed.asList()
             val port = r[0].toInt()
             val token = r[1].toString()
+            val reload = r[2].toBoolean()
             runOnUiThread {
                 if (shownPort != port) show(port, token)
+                else if (reload) web.reload()  // onPageFinished asks after it
                 else askProgress()
             }
         }
