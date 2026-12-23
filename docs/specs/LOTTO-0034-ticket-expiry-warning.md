@@ -464,8 +464,8 @@ failure icon and the choice stays in
 
 The wording lives in `supervise.py`, beside `new_ticket_notice()` and
 `refresh_message()`, for the reason those two are there: a wording decision
-inside `tray.py` cannot be checked without constructing a `QSystemTrayIcon`,
-and this project has no Qt-constructing test. The tray keeps only the call.
+inside `tray.py` can be checked only by a case that starts Qt.
+The tray keeps only the call.
 
 ```python
 def expiry_notice(game_name, final_draw, draws_left):
@@ -979,7 +979,7 @@ would silently destroy the feature it exists to check, before every push.
 | INV-82 | `tools/verify_expiry.py::sms_quiet_rule` |
 | INV-83 | `tools/verify_expiry.py::sms_quiet_notice_is_fixed` |
 | INV-84 | `tools/verify_page.py::sms_quiet_on_page` |
-| `tray.py::check_quiet_sms()`: its once-a-day guard and its `SMS_QUIET_GRACE_S` wait | **nothing** — the same exposure as §4.6's date guard above: the project has no Qt-constructing test. |
+| `tray.py::check_quiet_sms()`: its once-a-day guard and its `SMS_QUIET_GRACE_S` wait | **nothing** — the same exposure as §4.6's date guard above. |
 | §4.6's date guard firing once a day — INV-53's `sync()` half — and its `bad=` flag | `tools/verify_page.py::tray_scores_an_arrival` counts the checks within one day; the date changing and the `bad=` flag are checked by **nothing**. The wording, the selection and the state file are all checkable because §4.7 puts them in `supervise.py`; that part of the call site is not. |
 | A draw day changing in the real world | **nothing in production** — INV-49 catches it only when the verifier is run. Accepted, as for `TIER_PRICES`. |
 | §4.5's write-before-notice ORDERING | **nothing** — inside `expiry_notices()` both orderings look identical to two successive calls, so INV-53 catches the write being removed and not its being moved. Observing it needs the process to die between the two statements. Held by the paragraph in §4.5. |

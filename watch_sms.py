@@ -308,7 +308,7 @@ def decode(msg):
 
 
 def connect():
-    """The KDE Connect conversations interface for the first paired device."""
+    """The conversations interface of the phone find_lotto_sms.py picks."""
     import find_lotto_sms  # imports dbus; one device-discovery implementation
 
     return find_lotto_sms.conversations_iface()
@@ -886,9 +886,9 @@ def run(once=False, path=DUMP, threads_path=THREADS):
 
     # Below tick(), because a failure here arms the timer that runs it.
     if conv:
-        # connect() only builds a proxy and calls nothing, so it succeeds
-        # against a daemon that is up but not ready. This is the FIRST call,
-        # and at boot it raised UnknownInterface: the device object was there
+        # With one device, connect() only builds a proxy and calls nothing,
+        # so it succeeds against a daemon that is up but not ready. This is
+        # then the FIRST call, and at boot it raised UnknownInterface: the device object was there
         # before its conversations plugin was (LOTTO-0097). Unguarded, that
         # left run() and stopped the watcher for the session - the INV-39
         # breach the guard above exists to prevent. Same wait as tick()'s.

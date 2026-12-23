@@ -160,7 +160,7 @@ stronger reading is relying on something that was never true.
 
 KDE Connect cannot filter server-side — `activeConversations()` returns the
 newest message of every thread — so `find_lotto_sms.py` matches keywords
-locally and calls `requestConversation()` only for threads that hit. Its
+locally, on those newest messages alone, and requests no history. Its
 keyword list stays narrow for the same reason, and carries `vas00` for the
 reason above: one `matches()` drives both thread discovery and the
 within-thread filter, so widening the list is what lets an inspection run see

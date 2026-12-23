@@ -180,9 +180,8 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
   judged on each GET by `serve.sms_quiet_view()`, because a quiet phone triggers
   no rebuild.
   It also owns `new_ticket_notice()`, for the same reason `refresh_message()`
-  lives here: **a wording decision inside `tray.py` cannot be checked without
-  constructing a `QSystemTrayIcon`**, and the project has no Qt-constructing
-  test. Every branch must name a menu item that state leaves *enabled* — the
+  lives here: **a wording decision inside `tray.py` can be checked only by a
+  case that starts Qt**. Every branch must name a menu item that state leaves *enabled* — the
   one that did not sent the user to a greyed-out *Refresh results now*
   (LOTTO-0003 §4.7).
   **`tray.py`** is the only file that imports PySide6, and the only file that
