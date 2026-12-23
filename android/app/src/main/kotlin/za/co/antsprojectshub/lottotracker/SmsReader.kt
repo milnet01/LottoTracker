@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Telephony.Sms
+import android.util.Log
 
 /** Moves inbox rows to android_entry.import_messages() (LOTTO-0106 §4.1).
  *
@@ -15,9 +16,18 @@ object SmsReader {
         context.checkSelfPermission(Manifest.permission.READ_SMS) ==
             PackageManager.PERMISSION_GRANTED
 
-    /** -> how many messages Python wrote; 0 when SMS is not allowed. */
-    fun importNew(context: Context): Int {
-        if (!allowed(context)) return 0
+    /** -> how many messages Python wrote; 0 when SMS is not allowed; -1,
+     *  android_entry.IMPORT_FAILED, when they could not be read or saved. It
+     *  never throws: the page and the evening check must still run (INV-181). */
+    fun importNew(context: Context): Int = try {
+        if (allowed(context)) read(context) else 0
+    } catch (e: Exception) {
+        // The type only: a message could carry ticket text.
+        Log.w("LottoTracker", "could not read the inbox: ${e.javaClass.simpleName}")
+        -1
+    }
+
+    private fun read(context: Context): Int {
         val entry = Py.entry(context)
         val since = entry.callAttr("since_ms").toLong()
         val rows = ArrayList<Array<Any>>()

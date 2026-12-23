@@ -20,6 +20,7 @@ statement used to make for free:
   INV-160 a catch-up cut short is finished by the next one
   INV-161 an adb import carries over every record the phone did not send
   INV-129 the Android app imports through the same writer path (LOTTO-0106)
+  INV-181 a failed import on the phone is reported and read again, never raised
 
 INV-32 is checked against SQLite rather than against a second transcription of
 the WHERE clause in Python. The clause below is copied from LOTTO-0001 §4.1, but
@@ -1650,6 +1651,59 @@ def android_import():
     return bad
 
 
+def android_import_failure():
+    """INV-181: an import the disk refuses is reported, and read again later.
+
+    append_new() raises as it does on a full disk. import_messages() answers
+    IMPORT_FAILED, so the page still opens and the evening check still runs, and
+    the next import asks the inbox for the same rows.
+    LOTTO_BREAK=import_failure_escapes lets the error out.
+    """
+    import contextlib
+    import io
+
+    import android_entry
+
+    bad = 0
+    real = (watch_sms.DUMP, watch_sms.append_new, android_entry.import_messages)
+    rows = [("Std Bank", 1767936736696, BODIES[0])]
+
+    def disk_full(messages, path=""):
+        raise OSError(28, "No space left on device", path)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        watch_sms.DUMP = os.path.join(tmp, "dump.txt")
+        if os.environ.get("LOTTO_BREAK") == "import_failure_escapes":
+            android_entry.import_messages = lambda rows: disk_full(rows)
+        android_entry._read_to = 0
+        said = io.StringIO()
+        try:
+            watch_sms.append_new = disk_full
+            try:
+                with contextlib.redirect_stdout(said):
+                    got = android_entry.import_messages(rows)
+            except OSError:
+                print("  IMPORT: a full disk raised, so the app closes on every open")
+                return 1
+            if got != android_entry.IMPORT_FAILED or android_entry.IMPORT_FAILED >= 0:
+                print(f"  IMPORT: a failed import answered {got}")
+                bad += 1
+            if tmp in said.getvalue() or "OSError" not in said.getvalue():
+                print("  IMPORT: the failure is not logged by its type alone")
+                bad += 1
+            if android_entry.since_ms() != 0:
+                print("  IMPORT: rows that were not kept will not be asked for again")
+                bad += 1
+            watch_sms.append_new = real[1]
+            if android_entry.import_messages(rows) != 1:
+                print("  IMPORT: the next import did not write the row")
+                bad += 1
+        finally:
+            watch_sms.DUMP, watch_sms.append_new, android_entry.import_messages = real
+            android_entry._read_to, android_entry._unread = 0, False
+    return bad
+
+
 IMPORT_ADB = os.path.join(ROOT, "tools", "import_adb.py")
 
 
@@ -1955,6 +2009,7 @@ CASES = (
     ("empty_list_is_not_finished", empty_list_is_not_finished),
     ("inspection_reads_a_whole_list", inspection_reads_a_whole_list),
     ("android_import", android_import),
+    ("android_import_failure", android_import_failure),
     ("adb_import_keeps_the_dump", adb_import_keeps_the_dump),
     ("adb_import_carries_records_over", adb_import_carries_records_over),
     ("adb_import_refuses_an_unreadable_record",

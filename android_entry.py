@@ -46,6 +46,10 @@ REMINDER = "Lotto Tracker has a reminder for you"
 
 DAY_MS = 24 * 60 * 60 * 1000
 
+# import_messages()'s answer when the messages could not be saved. SmsReader
+# answers the same when the inbox itself could not be read.
+IMPORT_FAILED = -1
+
 # Seconds since the last build after which returning to the app on Wi-Fi
 # rebuilds, per supervise.WIFI_REFRESH choice. None: every return. "off" is
 # absent: never. Kept by hand beside supervise.WIFI_REFRESH: a key added there
@@ -114,16 +118,25 @@ def phone(notice: str) -> str:
 def import_messages(rows: Iterable[tuple[str, int, str]]) -> int:
     """Append the inbox rows the dump lacks; -> how many were written (INV-129).
 
+    IMPORT_FAILED when the disk refuses them, never an exception: the page and
+    the evening check must still run, on the messages already held (INV-181).
+    _read_to stays, so the next import asks for the same rows.
+
     `rows` holds (address, date_ms, body) per inbox row. Through
     watch_sms.append_new(), the dump's one writer path and wanted()'s one
     filter. The dump is named at the call, not by append_new()'s default, so
     a test can point it elsewhere. Kotlin calls this before start_server().
     """
     global _read_to, _unread
-    paths.ensure_data()
     # Plain Python values whatever the bridge handed over.
     clean = [(str(a), int(d), str(b)) for a, d, b in rows]
-    written = watch_sms.append_new(clean, watch_sms.DUMP)
+    try:
+        paths.ensure_data()
+        written = watch_sms.append_new(clean, watch_sms.DUMP)
+    except (OSError, ValueError) as exc:
+        # The type only: the message could carry a path or a ticket.
+        print(f"could not import messages: {type(exc).__name__}")
+        return IMPORT_FAILED
     _read_to = max([_not_ahead(_read_to)] + [_not_ahead(d) for _a, d, _b in clean])
     if written:
         with _lock:
@@ -223,7 +236,7 @@ def _drawn_earlier() -> bool:
 def resume(written: int, metered: bool) -> tuple[int, str, bool] | None:
     """The app came back to the screen with its server still running.
 
-    `written` is what import_messages() just wrote; `metered` is Android's
+    `written` is what import_messages() just answered; `metered` is Android's
     word on the network. -> None when no server is running, so Kotlin calls
     start_server(); else (port, token, reload). `reload` is True for a page drawn
     on an earlier day: what is running out is worked out for the day the page
@@ -288,12 +301,16 @@ def next_evening_ms() -> int:
     return int((due - now).total_seconds() * 1000)
 
 
-def evening(today_iso: str | None = None) -> list[str]:
+def evening(today_iso: str | None = None, can_show: bool = True) -> list[str]:
     """The evening job's notices, each in its phone form (§4.2, INV-126).
 
     Kotlin imports the inbox first. `today_iso` is for a test; Kotlin passes
-    nothing, so today is clock.today() (ADR-0009).
+    None, so today is clock.today() (ADR-0009). `can_show` is Android's word on
+    whether a notice posted now is shown. When it is not, none is made: making
+    a re-buy notice records it as said, and it is said once (INV-182).
     """
+    if not can_show:
+        return []
     today = (datetime.date.fromisoformat(today_iso) if today_iso
              else clock.today())
     notices = supervise.expiry_notices(today) + supervise.sms_quiet_notices(today)

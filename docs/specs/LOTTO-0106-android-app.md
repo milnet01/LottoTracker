@@ -122,7 +122,8 @@ it, and it imports no Qt and no D-Bus.
 
 ```python
 def import_messages(rows: list[tuple[str, int, str]]) -> int
-    # (address, date_ms, body) per inbox row; returns how many were written.
+    # (address, date_ms, body) per inbox row; returns how many were written,
+    # or IMPORT_FAILED (-1) when the disk refuses them (INV-181).
     # Calls paths.ensure_data(), then watch_sms.append_new() — the dump's one
     # writer path and wanted()'s one filter. Imports watch_sms only, never
     # watch_sms.connect(). Kotlin calls it before start_server() on each
@@ -177,14 +178,15 @@ def next_evening_ms() -> int
     # Milliseconds from clock.now() to the next supervise.CHECK_AT in South
     # African time: the evening job's first delay (§4.6).
 
-def evening(today_iso=None) -> list[str]
+def evening(today_iso=None, can_show=True) -> list[str]
     # import is done by Kotlin first; this returns
     # supervise.expiry_notices(today) then supervise.sms_quiet_notices(today),
-    # each string translated by PHONE_WORDING (§4.5).
+    # each string translated by PHONE_WORDING (§4.5). Nothing when can_show
+    # is False (INV-182).
 ```
 
 With `today_iso` left `None`, `today` is `clock.today()`, as everywhere else
-(ADR-0009). Kotlin passes nothing; only a test passes a date. Kotlin calls
+(ADR-0009). Kotlin passes null; only a test passes a date. Kotlin calls
 every function here off the main thread, from more than one: a lock covers the
 running server and its last build's time, and is never held during a download.
 
@@ -292,6 +294,12 @@ sentences pass through, in their phone form (INV-132). A public version alone
 does not hide the text: a phone set to show notification content shows the
 full notice on the locked screen (measured on the user's phone, 2026-11-23). On Android 13 and later
 the app asks for `POST_NOTIFICATIONS` at first open.
+
+Kotlin asks Android whether a notice would be shown — the app's notices, the
+channel and the permission — and hands `evening()` the answer. While it would
+not, `evening()` makes none, because making a re-buy notice records the ticket
+as warned (LOTTO-0034 INV-53). Allowing notices later still brings the warning
+(INV-182).
 
 The evening job is a `PeriodicWorkRequest` of 24 hours, first run after
 `android_entry.next_evening_ms()`. WorkManager may run it later than asked;
@@ -517,6 +525,24 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   metered network across a change of day; red under `--break new_day_page_kept`.
   *Breaks when:* the page is reloaded only when a build ends.
 
+- **INV-181** — A failed import never stops the page or the evening check.
+  `import_messages()` answers `IMPORT_FAILED`, logs the error's type alone, and
+  leaves the rows to be asked for again; `SmsReader.importNew()` answers the same
+  when the inbox cannot be read.
+  *Test:* `tools/verify_watch.py::android_import_failure`, an append that raises
+  as on a full disk, then one that works; red under
+  `LOTTO_BREAK=import_failure_escapes`. No case runs the Kotlin half.
+  *Breaks when:* the error leaves `import_messages()`, or the rows are marked as
+  read.
+
+- **INV-182** — A re-buy notice is recorded as said only when the phone would
+  show it: `evening()` with `can_show` false returns nothing and records nothing.
+  *Test:* `tools/verify_expiry.py::unshown_notice_is_not_spent`, one evening with
+  notices off and the next with them on; red under
+  `--break unshown_notice_spent`. That `Notices.canShow()` answers truly is
+  checked by nothing.
+  *Breaks when:* `evening()` makes its notices before asking.
+
 LOTTO-0014's invariants and LOTTO-0034's INV-52 to INV-56 hold unchanged on the
 phone; this spec adds the boundary above and does not restate them.
 
@@ -526,6 +552,10 @@ phone; this spec adds the boundary above and does not restate them.
   and nothing installs; the README sends them to Obtainium (§4.7).
 - **The friend denies SMS.** `READ_SMS` stays denied; the page shows §4.7's
   notice, never an empty table. Nothing else is attempted.
+- **New messages cannot be read or saved** — a full disk, say. The app says so
+  in a passing message and opens the page on the tickets it already had; the
+  evening job checks those same tickets. The next import asks for the same rows
+  (INV-181).
 - **The friend revokes SMS later.** The evening import reads nothing; after
   `SMS_QUIET_DAYS` the phone-worded quiet notice says to check the permission.
 - **The results feed is unreachable.** As on the desktop: the page keeps the
@@ -568,6 +598,8 @@ phone; this spec adds the boundary above and does not restate them.
 | `android_return_state` | INV-142 | `tools/verify_page.py` |
 | `android_fresh_start_waits` | INV-144 | `tools/verify_page.py` |
 | `android_new_day_redraws` | INV-180 | `tools/verify_page.py` |
+| `android_import_failure` | INV-181 | `tools/verify_watch.py` |
+| `unshown_notice_is_not_spent` | INV-182 | `tools/verify_expiry.py` |
 | `phone_names_no_ticket` | INV-132 | `tools/verify_expiry.py` |
 | `phone_wording` | INV-126 | `tools/verify_expiry.py` |
 | `android_form` | INV-128 | `tools/verify_paths.py` |
@@ -646,6 +678,8 @@ locked phone: it shows only the fixed sentence.
 | INV-142 | `tools/verify_page.py::android_return_state` |
 | INV-144 | `tools/verify_page.py::android_fresh_start_waits` |
 | INV-180 | `tools/verify_page.py::android_new_day_redraws`; that Kotlin obeys it: **nothing** — a reviewer reading `MainActivity.kt` |
+| INV-181 | `tools/verify_watch.py::android_import_failure`; its Kotlin half: **nothing** — a reviewer reading `SmsReader.kt` |
+| INV-182 | `tools/verify_expiry.py::unshown_notice_is_not_spent`; what Android answers: **nothing** — a reviewer reading `Notices.kt` |
 | A tapped notice opens no second page (§4.4) | **nothing** — a reviewer reading `AndroidManifest.xml` and `MainActivity.kt` |
 | `start_server()` and `fetch_older()` hold the lock too (§4.2) | **nothing** — a reviewer reading `android_entry.py` |
 | Which answer to the permission prompt starts a build, and which links stay in the app (§4.4) | **nothing** — a reviewer reading `MainActivity.kt` |

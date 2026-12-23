@@ -93,13 +93,17 @@ class MainActivity : Activity() {
 
     /** Import the inbox, then resume the running server or start one: the
      *  first build reads what was just imported (§4.2). A page already on
-     *  screen is kept unless resume() says to reload it (INV-180); its own poll() reloads it if a build ended while the
-     *  app was away, or once one resume() started is done. `fresh` starts a new server and
-     *  build whatever the network: the page built before SMS was allowed
-     *  holds no tickets. */
+     *  screen is kept unless resume() says to reload it (INV-180); its own
+     *  poll() reloads it if a build ended while the app was away, or once one
+     *  resume() started is done. A failed import is said and the page still
+     *  opens (INV-181). `fresh` starts a new server and build whatever the
+     *  network: the page built before SMS was allowed holds no tickets. */
     private fun open(fresh: Boolean = false) {
         lifecycle.execute {
             val written = SmsReader.importNew(this)
+            if (written < 0) runOnUiThread {
+                Toast.makeText(this, R.string.import_failed, Toast.LENGTH_LONG).show()
+            }
             val entry = Py.entry(this)
             // Null for either reason to start a server: a fresh one was asked
             // for, or resume() found none running.

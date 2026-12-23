@@ -12,8 +12,11 @@ import java.util.concurrent.TimeUnit
  *  android_entry.evening() returns. WorkManager may run it late; accepted. */
 class EveningWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
+        // A failed import is logged there; the tickets already held are checked.
         SmsReader.importNew(applicationContext)
-        val notices = Py.entry(applicationContext).callAttr("evening")
+        // null: Python takes today from its own clock.
+        val notices = Py.entry(applicationContext)
+            .callAttr("evening", null, Notices.canShow(applicationContext))
             .asList().map { it.toString() }
         Notices.post(applicationContext, notices)
         return Result.success()

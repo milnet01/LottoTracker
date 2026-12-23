@@ -7,5 +7,6 @@
     <string name="channel_name">Ticket warnings</string>
     <string name="notice_public">Lotto Tracker has a reminder for you</string>
     <string name="no_browser">No app on this phone can open that link</string>
+    <string name="import_failed">New messages could not be read. The page shows the tickets it already had.</string>
     <string name="starting">Starting…</string>
 </resources>

@@ -795,6 +795,39 @@ def phone_names_no_ticket():
     return "two re-buy notices reach the phone as one sentence naming no ticket"
 
 
+def unshown_notice_is_not_spent():
+    """INV-182 (LOTTO-0106): a phone that may not show notices spends none.
+
+    A re-buy notice is recorded as said when it is made, so evening() makes
+    none while the phone would drop it. Once notices are allowed, the same
+    ticket is still warned about.
+    """
+    import android_entry
+
+    real = (supervise.DUMP, supervise.load_tickets, os.environ.get("XDG_CONFIG_HOME"))
+    supervise._warn_state_unsaved = False
+    try:
+        supervise.DUMP = os.path.join(os.path.dirname(_tmp_state()), "no-dump.txt")
+        def one_qualifying(path):
+            return [ticket(start=datetime.datetime(2026, 8, 21), ndraws=2)]
+        supervise.load_tickets = one_qualifying
+        os.environ["XDG_CONFIG_HOME"] = os.path.dirname(_tmp_state())
+        hidden = android_entry.evening(TODAY.isoformat(), False)
+        shown = android_entry.evening(TODAY.isoformat(), True)
+    finally:
+        supervise.DUMP, supervise.load_tickets = real[0], real[1]
+        if real[2] is None:
+            os.environ.pop("XDG_CONFIG_HOME", None)
+        else:
+            os.environ["XDG_CONFIG_HOME"] = real[2]
+        supervise._warn_state_unsaved = False
+    assert hidden == [], f"notices were made that nothing can show: {hidden!r}"
+    # The quiet notice is recorded nowhere, so it says nothing about spending.
+    quiet = {android_entry.phone(n) for n in supervise.sms_quiet_notices(TODAY)}
+    assert set(shown) - quiet, "the warning was spent while notices were off"
+    return "nothing made while notices are off; the ticket is warned about after"
+
+
 def draws_left_today_boundary():
     """INV-61: draws_left is 1 on a ticket's own final draw day, 0 the day after.
 
@@ -903,6 +936,7 @@ CASES = [
     ("sms_quiet_notice_is_fixed", "INV-83", sms_quiet_notice_is_fixed),
     ("phone_wording", "INV-126", phone_wording),
     ("phone_names_no_ticket", "INV-132", phone_names_no_ticket),
+    ("unshown_notice_is_not_spent", "INV-182", unshown_notice_is_not_spent),
     ("two_trays_warn_once", "0119", two_trays_warn_once),
     ("tables_share_games", "0119", tables_share_games),
     ("lock_refused_still_warns", "0168", lock_refused_still_warns),
@@ -935,6 +969,7 @@ BREAKS = {
     "quiet_notice_names_date": "sms_quiet_notice_is_fixed",
     "phone_wording_skipped": "phone_wording",
     "phone_shows_rebuy": "phone_names_no_ticket",
+    "unshown_notice_spent": "unshown_notice_is_not_spent",
     "lock_failure_escapes": "lock_refused_still_warns",
 }
 
@@ -1128,11 +1163,22 @@ def _apply_break(name):
     elif name == "phone_shows_rebuy":
         # The re-buy notice passed through as the desktop words it.
         import android_entry
-        def passes_rebuy(today_iso: str = TODAY.isoformat()):
+        def passes_rebuy(today_iso: str = TODAY.isoformat(), can_show: bool = True):
+            if not can_show:
+                return []
             today = datetime.date.fromisoformat(today_iso)
             return [android_entry.phone(n) for n in
                     supervise.expiry_notices(today) + supervise.sms_quiet_notices(today)]
         android_entry.evening = passes_rebuy
+    elif name == "unshown_notice_spent":
+        # The notices made, and so recorded, before anyone asks if they show.
+        import android_entry
+        real = android_entry.evening
+
+        def spends(today_iso=None, can_show=True):
+            made = real(today_iso, True)
+            return made if can_show else []
+        android_entry.evening = spends
     elif name == "notice_per_unknown_ticket":
         real = supervise.expiry_notices
 

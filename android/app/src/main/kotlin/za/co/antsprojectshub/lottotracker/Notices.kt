@@ -1,13 +1,11 @@
 package za.co.antsprojectshub.lottotracker
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 
 /** Posts android_entry.evening()'s notices, one notification each (§4.6).
@@ -18,19 +16,26 @@ import android.os.Build
 object Notices {
     private const val CHANNEL = "ticket_warnings"
 
-    fun post(context: Context, notices: List<String>) {
-        if (notices.isEmpty()) return
+    /** Whether a notice posted now is shown: false when the user has switched
+     *  off the app's notices, or this channel, or not allowed them. */
+    fun canShow(context: Context): Boolean {
         val manager = context.getSystemService(NotificationManager::class.java)
-        // Before the permission check, so the phone's settings list the channel
-        // even while notifications are refused.
         if (Build.VERSION.SDK_INT >= 26) {
+            // Created first, so the phone's settings list the channel even
+            // while notices are refused. Creating it again changes nothing.
             manager.createNotificationChannel(NotificationChannel(
                 CHANNEL, context.getString(R.string.channel_name),
                 NotificationManager.IMPORTANCE_DEFAULT))
+            if (manager.getNotificationChannel(CHANNEL)?.importance ==
+                NotificationManager.IMPORTANCE_NONE) return false
         }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED) return
+        // Answers for the POST_NOTIFICATIONS permission too, on Android 13 on.
+        return manager.areNotificationsEnabled()
+    }
+
+    /** Called only with notices evening() made, so after canShow(). */
+    fun post(context: Context, notices: List<String>) {
+        val manager = context.getSystemService(NotificationManager::class.java)
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE)
