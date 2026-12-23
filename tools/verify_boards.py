@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""LOTTO-0007 (d): a board too big for one line is never scored as one.
+"""LOTTO-0007 (d): a board too big for one line is never scored as one, and a
+ticket with no board line at all is never read as a loss (LOTTO-0172).
 
     python3 tools/verify_boards.py            # every case
     python3 tools/verify_boards.py --list
     python3 tools/verify_boards.py --break oversized_misfiled   # RED-TEST: must FAIL
 
-Locks LOTTO-0001 INV-67 (parse, gate, report) and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
+Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
 reason and the banner) and LOTTO-0009 INV-7's oversized half (price_counts()).
 One line holds six numbers on PowerBall, the PowerBall counted, and five on
 Daily Lotto; a Lotto board over six is Multiplay, and is oversized only past
@@ -39,6 +40,7 @@ import history  # noqa: E402
 import page  # noqa: E402
 import serve  # noqa: E402
 import tickets  # noqa: E402
+import verify_coverage  # noqa: E402
 import verify_pools  # noqa: E402
 
 SENTINEL = "VAS00000000000"
@@ -184,6 +186,37 @@ def early_reason_reads_as_a_date():
     return "earliest draw written 1 Jan 2099"
 
 
+def boardless_not_checkable():
+    """INV-165: a ticket whose board lines were all reworded is not checkable,
+    with its own reason everywhere one is given, never a scored loss."""
+    t = tickets.parse(_sms("5.00", "Lotto", "01 02 03 04 05 06").replace(
+        "A: ", "Board one "), BOUGHT)
+    assert t is not None and t.boards == [], "the reworded message is not the fixture"
+    assert not history.scorable(t, 0), "a ticket with no boards is scorable"
+    assert history.covered(t, 0) == [], "a ticket with no boards covers a draw"
+    known = history.all_draws("lotto", 0)
+    assert verify_coverage.not_checkable(t, known), "verify_coverage's own rule scores it"
+    assert not verify_pools.reaches(t, 0), "verify_pools' own rule scores it"
+    paid = tickets.Payout(t.ref, 500, datetime(1970, 1, 2))
+    got = check.reconcile([t], [], [paid])[0]
+    assert (got["computed_cents"], got["category"]) == (None, "unscored"), \
+        f"reconcile() says {got['computed_cents']!r}, {got['category']}"
+    lines, counts = check.uncheckable_report([t])
+    split = {k: counts.get(k) for k in ("no_board", "odd_board", "too_old", "no_pool")}
+    assert split == {"no_board": 1, "odd_board": 0, "too_old": 0, "no_pool": 0}, \
+        f"the report counts it as {split}"
+    assert any("no board line this app can read" in ln for ln in lines), \
+        f"report does not name the reason: {lines!r}"
+    for rows in (known, []):
+        reason = serve.entry_reason(t, rows)
+        assert reason == "no board line in the ticket's message could be read", \
+            f"entry_reason {reason!r}"
+    html = page._uncheckable_banner({**counts, "wholly": 1, "partly": 0})
+    assert "1 is on a ticket whose message has no board line" in html, \
+        f"banner lacks the reason and its count: {html!r}"
+    return "not checkable, with its own reason in the report, the entry and the banner"
+
+
 CASES = [
     ("oversized_not_scored", "INV-67", oversized_not_scored),
     ("huge_multiplay_is_not_expanded", "INV-67", huge_multiplay_is_not_expanded),
@@ -192,6 +225,7 @@ CASES = [
     ("oversized_not_unresolved", "INV-7", oversized_not_unresolved),
     ("odd_board_is_named", "INV-68", odd_board_is_named),
     ("early_reason_reads_as_a_date", "INV-68", early_reason_reads_as_a_date),
+    ("boardless_not_checkable", "INV-165", boardless_not_checkable),
 ]
 
 ACTIVE_CASE = None  # set by main(); a break fires only in its own case
@@ -208,6 +242,9 @@ BREAKS = {
     "odd_board_not_in_banner": "odd_board_is_named",
     "pool_before_board": "odd_board_is_named",
     "reason_iso_date": "early_reason_reads_as_a_date",
+    "boardless_scored": "boardless_not_checkable",
+    "boardless_misfiled": "boardless_not_checkable",
+    "boardless_unnamed": "boardless_not_checkable",
 }
 
 
@@ -266,6 +303,23 @@ def _apply_break(name):
                 return f"predates all draw data for this pool (earliest {rows[0]['date']})"
             return got
         serve.entry_reason = scoped(real, iso_reason)
+    elif name == "boardless_scored":
+        real = history.scorable
+
+        def by_draws_alone(ticket, plus_flag):   # the missing boards ignored
+            return real(ticket, plus_flag) or not ticket.boards
+        history.scorable = scoped(real, by_draws_alone)
+    elif name == "boardless_misfiled":
+        real = check.uncheckable_report
+
+        def blames_archive(tk):
+            lines, counts = real(tk)
+            return lines, {**counts, "too_old": counts["no_board"], "no_board": 0}
+        check.uncheckable_report = scoped(real, blames_archive)
+    elif name == "boardless_unnamed":
+        real = serve.entry_reason
+        serve.entry_reason = scoped(
+            real, lambda t, rows: real(t, rows) if t.boards else None)
     elif name == "odd_board_not_in_banner":
         real = page._uncheckable_banner
         page._uncheckable_banner = scoped(real, lambda u: real({**u, "odd_board": 0}))

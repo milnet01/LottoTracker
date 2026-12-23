@@ -92,7 +92,9 @@ python3 tools/verify_boards.py    # INV-67, INV-68, INV-7's oversized half: a
                                   # reported not checkable and named, never
                                   # scored, and never counted unresolved; a
                                   # huge Lotto board is never expanded.
-                                  # INV-155: over-long numbers never raise;
+                                  # INV-155: over-long numbers never raise.
+                                  # INV-165: a ticket with no readable board
+                                  # is not checkable, never a loss;
                                   # --break/--list like verify_page
 python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # commit carrying a reference, reading the

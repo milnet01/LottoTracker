@@ -210,6 +210,7 @@ happen in `serve.py`'s builder, not in the renderer.
     "entries": 1233, "uncheckable": 974,    # totals
     "too_old": 963, "no_pool": 11,          # the reasons, kept apart
     "odd_board": int,                       # LOTTO-0007 (d); decided first
+    "no_board": int,                        # LOTTO-0001 INV-165; also first
     "wholly": 426, "partly": 11,            # TICKET counts, len() of the lists
   },
   "unknown_senders": [ {...} ],             # LOTTO-0062 §4.3-§4.4 owns the shape
@@ -332,12 +333,12 @@ entry nothing can score, so a bare `int` makes every unscorable entry read
 asserts against.
 
 **`reason` is set on exactly the entries `scorable()` rejects, and that is a
-coupling rather than a coincidence.** After LOTTO-0007 (d), `history.py::scorable()`
-returns false on three grounds and only three — the ticket has an oversized
-board (LOTTO-0001 INV-67), the pool has no rows at all, or the ticket predates
-the first draw any source carries — which are precisely the three branches
-§4.5's `serve.entry_reason()` takes. An unscorable entry therefore always has a
-reason to show. If a fourth rejection ground is ever added to `scorable()`,
+coupling rather than a coincidence.** `history.py::scorable()`
+returns false on these grounds and no other — the ticket has an oversized
+board (LOTTO-0001 INV-67) or no readable board (INV-165), the pool has no rows
+at all, or the ticket predates the first draw any source carries — which are
+precisely the branches §4.5's `serve.entry_reason()` takes. An unscorable entry
+therefore always has a reason to show. If another ground is ever added to `scorable()`,
 `entry_reason()` gains a branch in the same change, or the page renders "not
 checkable" with nothing after it, which is half of INV-15 lost.
 
@@ -795,15 +796,17 @@ def entry_reason(ticket, rows) -> str | None:     # in serve.py
     # 1. ticket.oversized (LOTTO-0001 INV-67)
     #    -> "board A: more numbers than one line of this game holds"
     #       ("boards A, B: ..." for more than one; labels joined by ", ")
-    # 2. not rows -> "no results source carries this pool"
-    # 3. ticket.start before rows[0]["date"]
+    # 2. no boards (LOTTO-0001 INV-165)
+    #    -> "no board line in the ticket's message could be read"
+    # 3. not rows -> "no results source carries this pool"
+    # 4. ticket.start before rows[0]["date"]
     #    -> "predates all draw data for this pool (earliest 1 Jan 2019)",
     #       the date written as page.py::long_date() writes it
-    # 4. otherwise None
+    # 5. otherwise None
 ```
 
-That is the same three-way split `uncheckable_report()` makes, in the same
-order — the oversized board first, because such a ticket is unscorable in
+That is the same split `uncheckable_report()` makes, in the same
+order — the boards first, because such a ticket is unscorable in
 every pool whatever its draws — recomputed rather than imported, which §7
 requires anyway. The banner's totals still come from `uncheckable_report()`,
 so the page cannot disagree with `check.py` about how many entries are
@@ -823,13 +826,14 @@ The page renders per entry:
 - The counts banner (974 of 1,233 entries, 426 tickets wholly and 11 partly)
   renders above the wins, not below, and is not collapsible. It names each
   reason that has a non-zero count, `odd_board` included, and its explanation
-  is worded to hold for all three: the entries are not losses because none of
+  is worded to hold for every reason: the entries are not losses because none of
   them could be scored — never "nothing exists to score them against", which
   is false of an oversized board whose pool has draws (INV-68). As built: the
   sentence reads *They are not losses — none of them could be scored.*, and
   the oversized reason's part reads the count, then *is* or *are*, then *on a
   ticket whose board holds more numbers than one line of its game* —
-  LOTTO-0009 §4.6's report wording.
+  LOTTO-0009 §4.6's report wording. A ticket with no readable board reads *on a
+  ticket whose message has no board line this app can read*.
 
 INV-15 asserts this against a fixture built for it, because it is the one rule
 here that no compiler, linter or type check can see.
@@ -1369,8 +1373,9 @@ them unqualified.
 - **INV-68** — An entry of a ticket with an oversized board (LOTTO-0001 INV-67)
   carries a `reason` naming the oversized board, and the uncheckable banner
   names that reason with its own count. A Lotto board too big to expand gets the
-  same reason and wording. The banner's explanation holds for all
-  three reasons. Added 2026-10-15 (LOTTO-0007 (d)).
+  same reason and wording. A ticket with no readable board (LOTTO-0001 INV-165)
+  has its own reason and count in both places. The banner's explanation holds for
+  every reason. Added 2026-10-15 (LOTTO-0007 (d)).
   *Test:* `tools/verify_boards.py`, case `huge_multiplay_is_not_expanded` for a
   Lotto board's reason; case `odd_board_is_named` — calls
   `serve.entry_reason()` on a fixture ticket whose `oversized` is set, twice:
@@ -1391,6 +1396,8 @@ them unqualified.
   Case `early_reason_reads_as_a_date` pins the too-old reason's wording:
   its earliest draw is written as `page.long_date()` writes it, so the
   page shows a date and not a stored `YYYY-MM-DD`. Break `reason_iso_date`.
+  Case `boardless_not_checkable` pins the no-board reason and its banner part;
+  break `boardless_unnamed`.
   *Breaks when:* the oversized branch is missing, so an oversized ticket in a
   carried pool returns `None` and renders as not checkable with nothing after
   it — INV-15's half lost; or `entry_reason()` checks the pool before the
@@ -1994,7 +2001,7 @@ LOTTO-0014 §8.)
 | INV-24's `$LOTTO_PORT` and bare-4322 legs reaching the **bind** | **nothing** — both are asserted at `resolve_port()` level only; the three children cover the `$PORT` leg, the rejected leg and the supervised one. A `main()` that resolved correctly and then bound `DEFAULT_PORT` on the `$LOTTO_PORT` path alone would pass |
 | INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour`, `--break theme_unreadable_palette`, `--break faint_text_on_panel`, `--break paid_stamp_faint`, `--break amount_on_tint`, `--break note_white_on_card` and `--break shine_over_digits`. Calculated, not measured on a drawn page |
 | INV-63 the theme reaches no URL and writes one browser key | `tools/verify_page.py::theme_is_dark_and_readable` — the same case; it counts the theme key's `setItem(` and re-checks INV-21's forbidden calls against the pure render |
-| INV-68 an oversized board named as the reason, on the entry and in the banner | `tools/verify_boards.py::odd_board_is_named` — red-tested by `--break odd_board_unnamed`, `--break odd_board_not_in_banner` and `--break pool_before_board`; the too-old wording by `tools/verify_boards.py::early_reason_reads_as_a_date`, red-tested by `--break reason_iso_date` |
+| INV-68 an oversized board named as the reason, on the entry and in the banner | `tools/verify_boards.py::odd_board_is_named` — red-tested by `--break odd_board_unnamed`, `--break odd_board_not_in_banner` and `--break pool_before_board`; the too-old wording by `tools/verify_boards.py::early_reason_reads_as_a_date`, red-tested by `--break reason_iso_date`; a ticket with no readable board by `tools/verify_boards.py::boardless_not_checkable` |
 | INV-70 a deadline only on an unexpired win the bank has not paid, its payment state in words | `tools/verify_page.py::deadline_only_when_unpaid` — red-tested by `--break deadline_on_paid_win`. It renders a hand-authored model, so a wrong mapping is LOTTO-0001 INV-69's to catch, not this case's |
 | INV-78 the disclaimer on every page state and in the README | `tools/verify_page.py::disclaimer_on_every_state` — red-tested by `--break disclaimer_with_data_only` |
 | INV-85 every ticket table opens latest first, with two ways to sort | `tools/verify_page.py::latest_first_and_sortable` — red-tested by `--break oldest_first` and `--break no_sort_dropdown`. **Nothing** runs a click |

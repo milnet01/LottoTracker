@@ -219,6 +219,10 @@ def scorable(ticket, plus_flag):
     # stand-in ticket a verifier builds without the attribute is not oversized.
     if getattr(ticket, "oversized", None):
         return False
+    # No board line could be read, so no numbers are known to compare with any
+    # draw: scoring it would call the ticket a loss (LOTTO-0001 INV-165).
+    if not ticket.boards:
+        return False
     rows = all_draws(ticket.game, plus_flag)
     return bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
 

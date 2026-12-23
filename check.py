@@ -476,10 +476,12 @@ def uncheckable_report(tickets):
     verdicts = [(t, [(pf, scorable(t, pf)) for pf, _ in t.pools]) for t in tickets]
     entries = [(t, pf) for t, v in verdicts for pf, _ in v]
     bad = [(t, pf) for t, v in verdicts for pf, ok in v if not ok]
-    # Decided FIRST (LOTTO-0001 INV-67): the board is the cause whatever the
-    # pool's draws, and filing it under too_old would blame the archive.
+    # Both decided FIRST (LOTTO-0001 INV-67, INV-165): the boards are the cause
+    # whatever the pool's draws, and filing either under too_old would blame
+    # the archive. An oversized board is still a board, so the two never overlap.
     odd_board = [(t, pf) for t, pf in bad if getattr(t, "oversized", None)]
-    rest = [(t, pf) for t, pf in bad if not getattr(t, "oversized", None)]
+    no_board = [(t, pf) for t, pf in bad if not t.boards]
+    rest = [(t, pf) for t, pf in bad if t.boards and not getattr(t, "oversized", None)]
     no_pool = [(t, pf) for t, pf in rest if not all_draws(t.game, pf)]
     too_old = [(t, pf) for t, pf in rest if all_draws(t.game, pf)]
 
@@ -497,6 +499,11 @@ def uncheckable_report(tickets):
             lines.append(
                 f"  {len(odd_board)} on a ticket whose board holds more numbers "
                 f"than one line of its game"
+            )
+        if no_board:
+            lines.append(
+                f"  {len(no_board)} on a ticket whose message has no board line "
+                f"this app can read"
             )
         if too_old:
             earliest = min(all_draws(t.game, pf)[0]["date"] for t, pf in too_old)
@@ -523,6 +530,7 @@ def uncheckable_report(tickets):
         "entries": len(entries),
         "uncheckable": len(bad),
         "odd_board": len(odd_board),
+        "no_board": len(no_board),
         "too_old": len(too_old),
         "no_pool": len(no_pool),
         "wholly": wholly,
@@ -882,10 +890,12 @@ if __name__ == "__main__":
     # A price matching no known board price means the tiers could not be
     # derived and the ticket fell back to its printed name - the behaviour this
     # scoring replaced. Loud, because the fallback is invisible otherwise.
-    # Not an oversized ticket: its price per line is unknown, so it never
-    # resolves, and it is not scored at all - "only the pool their name states
-    # is scored" would be false of it. uncheckable_report() names it instead.
-    unresolved = [t for t in all_tickets if not t.resolved and not t.oversized]
+    # Not an oversized ticket, nor one with no readable board: its price per
+    # line is unknown, so it never resolves, and it is not scored at all - "only
+    # the pool their name states is scored" would be false of it.
+    # uncheckable_report() names it instead.
+    unresolved = [t for t in all_tickets
+                  if not t.resolved and t.boards and not t.oversized]
     if unresolved:
         print(
             f"{len(unresolved)} tickets have a price matching no board price on "

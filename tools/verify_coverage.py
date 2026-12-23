@@ -42,6 +42,25 @@ DUMP = os.path.join(os.path.dirname(__file__), "..", "lotto_sms_raw.txt")
 OWN_LINE_SIZE = {"lotto": 6, "powerball": 6, "daily": 5}
 
 
+def not_checkable(ticket, known):
+    """Whether no draw may be scored for this entry, by this file's own rule.
+
+    Recomputed here, NOT via history.scorable(). Importing the predicate under
+    test makes the check agree with the bug: a scorable() that regressed to
+    `bool(rows)` would hand a 2022 ticket the first draws of 2025 and every
+    property below would still pass.
+    The board rules too (LOTTO-0001 INV-67, INV-165), from the boards and this
+    file's own copy of the line sizes - never Ticket.oversized, which is under
+    test. A PowerBall board's size counts its PowerBall.
+    """
+    limit = OWN_LINE_SIZE.get(ticket.game)
+    if not ticket.boards or limit is not None and any(
+        len(b[1]) + (b[2] is not None) > limit for b in ticket.boards
+    ):
+        return True
+    return not known or ticket.start.strftime("%Y-%m-%d") < known[0]["date"]
+
+
 def main():
     tickets = load()
     bad = 0
@@ -70,21 +89,10 @@ def main():
         known = all_draws(t.game, plus_flag)
         start = t.start.strftime("%Y-%m-%d")
 
-        # Recomputed here, NOT via history.scorable(). Importing the predicate
-        # under test makes the check agree with the bug: a scorable() that
-        # regressed to `bool(rows)` would hand a 2022 ticket the first draws of
-        # 2025 and every property below would still pass.
-        # The size rule too (LOTTO-0001 INV-67), from the boards and this
-        # file's own copy of the line sizes - never Ticket.oversized, which is
-        # under test. A PowerBall board's size counts its PowerBall.
-        limit = OWN_LINE_SIZE.get(t.game)
-        too_big = limit is not None and any(
-            len(b[1]) + (b[2] is not None) > limit for b in t.boards
-        )
-        if too_big or not known or start < known[0]["date"]:
+        if not_checkable(t, known):
             unscorable += 1
             if rows:
-                print(f"  {who}: predates all draw data but got {len(rows)} draws")
+                print(f"  {who}: not checkable but got {len(rows)} draws")
                 bad += 1
             continue
 

@@ -13,9 +13,9 @@ below is that bullet, moved verbatim.
 ## Decision
 
 **An entry nothing can score is *uncheckable*, not a loss.** `history.py::scorable()`
-gates it out and `check.py::uncheckable_report()` reports the three reasons
-separately (oversized board, decided first / predates all draw data / pool
-no source publishes). Silently
+gates it out and `check.py::uncheckable_report()` reports each reason
+separately (oversized board and no readable board, both decided first /
+predates all draw data / pool no source publishes). Silently
 scoring such an entry against the wrong draws is the bug this project was
 built after hitting. **The unit is the entry**: a ticket checkable in one
 pool and not another is *partly* uncheckable, still scored on the rest, and

@@ -425,11 +425,15 @@ reads only the ticket, so it needs no draw data and is checked first; an entry
 filed under `too_old` would tell the user the archive is short when the board
 is the cause.
 
+**So is a ticket with no readable board line** (INV-165), counted as
+`no_board`. Its message parsed as a purchase and named its game, but none of
+its lines read as a board, so no numbers are known to compare with any draw.
+
 **One set, three words, and they are the same set:** an entry is *uncheckable*
 (the report's word, `check.py`) exactly when `history.py::scorable()` is false
 for it, which `tools/verify_coverage.py` prints as *unscorable*. Nothing means
 one and not the others. **So `tools/verify_coverage.py`'s own recomputation
-applies the size rule too**, from each board's size as §4.2 defines it — the
+applies both board rules too**, the size from each board as §4.2 defines it — the
 PowerBall counted — and its own copy of the line sizes, rather than reading `Ticket.oversized` or
 calling `scorable()` (INV-6's rule against importing the predicate under test).
 Without it the script counts an oversized entry as scorable, finds it covered
@@ -578,7 +582,7 @@ This document owns INV-1 to INV-6; INV-22, which LOTTO-0007(a) added on
 LOTTO-0026 on 2026-08-03; INV-31, added by LOTTO-0023; INV-67 and INV-69,
 added 2026-10-15 by LOTTO-0007 (d) and LOTTO-0011, whose page halves are
 LOTTO-0002's INV-68 and INV-70; INV-77, added the same day for LOTTO-0062; INV-155;
-and INV-161. A new invariant here takes the next free number
+INV-161; and INV-165. A new invariant here takes the next free number
 in the project, not the next free number in this file.
 
 - **INV-1** — For PowerBall tickets the final number on a board line is the
@@ -1006,6 +1010,17 @@ in the project, not the next free number in this file.
   message deleted from the phone loses tickets
   (`LOTTO_BREAK=import_replaces`).
 
+- **INV-165** — A ticket none of whose board lines could be read is not
+  checkable, and never reads as "won nothing". `history.py::scorable()` is
+  false for its entry, `check.py::uncheckable_report()` counts it as
+  `no_board` and under no other reason, and `serve.py::entry_reason()` and the
+  page's banner say so. Its price still matches no tier, so LOTTO-0009 INV-7
+  reports it to the developer as well.
+  *Test:* `tools/verify_boards.py`, case `boardless_not_checkable`, breaks
+  `boardless_scored`, `boardless_misfiled` and `boardless_unnamed`.
+  *Breaks when:* the ticket is scored over its draws with no numbers to match,
+  so it shows R0.00 won over draws nothing was compared with.
+
 ## 6. Failure modes
 
 - **The API changes shape or path.** `results.py::_post()` raises on any
@@ -1084,10 +1099,11 @@ in the project, not the next free number in this file.
   that exist so far. `tools/verify_coverage.py` distinguishes this from a real
   gap, including the case where a ticket is newer than every known draw and no
   draws are available at all; `check.py` itself does not report the shortfall.
-- **A ticket's price matches no board price on record**, or its message
-  carried no parsable board line at all — `tickets.py::entered_pools()` returns
-  unresolved for `paid_lines == 0` too, and such a ticket parses, counts and is
-  scorable while contributing zero lines. `entered_pools()`
+- **A message carries no parsable board line.** The ticket parses and counts,
+  its price resolves to no tier, and it is not checkable (INV-165). `check.py`
+  leaves it out of its unresolved-price warning for the reason it leaves out an
+  oversized one.
+- **A ticket's price matches no board price on record.** `entered_pools()`
   returns unresolved, `pools` falls back to the single pool the game name
   states, and `check.py` prints the count — loudly, because that fallback is
   the project's pre-LOTTO-0009 behaviour and is invisible otherwise. It is the
@@ -1184,6 +1200,7 @@ is observed red under its own breaks rather than against pre-fix code:
 | `overlong_numbers_are_refused` | `tools/verify_boards.py` | CI | INV-155 |
 | `implausible_start_is_refused` | `tools/verify_expiry.py` | local | INV-155 |
 | `refused_purchase_on_overview` | `tools/verify_page.py` | CI | INV-155 |
+| `boardless_not_checkable` | `tools/verify_boards.py` | CI | INV-165 |
 | `adb_import_carries_records_over` | `tools/verify_watch.py` | CI | INV-161, break `LOTTO_BREAK=import_replaces` |
 | `adb_import_refuses_an_unreadable_record` | `tools/verify_watch.py` | CI | §4.1's refusal, break `LOTTO_BREAK=misread_folded` |
 | `oversized_not_unresolved` | `tools/verify_boards.py` (new) | CI | LOTTO-0009 INV-7's oversized half, break `oversized_counted_unresolved` |
@@ -1324,6 +1341,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
 | INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first` and `::huge_multiplay_is_not_expanded`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
 | INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused` and `tools/verify_page.py::refused_purchase_on_overview`. `check.py`'s terminal report does not say it |
+| INV-165 a ticket with no readable board is not checkable | `tools/verify_boards.py::boardless_not_checkable`, which also runs `tools/verify_coverage.py`'s and `tools/verify_pools.py`'s own copies of the rule |
 | INV-161 an adb import carries over what the phone did not send | `tools/verify_watch.py::adb_import_carries_records_over` |
 | §4.1 an adb stream holding an unreadable record is refused | `tools/verify_watch.py::adb_import_refuses_an_unreadable_record`. An unreadable record that is the **last** of the stream is not told from a line of a message, and is folded into the one before it |
 | INV-69 payment answer per win | `tools/verify_payouts.py::payment_follows_record` |
@@ -1343,7 +1361,7 @@ README.md (usage), ROADMAP.md (LOTTO-0002 onward), CHANGELOG.md, and:
 - `docs/specs/LOTTO-0002-local-web-page.md`, which consumes §4.4's win dict by
   name and specifies the `amount` → `amount_cents` substitution made on the way
   into the page model. A key renamed here breaks that document's §4.1. It also
-  consumes `uncheckable_report()`'s `odd_board` count (its INV-68) and
+  consumes `uncheckable_report()`'s `odd_board` and `no_board` counts (its INV-68) and
   `payment_status()`'s three keys (its INV-70).
 - `docs/specs/LOTTO-0009-entered-pools.md` §4.6 — the report shape gains the
   `odd_board` line and count (INV-67).

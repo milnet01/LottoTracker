@@ -147,9 +147,10 @@ def reaches(ticket, plus_flag):
     Recomputed here rather than imported from history.scorable(): the report
     under test is built on that predicate, so importing it would let a
     regressed one pass this check as well. The size rule included: an
-    oversized ticket is unscorable in every pool (LOTTO-0001 INV-67).
+    oversized ticket is unscorable in every pool (LOTTO-0001 INV-67), and so
+    is one with no board line (INV-165).
     """
-    if oversized(ticket):
+    if oversized(ticket) or not ticket.boards:
         return False
     rows = all_draws(ticket.game, plus_flag)
     return bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
