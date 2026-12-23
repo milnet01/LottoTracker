@@ -3451,6 +3451,18 @@ def sections_fold():
     need(len(ids) == len(set(ids)), f"two folds share an id: {ids}")
     need(all(o for _i, o in folds), "a fold starts closed, so a first visit hides it")
 
+    #    A folded one still says how many it holds, except where the section
+    #    lists nothing and holds only sums of money or controls.
+    if broken("fold_count_missing"):
+        html = html.replace('<span class="gist">1 win waiting</span>', "")
+    for key in ids:
+        shut = fold_of(html, key[len("fold-"):]).split("</summary>", 1)[0]
+        if key in ("fold-money", "fold-spend", "fold-periods", "fold-settings"):
+            need('class="gist"' not in shut, f"{key} says a figure while folded")
+        else:
+            need(re.search(r'<span class="gist">[^<]+</span>', shut),
+                 f"{key} says nothing of what it holds while folded")
+
     # 2. Every tab holds at least one fold, the Overview included.
     panels = re.split(r'<div class="tabpanel[^"]*" id="panel-', html)[1:]
     need(panels, "the page has no tab panels")
@@ -3559,6 +3571,18 @@ def buy_again_on_overview():
     empty = overview_html(fixture_model(running=none))
     need("No ticket on this page" in empty and "has not reached this app" in empty,
          "an empty list does not say why it may be empty")
+
+    # Nothing running, and a ticket the calendar cannot place: it may be running.
+    if broken("unplaced_reads_as_none"):
+        real_headline = page._buy_headline
+        page._buy_headline = lambda v: real_headline(dict(v, unknown=0))
+    unplaced = overview_html(fixture_model(
+        running=running_for([ticket("keno", "2026-11-01", 5)], monday)))
+    need("Not known when your tickets run out." in unplaced
+         and "No ticket on this page" not in unplaced
+         and "has not reached this app" not in unplaced,
+         "a ticket the calendar cannot place reads as no ticket still to draw")
+    need("1 ticket could not be placed" in unplaced, "the page does not say why it is not known")
 
     # No scored year means no figure: R0.00 would claim it was checked.
     bare = overview_html(fixture_model(running=view, periods={"buckets": []}))
@@ -4812,6 +4836,24 @@ def _held(state, builder):
     return release
 
 
+def refresh_button_answers():
+    """INV-146 — each answer to the Refresh button is said for what it is. Read,
+    not run: nothing in this suite runs the page's script."""
+    body = page.JS.split('post("/refresh",null,', 1)[-1].split("\n });", 1)[0]
+    if broken("busy_refresh_not_followed"):
+        body = body.replace("code===202||code===409", "code===202")
+    if broken("stale_page_declined"):
+        body = body.replace("code===403?", "false?")
+    if broken("lost_server_declined"):
+        body = body.replace("code===0", "false")
+    need(re.search(r"if\(code===202\|\|code===409\)\{[^}]*busy=true;poll\(\);return\}", body),
+         "a refresh already running is not waited for, so the page never updates")
+    need('code===403?"This page is from an earlier session - reload it."' in body,
+         "a page from an earlier session is told only that the refresh was declined")
+    need("if(code===0){gone();return}" in body,
+         "a refresh no server answered is reported as declined")
+
+
 def last_model_survives_restart():
     """INV-137 — the last good model is kept on disk and shown after a restart,
     dated and never as new; a build with no ticket removes it, and a file that
@@ -5077,6 +5119,7 @@ CASES = [
     ("page_values_escaped", "0124", page_values_escaped),
     ("missing_dates_in_words", "0125", missing_dates_in_words),
     ("status_poll_stops_on_error", "0125", status_poll_stops_on_error),
+    ("refresh_button_answers", "INV-146", refresh_button_answers),
     ("last_model_survives_restart", "INV-137", last_model_survives_restart),
     ("only_settled_tables_kept", "INV-138", only_settled_tables_kept),
     ("failure_said_in_words", "INV-139", failure_said_in_words),
@@ -5217,6 +5260,11 @@ BREAKS = {
     "font_unchecked": "page_values_escaped",
     "missing_date_as_none": "missing_dates_in_words",
     "poll_rearms_on_error": "status_poll_stops_on_error",
+    "busy_refresh_not_followed": "refresh_button_answers",
+    "stale_page_declined": "refresh_button_answers",
+    "lost_server_declined": "refresh_button_answers",
+    "unplaced_reads_as_none": "buy_again_on_overview",
+    "fold_count_missing": "sections_fold",
     "model_not_kept": "last_model_survives_restart",
     "restored_reads_as_new": "last_model_survives_restart",
     "undrawable_model_kept": "last_model_survives_restart",

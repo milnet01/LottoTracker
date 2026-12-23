@@ -986,6 +986,9 @@ def _when(row):
     return f'Last draw {_e(row["final"])}'
 
 
+NOT_KNOWN = "Not known when your tickets run out."
+
+
 def _buy_headline(view):
     """The one sentence the page exists to say (LOTTO-0002 INV-93)."""
     soon = [r for r in view["running"] if r["buy_soon"]]
@@ -1003,6 +1006,9 @@ def _buy_headline(view):
     if view["running"]:
         r = next((x for x in view["running"] if not x["followed"]), view["running"][0])
         return f'Nothing to buy yet. {_e(r["name"])} runs out next: {_e(r["final"])}.'
+    if view["unknown"]:
+        # One the calendar could not place may still be running.
+        return NOT_KNOWN
     return "No ticket on this page has draws still to come."
 
 
@@ -1057,7 +1063,8 @@ def _glance_wins(model):
             + (f" {_count(undated, 'win has', 'wins have')} no known claim deadline."
                if undated else "")
         )
-    return _fold("prizes", "Prizes", "", f'<p>{said}</p>{_go("wins", "See your wins")}',
+    gist = f"{_count(len(waiting), 'win', 'wins')} waiting" if waiting else "None waiting"
+    return _fold("prizes", "Prizes", gist, f'<p>{said}</p>{_go("wins", "See your wins")}',
                  "glance", "h3")
 
 
@@ -1085,7 +1092,7 @@ def _overview_section(model):
     if view is None:
         # Not "nothing is running": the calendar was never asked.
         buy = (
-            '<h2 class="headline">Not known when your tickets run out.</h2>'
+            f'<h2 class="headline">{NOT_KNOWN}</h2>'
             '<p class="notcheckable">The tickets could not be read against the draw '
             "calendar.</p>"
         )
@@ -1099,14 +1106,15 @@ def _overview_section(model):
                 "be placed on the draw calendar, so "
                 f'{"it is" if n == 1 else "they are"} not listed here.</p>'
             )
+        headline = _buy_headline(view)
         empty = ""
-        if not rows:
+        if not rows and headline != NOT_KNOWN:
             empty = (
                 '<p class="muted">If you have bought one since, its SMS has not '
                 "reached this app yet.</p>"
             )
         buy = (
-            f'<h2 class="headline">{_buy_headline(view)}</h2>{empty}'
+            f'<h2 class="headline">{headline}</h2>{empty}'
             + (f'<ul class="runs">{rows}</ul>' if rows else "")
             + lost
         )
@@ -1853,9 +1861,13 @@ var rb=document.getElementById("refresh");
 if(rb)rb.addEventListener("click",function(){
  rb.disabled=true;rb.textContent="Refreshing...";
  post("/refresh",null,function(code){
-  if(code===202){busy=true;poll()}
-  else{rb.disabled=false;rb.textContent="Refresh results";
-       note(code===409?"A refresh is already running.":"Refresh was declined.")}
+  // 409: a check is already running. Wait for that one: its end reloads too.
+  if(code===202||code===409){if(code===409)note("A refresh is already running.");
+   busy=true;poll();return}
+  rb.disabled=false;rb.textContent="Refresh results";
+  if(code===0){gone();return}
+  note(code===403?"This page is from an earlier session - reload it.":
+       "Refresh was declined.");
  });
 });
 // Filtering is client-side over rows already in the document. It must not add a

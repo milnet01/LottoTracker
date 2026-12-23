@@ -30,6 +30,7 @@ INV-135, §6, §7, §11.
 **Amended 2026-12-23** for LOTTO-0136: §4.1, INV-87, INV-96, INV-143, §7, §11.
 **Amended 2026-12-23** for LOTTO-0162: §4.1, §4.7, INV-145, §7, §11.
 **Amended 2026-12-23** for LOTTO-0163: INV-62, §11.
+**Amended 2026-12-23** for LOTTO-0164: §4.1, INV-93, INV-115, INV-146, §7, §11.
 **Amended 2026-12-07** for LOTTO-0147: §4.7, §10.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
@@ -449,7 +450,8 @@ URL, LOTTO-0014 INV-21), sorting it under the same rule (INV-85), copying each
 heading onto its cells for a narrow window's cards (INV-86), switching tabs
 and keeping the open one across a reload (INV-89), applying a colour theme (INV-63), remembering which sections are
 folded (INV-115), and **polling `GET /status` every 2 s while `building`
-is true, or after a `POST /refresh`, reloading when `built` changes**. A request
+is true, or after a `POST /refresh` answered 202 or 409, reloading when `built`
+changes** (INV-146). A request
 that hangs is given up after ten seconds and asked again, and a page that comes
 back on screen while it was waiting asks at once (INV-140). **The poll also
 terminates on failure**: a refresh that raises leaves `built` unchanged and
@@ -1445,13 +1447,13 @@ them unqualified.
   is shown. *Buy soon* uses the tray's `WARN_AT`, and is not said of a ticket whose
   game has a later-ending ticket. A game whose newest ticket ended within
   `serve.RAN_OUT_DAYS` with none running says *buy now*. A ticket the calendar cannot
-  place is counted and said, and no calendar answer reads as *not known*, never as
-  nothing to buy. The newest year's figures are `periods` verbatim, and no scored
+  place is counted and said. No calendar answer, or such a ticket with none running
+  and none just ended, reads as *not known*, never as nothing to buy. The newest year's figures are `periods` verbatim, and no scored
   year shows no figure. The Overview shows no ticket reference. Added 2026-11-02
   (LOTTO-0090).
   *Test:* `tools/verify_page.py`, case `buy_again_on_overview`. Breaks
   `rebuy_judged_at_build`, `unknown_ticket_dropped`, `followed_still_says_buy`,
-  `no_overview_answer` and `overview_money_zero`.
+  `no_overview_answer`, `unplaced_reads_as_none` and `overview_money_zero`.
   *Breaks when:* the Overview is built from `draws_remaining`, or its verdict is
   stored at build time.
 
@@ -1571,7 +1573,9 @@ them unqualified.
   the note stops counting the hidden uncheckable entries.
 - **INV-115** — Every section on every tab folds from its title, and every fold
   opens by default, so a first visit and a page with no script show everything.
-  A folded section still shows a count, never a sum of money. What says to act
+  A folded section still shows a count, never a sum of money; *Money*, *Settings*
+  and the two *Spend against winnings* sections list nothing to count, and show
+  their title alone. What says to act
   never folds: the notices above the tabs, and the Overview's headline and
   ticket slips. The page stores which sections are folded in one browser key,
   holding fold ids and nothing else, and checks a stored id before using it.
@@ -1579,7 +1583,8 @@ them unqualified.
   *Test:* `tools/verify_page.py`, case `sections_fold`. Its fixture holds an
   accepted win, so *Accepted by you* (`fold-accepted`) is among the folds it
   checks, and it counts `localStorage` writes only. Breaks
-  `section_not_folded`, `fold_starts_closed` and `headline_in_a_fold`. **What a
+  `section_not_folded`, `fold_starts_closed`, `headline_in_a_fold` and
+  `fold_count_missing`. **What a
   click does runs in the browser and no case runs it.**
   *Breaks when:* a new section is written without `_fold()`, or a notice moves
   into a fold.
@@ -1592,6 +1597,15 @@ them unqualified.
   built with six days left, served on the last claim day and on the day after.
   Break `deadline_frozen_at_build`.
   *Breaks when:* `serve.current_wins()` is dropped from `do_GET` or `_accept`.
+
+- **INV-146** — The page says each answer to its Refresh button for what it is. 202
+  and 409 both mean a build is running, so the page waits for it and reloads when
+  it ends; 403 says the page is from an earlier session; no answer at all says the
+  tracker is no longer running.
+  *Test:* `tools/verify_page.py`, case `refresh_button_answers`, which reads the
+  script; **nothing** runs it. Breaks `busy_refresh_not_followed`,
+  `stale_page_declined` and `lost_server_declined`.
+  *Breaks when:* an answer falls through to "Refresh was declined."
 
 - **INV-145** — The page's switches show the settings as stored when the page is
   served, never as they were when the model was built.
@@ -1768,6 +1782,7 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `first_failure_offers_refresh` | §6, a failed first build |
 | `last_model_survives_restart` | INV-137 |
 | `settings_read_when_served` | INV-145 |
+| `refresh_button_answers` | INV-146 |
 | `only_settled_tables_kept` | INV-138 |
 | `failure_said_in_words` | INV-139 |
 | `status_poll_survives_a_hang` | INV-140 |
@@ -1948,6 +1963,7 @@ LOTTO-0014 §8.)
 | INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` — red-tested by `--break clear_model_on_failure` and `--break stale_says_nothing_checked` |
 | INV-135 deadlines judged on the day served | `tools/verify_page.py::deadline_judged_when_served` — red-tested by `--break deadline_frozen_at_build` |
 | INV-145 the switches show the stored settings | `tools/verify_page.py::settings_read_when_served` — red-tested by `--break settings_frozen_at_build` |
+| INV-146 each answer to the Refresh button said for what it is | `tools/verify_page.py::refresh_button_answers` — red-tested by three breaks. It reads the script; **nothing** runs it in a browser |
 | INV-137 the last good model survives a restart, dated | `tools/verify_page.py::last_model_survives_restart` — red-tested by three breaks |
 | INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept` and `--break empty_table_kept` |
 | INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error` and `--break battery_saver_unnamed`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
@@ -1972,13 +1988,13 @@ LOTTO-0014 §8.)
 | INV-97 a win's balls say what matched, by the engine's rule | `tools/verify_page.py::matched_balls_marked` — red-tested by three breaks |
 | INV-98 a period's bars draw its figures, and a zero draws nothing | `tools/verify_page.py::period_bars_say_the_figures` — red-tested by `--break bars_ignore_zero`. **Nothing** judges the look |
 | INV-100 a table's dates read as words and sort on their ISO form | `tools/verify_page.py::dates_read_as_words` — red-tested by `--break iso_dates_shown` and `--break sort_reads_the_words` |
-| INV-93 the Overview says when to buy, from the tray's calendar, judged when shown | `tools/verify_page.py::buy_again_on_overview` — red-tested by five breaks. **Layout and the buttons run in the browser and no case runs them**; checked by hand in Firefox on 2026-11-02 |
+| INV-93 the Overview says when to buy, from the tray's calendar, judged when shown | `tools/verify_page.py::buy_again_on_overview` — red-tested by six breaks. **Layout and the buttons run in the browser and no case runs them**; checked by hand in Firefox on 2026-11-02 |
 | INV-94 a paid win shows its numbers and no deadline | `tools/verify_page.py::paid_wins_shown` — red-tested by `--break no_paid_section` |
 | INV-104 the bank's record beside the app's figure | `tools/verify_page.py::bank_record_shown` — red-tested by four breaks |
 | §4.1 the builder passing `reconcile()`'s records to `bank_view()` | **nothing** — no case runs `build_model()`; checked by hand over the real dump on 2026-11-11 |
 | INV-95 game names, never pool keys | `tools/verify_page.py::games_by_their_names` — red-tested by `--break pool_keys_shown` |
 | INV-89 tabs under a sticky bar, with every notice above them | `tools/verify_page.py::tabs_never_hide_a_warning` — red-tested by `--break warning_in_a_tab`. **Nothing** runs a click |
-| INV-115 every section folds, nothing that says to act does, one fold key | `tools/verify_page.py::sections_fold` — red-tested by three breaks. **Nothing** runs a click or reads the stored key back |
+| INV-115 every section folds, nothing that says to act does, one fold key | `tools/verify_page.py::sections_fold` — red-tested by four breaks. **Nothing** runs a click or reads the stored key back |
 | INV-48 the numbers chosen beside the numbers drawn, absence said in words | `tools/verify_page.py::numbers_chosen_and_drawn` — two disjoint fixture sets, so a renderer echoing the chosen numbers into both columns fails; red-tested by `--break no_drawn_numbers` and `--break blank_numbers_cell` |
 | §4.1 the *resolved* port being what builds LOTTO-0014 §4.2's `Host` allowlist, not either variable read again | **nothing** — and the gap is structural rather than an omission: `port_from_environment`'s probes count **any** HTTP status as an answer, deliberately, because the question they ask is whether something bound. A server that bound the resolved port and allowlisted a different one answers 421 to everything and passes both. The breach is loud to a *user* — every request fails — and invisible to the suite |
 | §4.1 `page.py` performing no I/O | `tools/verify_page.py` — a *raising* `all_draws` double that `render_pure()` installs before `render()` is called, for every case that renders `page.py` directly (§7 scopes it). Absent the raising double the row would be false: with no `archive_results.json`, `history.all_draws()` falls straight through to `api_draws()`, which **succeeds** on a connected machine, so a renderer calling it would pass |
@@ -2111,6 +2127,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0164-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0164: INV-146 added for the Refresh button's answers; INV-93 covers a ticket the calendar cannot place with none running; INV-115 names the folds that show no count. |
 | 0163-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0163: INV-62 also covers a win's amount on a tinted row, the ball's shine and any role text is written in, all calculated in `theme_is_dark_and_readable`. |
 | 0162-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0162: INV-145 added, so the switches are read at each load; §4.7 hands the autostart entry's program and its escaping to LOTTO-0015 §4.4. |
 | 0007-z-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0007 (z): INV-86's column floor and card width move from `90rem` to `99rem`, measured, because the Accept and Undo buttons were cut off; §4.5's empty *Not yet paid* names the banner only when one is drawn (case `empty_wins_name_a_real_banner`). |
