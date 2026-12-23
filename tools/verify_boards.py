@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """LOTTO-0007 (d): a board too big for one line is never scored as one, and a
-ticket with no board line at all is never read as a loss (LOTTO-0172).
+ticket with no board line at all, or with a draw nothing could read, is never
+read as a loss (LOTTO-0172).
 
     python3 tools/verify_boards.py            # every case
     python3 tools/verify_boards.py --list
     python3 tools/verify_boards.py --break oversized_misfiled   # RED-TEST: must FAIL
 
-Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
+Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165, INV-166 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
 reason and the banner) and LOTTO-0009 INV-7's oversized half (price_counts()).
 One line holds six numbers on PowerBall, the PowerBall counted, and five on
 Daily Lotto; a Lotto board over six is Multiplay, and is oversized only past
@@ -27,9 +28,11 @@ only inside the case it names (verify_payouts.py's ACTIVE_CASE rule). This
 item is greenfield, so the breaks are what make every case observed red.
 """
 
+import contextlib
+import io
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -217,6 +220,99 @@ def boardless_not_checkable():
     return "not checkable, with its own reason in the report, the entry and the banner"
 
 
+def _daily_row(day, numbers="1 2 3 4 5", when=None):
+    return {"winPoolName": "DAILY LOTTO", "wagerIssue": str(9000 + day),
+            "winNumList": numbers.split(),
+            "drawTime": when or f"2099-01-{day:02d}T19:00:00Z"}
+
+
+# Newest first, as the feed is. Dates no real ticket carries.
+_HOLED_FEED = [
+    _daily_row(10, "1 2 3"),                      # today: half published
+    _daily_row(9),
+    _daily_row(8, ""),                            # listed, never held
+    _daily_row(7, when="7 January"),              # drawn, its date unreadable
+    _daily_row(6),
+    _daily_row(5, "1 2 3 4"),                     # drawn, a number missing
+    _daily_row(4),
+    _daily_row(3, "1 2 3 4 x"),                   # unreadable, the archive holds it
+    _daily_row(2),
+    _daily_row(1),
+]
+
+
+@contextlib.contextmanager
+def daily_feed(rows, archive=()):
+    """history over a stand-in Daily Lotto feed and archive, on 2099-01-10."""
+    saved = (history.api_draws, history.archive_pools, history.clock.today,
+             dict(history._cache))
+    history._cache.clear()
+    history._feed.clear()
+    history._holes.clear()
+    history.api_draws = lambda _game, _count=10, page=1: rows if page == 1 else []
+    history.archive_pools = lambda: {"daily:0": {
+        f"2099-01-{day:02d}": {"main": [1, 2, 3, 4, 5], "special": None}
+        for day in archive}}
+    history.clock.today = lambda: date(2099, 1, 10)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            history.all_draws("daily", 0)
+        yield
+    finally:
+        history.api_draws, history.archive_pools, history.clock.today = saved[:3]
+        history._cache.clear()
+        history._feed.clear()
+        history._holes.clear()
+        history._cache.update(saved[3])
+
+
+def _daily(day, ndraws):
+    start = datetime(2099, 1, day)
+    return tickets.Ticket("daily", 0, 100, start, ndraws,
+                          [("A", [1, 2, 3, 4, 5], None)], SENTINEL, 3.0,
+                          [(0, 100)], start, True)
+
+
+def unread_draw_not_skipped():
+    """INV-166: an entry whose run of draws includes a past one that could not
+    be read is not checkable, and never moves on to the draw after it."""
+    with daily_feed(_HOLED_FEED, archive=(3,)):
+        known = history.all_draws("daily", 0)
+        holes = history._holes[("daily", 0)]
+        # (first day, draws) -> the days covered, or None for not checkable.
+        for (day, n), want in {
+                (4, 1): [4], (4, 2): None, (5, 1): None, (2, 2): [2, 3],
+                (6, 1): [6], (6, 2): None, (7, 1): None,
+                (8, 1): [9],               # a draw never held is still passed over
+                (9, 2): [9], (10, 1): []}.items():
+            t = _daily(day, n)
+            got = ([int(d["date"][-2:]) for d in history.covered(t, 0)]
+                   if history.scorable(t, 0) else None)
+            assert got == want, f"{n} draws from day {day}: covers {got}, want {want}"
+        # The two copies of the rule agree on every run, not only on those.
+        for day in range(1, 11):
+            for n in range(1, 11):
+                t = _daily(day, n)
+                own = verify_coverage.not_checkable(t, known, holes)
+                assert own != history.scorable(t, 0) and own != verify_pools.reaches(t, 0), \
+                    f"{n} draws from day {day}: verify_coverage's own rule says {own}"
+        t = _daily(5, 1)
+        lines, counts = check.uncheckable_report([t])
+        split = {k: counts[k] for k in ("unread_draw", "too_old", "no_pool", "no_board")}
+        assert split == {"unread_draw": 1, "too_old": 0, "no_pool": 0, "no_board": 0}, \
+            f"the report counts it as {split}"
+        assert any("a draw whose result could not be read" in ln for ln in lines), \
+            f"report does not name the reason: {lines!r}"
+        entries, _drawn, _spend = serve._entries_and_spend([t], [])
+        assert (entries[0]["won_cents"], entries[0]["reason"]) == (
+            None, "the result of a draw it covers could not be read"), \
+            f"the entry reads {entries[0]['won_cents']!r}, {entries[0]['reason']!r}"
+        html = page._uncheckable_banner({**counts, "wholly": 1, "partly": 0})
+        assert "1 covers a draw whose result could not be read" in html, \
+            f"banner lacks the reason and its count: {html!r}"
+    return "10 runs of draws, and both copies of the rule over 100"
+
+
 CASES = [
     ("oversized_not_scored", "INV-67", oversized_not_scored),
     ("huge_multiplay_is_not_expanded", "INV-67", huge_multiplay_is_not_expanded),
@@ -226,6 +322,7 @@ CASES = [
     ("odd_board_is_named", "INV-68", odd_board_is_named),
     ("early_reason_reads_as_a_date", "INV-68", early_reason_reads_as_a_date),
     ("boardless_not_checkable", "INV-165", boardless_not_checkable),
+    ("unread_draw_not_skipped", "INV-166", unread_draw_not_skipped),
 ]
 
 ACTIVE_CASE = None  # set by main(); a break fires only in its own case
@@ -245,6 +342,9 @@ BREAKS = {
     "boardless_scored": "boardless_not_checkable",
     "boardless_misfiled": "boardless_not_checkable",
     "boardless_unnamed": "boardless_not_checkable",
+    "hole_slid_over": "unread_draw_not_skipped",
+    "undated_row_unmarked": "unread_draw_not_skipped",
+    "unread_draw_misfiled": "unread_draw_not_skipped",
 }
 
 
@@ -320,6 +420,18 @@ def _apply_break(name):
         real = serve.entry_reason
         serve.entry_reason = scoped(
             real, lambda t, rows: real(t, rows) if t.boards else None)
+    elif name == "hole_slid_over":
+        history.crosses_hole = scoped(history.crosses_hole, lambda t, pf: False)
+    elif name == "undated_row_unmarked":
+        # Read as a row with no numbers, which marks no hole.
+        _HOLED_FEED[3]["winNumList"] = []
+    elif name == "unread_draw_misfiled":
+        real = check.uncheckable_report
+
+        def blames_age(tk):
+            lines, counts = real(tk)
+            return lines, {**counts, "too_old": counts["unread_draw"], "unread_draw": 0}
+        check.uncheckable_report = scoped(real, blames_age)
     elif name == "odd_board_not_in_banner":
         real = page._uncheckable_banner
         page._uncheckable_banner = scoped(real, lambda u: real({**u, "odd_board": 0}))

@@ -18,6 +18,7 @@ payout lookup needs, which is why archive-era wins cannot price themselves.
 """
 
 import bisect
+import datetime
 import json
 import os
 
@@ -111,9 +112,14 @@ def _feed_rows(game):
         f"the {game} feed did not reach back to {FEED_FROM} in {FEED_PAGES_MAX} "
         f"pages of {FEED_PAGE}; refusing a draw list with its oldest draws missing")
 
-# Every per-build memo here (_feed, _cache, _archive, _date_index) is cleared
+# Every per-build memo here (_feed, _cache, _holes, _archive, _date_index) is cleared
 # by serve._clear_memos(); a new one must be added there.
 _cache: dict = {}
+
+# (game, plus_flag) -> the dates of past draws whose feed row could not be read
+# and which no other source holds, sorted. all_draws() fills it; an entry whose
+# draws include one is not checkable (crosses_hole(), LOTTO-0001 INV-166).
+_holes: dict = {}
 
 # The archive file parsed once per build, keyed by its path, not once per pool.
 _archive: dict = {}
@@ -131,7 +137,13 @@ def archive_pools():
 
 
 def all_draws(game, plus_flag):
-    """Every known draw for one game/pool, oldest first."""
+    """Every known draw for one game/pool, oldest first.
+
+    A past draw the feed lists but this cannot read goes into _holes instead,
+    unless the archive holds it: leaving it out unmarked would let covered()
+    slide an entry on to the next draw, which the ticket did not enter. A draw
+    listed with no numbers has not been held, or never will be, and marks none.
+    """
     key = (game, plus_flag)
     if key in _cache:
         return _cache[key]
@@ -148,6 +160,9 @@ def all_draws(game, plus_flag):
         }
 
     want = POOL_NAMES[key]
+    today = clock.today()
+    skipped = set()
+    newer = today  # the date of the feed row before this one: newest first
     for r in feed_rows(game):
         if r["winPoolName"].upper() != want.upper():
             continue
@@ -156,7 +171,13 @@ def all_draws(game, plus_flag):
             # Never let it reach a cache file name, a URL or strptime.
             print(f"  SKIPPED {want}: drawTime {r.get('drawTime')!r} is not a "
                   "UTC timestamp")
+            if r.get("winNumList"):
+                # Drawn, on an unknown day before the row above it. The latest
+                # such day is marked, so an entry that may have covered the
+                # draw is caught at the cost of one that starts just after it.
+                skipped.add((newer - datetime.timedelta(days=1)).isoformat())
             continue
+        newer = min(today, datetime.date.fromisoformat(date))
         if date < FEED_FROM:
             continue
         # A draw the feed lists before it happens carries no numbers, and a
@@ -168,6 +189,7 @@ def all_draws(game, plus_flag):
         except (TypeError, ValueError):
             print(f"  SKIPPED {want} {date}: winNumList "
                   f"{r.get('winNumList')!r} is not a list of numbers")
+            skipped.add(date)
             continue
         if not nums:
             continue  # listed, not yet drawn
@@ -177,6 +199,7 @@ def all_draws(game, plus_flag):
             # numbers would move the special ball into the mains.
             print(f"  SKIPPED {want} {date}: {len(nums)} numbers, expected "
                   f"{FEED_BALLS[key]}")
+            skipped.add(date)
             continue
         special = nums[-1] if game in ("lotto", "powerball") else None
         main = nums[:-1] if special is not None else nums
@@ -188,6 +211,9 @@ def all_draws(game, plus_flag):
             "source": "api",
         }
 
+    # Today's own row may only be half published, so it is still to come.
+    _holes[key] = sorted(d for d in skipped
+                         if FEED_FROM <= d < today.isoformat() and d not in by_date)
     _cache[key] = sorted(by_date.values(), key=lambda d: d["date"])
     if all(k in _cache for k in POOL_NAMES):
         _archive.clear()  # every pool is built from it, so free it now
@@ -195,7 +221,7 @@ def all_draws(game, plus_flag):
 
 
 def scorable(ticket, plus_flag):
-    """False when no source reaches back to this ticket's draws in this pool.
+    """False when this ticket's draws in this pool are not all known.
 
     Without this, a ticket bought before the archive reaches back silently
     takes the first N draws it does reach -- real draws, wrong ones -- and
@@ -224,7 +250,25 @@ def scorable(ticket, plus_flag):
     if not ticket.boards:
         return False
     rows = all_draws(ticket.game, plus_flag)
-    return bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
+    return (bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
+            and not crosses_hole(ticket, plus_flag))
+
+
+def crosses_hole(ticket, plus_flag):
+    """True when a draw this entry covers could not be read (INV-166).
+
+    A hole is one of the entry's draws when fewer known draws than it paid for
+    lie between its start and the hole.
+    """
+    rows = all_draws(ticket.game, plus_flag)
+    holes = _holes.get((ticket.game, plus_flag))
+    if not holes:
+        return False
+    dates = _dates(ticket.game, plus_flag, rows)
+    start = ticket.start.strftime("%Y-%m-%d")
+    first = bisect.bisect_left(dates, start)
+    return any(bisect.bisect_left(dates, hole) - first < ticket.ndraws
+               for hole in holes if hole >= start)
 
 
 def covered(ticket, plus_flag):

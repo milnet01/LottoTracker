@@ -211,6 +211,7 @@ happen in `serve.py`'s builder, not in the renderer.
     "too_old": 963, "no_pool": 11,          # the reasons, kept apart
     "odd_board": int,                       # LOTTO-0007 (d); decided first
     "no_board": int,                        # LOTTO-0001 INV-165; also first
+    "unread_draw": int,                     # LOTTO-0001 INV-166; decided last
     "wholly": 426, "partly": 11,            # TICKET counts, len() of the lists
   },
   "unknown_senders": [ {...} ],             # LOTTO-0062 §4.3-§4.4 owns the shape
@@ -336,8 +337,8 @@ asserts against.
 coupling rather than a coincidence.** `history.py::scorable()`
 returns false on these grounds and no other — the ticket has an oversized
 board (LOTTO-0001 INV-67) or no readable board (INV-165), the pool has no rows
-at all, or the ticket predates the first draw any source carries — which are
-precisely the branches §4.5's `serve.entry_reason()` takes. An unscorable entry
+at all, the ticket predates the first draw any source carries, or a draw the
+entry covers could not be read (INV-166) — which are precisely the branches §4.5's `serve.entry_reason()` takes. An unscorable entry
 therefore always has a reason to show. If another ground is ever added to `scorable()`,
 `entry_reason()` gains a branch in the same change, or the page renders "not
 checkable" with nothing after it, which is half of INV-15 lost.
@@ -603,7 +604,7 @@ lands — which is what `GET /status` reports while the opening build runs.
 `results._divisions_cache` is the one that is easy to miss and the one that
 matters most: it holds the prize breakdown per draw, so a refresh that skipped
 it would fetch new draws and price them from the previous run's division
-tables. LOTTO-0133 added more per-build memos: `history._feed`,
+tables. The other per-build memos: `history._holes`, `history._feed`,
 `history._archive` and `history._date_index`, and `backfill._pages`, which
 holds payout pages, an unpublished one included (LOTTO-0001 INV-90).
 `serve.py::_clear_memos()` empties every one, before the build and again after
@@ -791,8 +792,9 @@ it finds there. Since LOTTO-0007 (d) the derivation is a pure function the
 builder calls, so a case can call it with no dump and no archive:
 
 ```python
-def entry_reason(ticket, rows) -> str | None:     # in serve.py
-    """`rows` is history.all_draws(ticket.game, plus_flag), passed in."""
+def entry_reason(ticket, rows, hole=False) -> str | None:     # in serve.py
+    """`rows` is history.all_draws(ticket.game, plus_flag) and `hole` is
+    history.crosses_hole(ticket, plus_flag), both passed in."""
     # 1. ticket.oversized (LOTTO-0001 INV-67)
     #    -> "board A: more numbers than one line of this game holds"
     #       ("boards A, B: ..." for more than one; labels joined by ", ")
@@ -802,7 +804,9 @@ def entry_reason(ticket, rows) -> str | None:     # in serve.py
     # 4. ticket.start before rows[0]["date"]
     #    -> "predates all draw data for this pool (earliest 1 Jan 2019)",
     #       the date written as page.py::long_date() writes it
-    # 5. otherwise None
+    # 5. hole (LOTTO-0001 INV-166)
+    #    -> "the result of a draw it covers could not be read"
+    # 6. otherwise None
 ```
 
 That is the same split `uncheckable_report()` makes, in the same
@@ -833,7 +837,8 @@ The page renders per entry:
   the oversized reason's part reads the count, then *is* or *are*, then *on a
   ticket whose board holds more numbers than one line of its game* —
   LOTTO-0009 §4.6's report wording. A ticket with no readable board reads *on a
-  ticket whose message has no board line this app can read*.
+  ticket whose message has no board line this app can read*, and an entry over an
+  unread draw *covers a draw whose result could not be read*.
 
 INV-15 asserts this against a fixture built for it, because it is the one rule
 here that no compiler, linter or type check can see.
@@ -1374,7 +1379,8 @@ them unqualified.
   carries a `reason` naming the oversized board, and the uncheckable banner
   names that reason with its own count. A Lotto board too big to expand gets the
   same reason and wording. A ticket with no readable board (LOTTO-0001 INV-165)
-  has its own reason and count in both places. The banner's explanation holds for
+  has its own reason and count in both places, and so has an entry covering a draw
+  that could not be read (INV-166). The banner's explanation holds for
   every reason. Added 2026-10-15 (LOTTO-0007 (d)).
   *Test:* `tools/verify_boards.py`, case `huge_multiplay_is_not_expanded` for a
   Lotto board's reason; case `odd_board_is_named` — calls
@@ -1397,7 +1403,8 @@ them unqualified.
   its earliest draw is written as `page.long_date()` writes it, so the
   page shows a date and not a stored `YYYY-MM-DD`. Break `reason_iso_date`.
   Case `boardless_not_checkable` pins the no-board reason and its banner part;
-  break `boardless_unnamed`.
+  break `boardless_unnamed`. Case `unread_draw_not_skipped` pins the unread
+  draw's.
   *Breaks when:* the oversized branch is missing, so an oversized ticket in a
   carried pool returns `None` and renders as not checkable with nothing after
   it — INV-15's half lost; or `entry_reason()` checks the pool before the
@@ -2001,7 +2008,7 @@ LOTTO-0014 §8.)
 | INV-24's `$LOTTO_PORT` and bare-4322 legs reaching the **bind** | **nothing** — both are asserted at `resolve_port()` level only; the three children cover the `$PORT` leg, the rejected leg and the supervised one. A `main()` that resolved correctly and then bound `DEFAULT_PORT` on the `$LOTTO_PORT` path alone would pass |
 | INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour`, `--break theme_unreadable_palette`, `--break faint_text_on_panel`, `--break paid_stamp_faint`, `--break amount_on_tint`, `--break note_white_on_card` and `--break shine_over_digits`. Calculated, not measured on a drawn page |
 | INV-63 the theme reaches no URL and writes one browser key | `tools/verify_page.py::theme_is_dark_and_readable` — the same case; it counts the theme key's `setItem(` and re-checks INV-21's forbidden calls against the pure render |
-| INV-68 an oversized board named as the reason, on the entry and in the banner | `tools/verify_boards.py::odd_board_is_named` — red-tested by `--break odd_board_unnamed`, `--break odd_board_not_in_banner` and `--break pool_before_board`; the too-old wording by `tools/verify_boards.py::early_reason_reads_as_a_date`, red-tested by `--break reason_iso_date`; a ticket with no readable board by `tools/verify_boards.py::boardless_not_checkable` |
+| INV-68 an oversized board named as the reason, on the entry and in the banner | `tools/verify_boards.py::odd_board_is_named` — red-tested by `--break odd_board_unnamed`, `--break odd_board_not_in_banner` and `--break pool_before_board`; the too-old wording by `tools/verify_boards.py::early_reason_reads_as_a_date`, red-tested by `--break reason_iso_date`; a ticket with no readable board by `tools/verify_boards.py::boardless_not_checkable`, and an unread draw by `tools/verify_boards.py::unread_draw_not_skipped` |
 | INV-70 a deadline only on an unexpired win the bank has not paid, its payment state in words | `tools/verify_page.py::deadline_only_when_unpaid` — red-tested by `--break deadline_on_paid_win`. It renders a hand-authored model, so a wrong mapping is LOTTO-0001 INV-69's to catch, not this case's |
 | INV-78 the disclaimer on every page state and in the README | `tools/verify_page.py::disclaimer_on_every_state` — red-tested by `--break disclaimer_with_data_only` |
 | INV-85 every ticket table opens latest first, with two ways to sort | `tools/verify_page.py::latest_first_and_sortable` — red-tested by `--break oldest_first` and `--break no_sort_dropdown`. **Nothing** runs a click |

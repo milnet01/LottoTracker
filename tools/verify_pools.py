@@ -42,6 +42,7 @@ import results  # noqa: E402
 from check import uncheckable_report  # noqa: E402
 from history import all_draws  # noqa: E402
 from tickets import GAME_MAP, load  # noqa: E402
+from verify_coverage import covers_hole  # noqa: E402
 
 DUMP = os.path.join(os.path.dirname(__file__), "..", "lotto_sms_raw.txt")
 
@@ -148,12 +149,15 @@ def reaches(ticket, plus_flag):
     under test is built on that predicate, so importing it would let a
     regressed one pass this check as well. The size rule included: an
     oversized ticket is unscorable in every pool (LOTTO-0001 INV-67), and so
-    is one with no board line (INV-165).
+    is one with no board line (INV-165). So is an entry covering a draw no
+    source could read (INV-166), by verify_coverage.py's own rule.
     """
     if oversized(ticket) or not ticket.boards:
         return False
     rows = all_draws(ticket.game, plus_flag)
-    return bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
+    holes = history._holes.get((ticket.game, plus_flag), ())
+    return (bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
+            and not covers_hole(ticket, rows, holes))
 
 
 # The Lotto divisions the probes below treat as the current set, and the

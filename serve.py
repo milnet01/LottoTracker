@@ -380,11 +380,12 @@ def write_accepted(key: Record, accepted: bool,
 # ----------------------------------------------------------------- the model
 
 
-def entry_reason(ticket: Ticket, rows: list[Record]) -> str | None:
+def entry_reason(ticket: Ticket, rows: list[Record], hole: bool = False) -> str | None:
     """Why an entry cannot be scored, or None (LOTTO-0002 s4.5, INV-68).
 
-    `rows` is history.all_draws(ticket.game, plus_flag), passed in so a case
-    can call this with no dump and no archive. The same split
+    `rows` is history.all_draws(ticket.game, plus_flag) and `hole` is
+    history.crosses_hole() of the same, passed in so a case can call this with
+    no dump and no archive. The same split
     check.uncheckable_report() makes, in the same order: the boards FIRST,
     oversized or missing, because such a ticket is unscorable in every pool
     whatever its draws - checking the pool first would blame a pool for what
@@ -406,6 +407,8 @@ def entry_reason(ticket: Ticket, rows: list[Record]) -> str | None:
         # Written as the page writes every other date, not as stored.
         earliest = page.long_date(rows[0]["date"])
         return f"predates all draw data for this pool (earliest {earliest})"
+    if hole:
+        return "the result of a draw it covers could not be read"
     return None
 
 
@@ -577,7 +580,8 @@ def _entries_and_spend(
             ok = history.scorable(t, plus_flag)
             if ok and t.resolved:
                 spend_cmp += cost_cents
-            reason = entry_reason(t, history.all_draws(t.game, plus_flag))
+            reason = entry_reason(t, history.all_draws(t.game, plus_flag),
+                                  history.crosses_hole(t, plus_flag))
             dates: list[str] | None = None
             covered: int | None = None
             remaining: int | None = None
@@ -734,6 +738,7 @@ def build_model() -> Record:
             "no_board": counts["no_board"],
             "too_old": counts["too_old"],
             "no_pool": counts["no_pool"],
+            "unread_draw": counts["unread_draw"],
             "wholly": len(counts["wholly"]),
             "partly": len(counts["partly"]),
         },
@@ -1067,6 +1072,7 @@ def _clear_memos() -> None:
     import history
 
     history._cache.clear()
+    history._holes.clear()
     history._feed.clear()
     history._archive.clear()
     history._date_index.clear()

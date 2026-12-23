@@ -209,6 +209,7 @@ def build_memos():
 
     return {
         "history._cache": history._cache, "history._feed": history._feed,
+        "history._holes": history._holes,
         "history._archive": history._archive,
         "history._date_index": history._date_index,
         "results._divisions_cache": results._divisions_cache,

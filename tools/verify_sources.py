@@ -104,6 +104,7 @@ def feed_before_handover_is_ignored():
             history.ARCHIVE, history.api_draws = saved[0], saved[1]
             history._cache.clear()
             history._feed.clear()
+            history._holes.clear()
             history._cache.update(saved[2])
     ok = True
     if got.get(early, {}).get("source") != "archive":
@@ -280,6 +281,7 @@ def feed_rows_checked():
         history.ARCHIVE, history.api_draws = saved[0], saved[1]
         history._cache.clear()
         history._feed.clear()
+        history._holes.clear()
         history._cache.update(saved[2])
     ok = True
     if "2027-12-31" in got:

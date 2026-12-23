@@ -483,7 +483,13 @@ def uncheckable_report(tickets):
     no_board = [(t, pf) for t, pf in bad if not t.boards]
     rest = [(t, pf) for t, pf in bad if t.boards and not getattr(t, "oversized", None)]
     no_pool = [(t, pf) for t, pf in rest if not all_draws(t.game, pf)]
-    too_old = [(t, pf) for t, pf in rest if all_draws(t.game, pf)]
+    too_old, unread_draw = [], []
+    for t, pf in rest:
+        if rows := all_draws(t.game, pf):
+            early = t.start.strftime("%Y-%m-%d") < rows[0]["date"]
+            # A draw that could not be read is the only ground left
+            # (LOTTO-0001 INV-166).
+            (too_old if early else unread_draw).append((t, pf))
 
     hurt = [(t, v) for t, v in verdicts if not all(ok for _, ok in v)]
     partly = [t for t, v in hurt if any(ok for _, ok in v)]
@@ -520,6 +526,10 @@ def uncheckable_report(tickets):
                 f"  {len(no_pool)} in a pool no results source carries: "
                 f"{', '.join(pools)}"
             )
+        if unread_draw:
+            lines.append(
+                f"  {len(unread_draw)} covering a draw whose result could not be read"
+            )
         lines.append(
             f"  affecting {len(wholly)} tickets wholly and {len(partly)} "
             f"tickets partly"
@@ -533,6 +543,7 @@ def uncheckable_report(tickets):
         "no_board": len(no_board),
         "too_old": len(too_old),
         "no_pool": len(no_pool),
+        "unread_draw": len(unread_draw),
         "wholly": wholly,
         "partly": partly,
     }

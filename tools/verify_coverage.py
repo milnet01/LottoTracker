@@ -15,6 +15,7 @@ against the shape of what covered() returned:
   3. no known draw sits between the start date and the first covered draw
   4. the window is contiguous - no known draw is skipped inside its span
   5. the parsed ticket count matches the raw dump
+  6. an entry whose draws include one no source could read gets NO draws
 
 Property 5 exists because a regex that quietly matched nothing once dropped
 552 of 558 tickets while every downstream number still looked plausible.
@@ -30,6 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import history  # noqa: E402
 from history import all_draws, covered  # noqa: E402
 from tickets import load  # noqa: E402
 
@@ -42,7 +44,19 @@ DUMP = os.path.join(os.path.dirname(__file__), "..", "lotto_sms_raw.txt")
 OWN_LINE_SIZE = {"lotto": 6, "powerball": 6, "daily": 5}
 
 
-def not_checkable(ticket, known):
+def covers_hole(ticket, known, holes):
+    """Whether one of this entry's draws is one no source could read.
+
+    LOTTO-0001 INV-166, by a different route from history.crosses_hole(),
+    which is under test: put the unread draws among the known ones and look
+    for one in the entry's own run.
+    """
+    start = ticket.start.strftime("%Y-%m-%d")
+    timeline = sorted([d["date"] for d in known] + list(holes))
+    return bool(set([d for d in timeline if d >= start][:ticket.ndraws]) & set(holes))
+
+
+def not_checkable(ticket, known, holes=()):
     """Whether no draw may be scored for this entry, by this file's own rule.
 
     Recomputed here, NOT via history.scorable(). Importing the predicate under
@@ -58,7 +72,8 @@ def not_checkable(ticket, known):
         len(b[1]) + (b[2] is not None) > limit for b in ticket.boards
     ):
         return True
-    return not known or ticket.start.strftime("%Y-%m-%d") < known[0]["date"]
+    return (not known or ticket.start.strftime("%Y-%m-%d") < known[0]["date"]
+            or covers_hole(ticket, known, holes))
 
 
 def main():
@@ -89,7 +104,8 @@ def main():
         known = all_draws(t.game, plus_flag)
         start = t.start.strftime("%Y-%m-%d")
 
-        if not_checkable(t, known):
+        holes = history._holes.get((t.game, plus_flag), ())
+        if not_checkable(t, known, holes):
             unscorable += 1
             if rows:
                 print(f"  {who}: not checkable but got {len(rows)} draws")

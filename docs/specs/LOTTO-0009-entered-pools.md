@@ -389,6 +389,7 @@ it. Angle brackets are counts the run produces; the wording is fixed:
   <d> on a ticket whose message has no board line this app can read
   <a> predate all draw data for their pool (earliest: <date>)
   <b> in a pool no results source carries: <pools>
+  <u> covering a draw whose result could not be read
   affecting <f> tickets wholly and <p> tickets partly
     a partly-checkable ticket IS scored on its remaining pools, below
 ```
@@ -442,7 +443,8 @@ two are. It is a property of the ticket, so every entry of such a ticket is
 **`no_board` is the same kind of reason** (LOTTO-0001 INV-165): a ticket none of
 whose board lines could be read. It is counted `<d>`, decided beside
 `odd_board`, printed only when non-zero, and never overlaps it, because an
-oversized board is still a board. All the reasons together partition `<e>`.
+oversized board is still a board. **`unread_draw`** (LOTTO-0001 INV-166),
+counted `<u>`, is decided last and is a property of the entry. All the reasons together partition `<e>`.
 
 ### 4.7 Spend against winnings
 
@@ -610,7 +612,8 @@ INV-6). So `verify_pools.py`:
   from the dump (the name-versus-price cross-check), and `history.scorable()`
   (INV-11's scorability half), size rule included. The recomputation treats
   every entry of a ticket with an oversized board (LOTTO-0001 INV-67) or none
-  at all (INV-165) as unscorable, judged from the board lengths in `Ticket.boards` — a PowerBall
+  at all (INV-165), and every entry covering an unread draw (INV-166), as
+  unscorable, judged from the board lengths in `Ticket.boards` — a PowerBall
   board's length counting its separately stored PowerBall — and its own
   copy of the line sizes, never from `Ticket.oversized` — the route
   LOTTO-0001 §4.4 sets for `tools/verify_coverage.py`. Without it, an
@@ -731,6 +734,7 @@ Zero archive fetches in either run, as LOTTO-0001 §10 describes.
 | §4.6 partly-uncheckable never counted as wholly uncheckable | `tools/verify_pools.py` (INV-11) |
 | §4.6 `odd_board` decided before `too_old` and `no_pool` | `tools/verify_boards.py::odd_board_counted_first` (LOTTO-0001 INV-67) |
 | §4.6 `no_board` counted under no other reason | `tools/verify_boards.py::boardless_not_checkable` (LOTTO-0001 INV-165) |
+| §4.6 `unread_draw` counted under no other reason | `tools/verify_boards.py::unread_draw_not_skipped` (LOTTO-0001 INV-166) |
 | INV-7's oversized half: an oversized ticket is never counted `unresolved` | **Partial:** `tools/verify_boards.py::oversized_not_unresolved` locks `price_counts()`; `main()` taking its figures from it, and its `continue` for an oversized ticket, are code review only — the dump holds no oversized ticket |
 | §7 `verify_pools.py` applying the size rule in its own recomputation | **nothing** — its INV-11 sweep runs over the dump alone, which holds no oversized board, so a recomputation without the rule passes until the first oversized Daily Lotto Plus ticket arrives |
 | §4.7 comparison drawn only over checkable entries | `tools/verify_page.py::spend_over_checkable` (LOTTO-0002 INV-16) — the rendering half only: the figure it recomputes from `TIER_PRICES` goes into its own fixture, so the derivation in `serve.py::build_model()` is checked by **nothing** (LOTTO-0129) |

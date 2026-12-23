@@ -542,6 +542,10 @@ def _uncheckable_banner(u):
         n = u["no_pool"]
         bits.append(f"{n:,} {'is' if n == 1 else 'are'} in a pool no results "
                     "source carries")
+    if u.get("unread_draw"):
+        n = u["unread_draw"]
+        bits.append(f"{n:,} cover{'s' if n == 1 else ''} a draw whose result "
+                    "could not be read")
     detail = "; ".join(bits)
     return (
         # "standing" because it never clears: warning colours are kept for what
