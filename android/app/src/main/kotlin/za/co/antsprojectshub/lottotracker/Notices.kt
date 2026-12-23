@@ -21,6 +21,8 @@ object Notices {
     fun post(context: Context, notices: List<String>) {
         if (notices.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java)
+        // Before the permission check, so the phone's settings list the channel
+        // even while notifications are refused.
         if (Build.VERSION.SDK_INT >= 26) {
             manager.createNotificationChannel(NotificationChannel(
                 CHANNEL, context.getString(R.string.channel_name),
@@ -47,7 +49,8 @@ object Notices {
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build()
-            // The same notice replaces itself rather than stacking.
+            // The id comes from the text, so a notice still showing is replaced
+            // by the same one on a later evening rather than stacked.
             manager.notify(text.hashCode(), full)
         }
     }

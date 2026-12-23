@@ -4142,6 +4142,62 @@ def android_return_rule():
     need(supervise.WIFI_REFRESH_DEFAULT == "always", "the Wi-Fi default is not 'always'")
 
 
+def android_return_state():
+    """LOTTO-0106 INV-142 — what returning to the app keeps, clears and measures.
+
+    resume() with a stand-in server: it clears the re-buy pause, counts an
+    interval by a clock that runs while the phone sleeps, and it, refresh() and
+    stop_server() wait their turn while another thread holds the server.
+    """
+    import contextlib
+    import threading
+    import time
+    import types
+
+    import android_entry
+    import supervise
+    rebuilt = []
+    server = types.SimpleNamespace(shutdown=lambda: None, server_close=lambda: None)
+    real = (android_entry._rebuild, supervise.read_settings, time.clock_gettime,
+            android_entry._lock, android_entry._elapsed)
+    try:
+        android_entry._rebuild = lambda state: rebuilt.append(state) or True
+        supervise.read_settings = lambda: {"wifi_refresh": "hourly"}
+        # The phone slept for two hours: only the clock that counts sleep moved.
+        asleep = 2 * 60 * 60
+        time.clock_gettime = lambda clock: time.monotonic() + (
+            asleep if clock == time.CLOCK_BOOTTIME else 0)
+        if broken("clock_stops_asleep"):
+            android_entry._elapsed = time.monotonic
+        android_entry._running = (server, types.SimpleNamespace(stale=False), 1, "t")
+        android_entry._built_at = time.monotonic()
+        supervise._warn_state_unsaved = True
+        got = android_entry.resume(0, False)
+        need(got == (1, "t"), f"resume() returned {got!r}")
+        if broken("return_keeps_pause"):
+            supervise._warn_state_unsaved = True
+        need(not supervise._warn_state_unsaved,
+             "the re-buy pause survived a return to the app")
+        need(len(rebuilt) == 1, "an hourly choice did not rebuild after two hours asleep")
+        if broken("server_unlocked"):
+            android_entry._lock = contextlib.nullcontext()
+        held = android_entry._lock
+        for fn, args in ((android_entry.resume, (0, True)), (android_entry.refresh, ()),
+                         (android_entry.stop_server, ())):
+            with held:
+                other = threading.Thread(target=fn, args=args, daemon=True)
+                other.start()
+                other.join(0.2)
+                need(other.is_alive(), f"{fn.__name__}() did not wait for the other thread")
+            other.join(5)
+            need(not other.is_alive(), f"{fn.__name__}() never finished")
+    finally:
+        (android_entry._rebuild, supervise.read_settings, time.clock_gettime,
+         android_entry._lock, android_entry._elapsed) = real
+        android_entry._running = android_entry._built_at = None
+        supervise._warn_state_unsaved = False
+
+
 def wifi_choice_stored():
     """LOTTO-0106 INV-131 — the phone's refresh choice is shown, saved, and keeps the other setting.
 
@@ -4622,6 +4678,7 @@ CASES = [
     ("android_routes_need_token", "INV-122", android_routes_need_token),
     ("desktop_get_needs_no_token", "INV-123", desktop_get_needs_no_token),
     ("android_return_rule", "INV-130", android_return_rule),
+    ("android_return_state", "INV-142", android_return_state),
     ("wifi_choice_stored", "INV-131", wifi_choice_stored),
     ("no_reflected_headers", "INV-14", no_reflected_headers),
     ("uncheckable_not_a_loss", "INV-15", uncheckable_not_a_loss),
@@ -4743,6 +4800,9 @@ BREAKS = {
     "token_default_on": "desktop_get_needs_no_token",
     "metered_rebuilds": "android_return_rule",
     "interval_ignored": "android_return_rule",
+    "clock_stops_asleep": "android_return_state",
+    "return_keeps_pause": "android_return_state",
+    "server_unlocked": "android_return_state",
     "settings_write_one_key": "wifi_choice_stored",
     "wifi_choice_unmarked": "wifi_choice_stored",
     "reflect_path": "no_reflected_headers",

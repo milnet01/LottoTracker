@@ -10,10 +10,14 @@ Imports no Qt and no D-Bus: watch_sms is imported for its writer path and
 filter only, never connect(). Kotlin calls every function off the main thread.
 """
 
+from __future__ import annotations
+
 import datetime
 import secrets
 import threading
 import time
+from collections.abc import Iterable
+from http.server import ThreadingHTTPServer
 
 import clock
 import paths
@@ -54,13 +58,30 @@ WIFI_INTERVAL_S = {
     "weekly": 7 * 24 * 60 * 60,
 }
 
+# Held by every read and write of _running and _built_at: Kotlin opens the app
+# on one thread and runs the ⋮ menu on another. Re-entrant, because
+# start_server() calls stop_server(). Never held across a download.
+_lock = threading.RLock()
 # The running server and its state, or None. Set by start_server() only.
-_running = None
-# time.monotonic() when the last build started, or None before the first.
-_built_at = None
+_running: tuple[ThreadingHTTPServer, serve.State, int, str] | None = None
+# _elapsed() when the last build started, or None before the first.
+_built_at: float | None = None
+# The date of the newest inbox row this process has imported, in ms, or 0.
+# In memory only: an update to the app that widens watch_sms.wanted() starts a
+# new process, which must read again what the old filter refused.
+_read_to = 0
 
 
-def battery_saver():
+def _elapsed() -> float:
+    """Seconds since the phone started, its sleep included.
+
+    Not time.monotonic(): that clock stops while a phone sleeps, so an
+    interval measured by it runs long.
+    """
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def battery_saver() -> bool:
     """Android's Battery Saver switch, now. False off the phone.
 
     Asked from here, not passed in by Kotlin: it can be switched while the app
@@ -83,7 +104,7 @@ def phone(notice: str) -> str:
     return PHONE_WORDING.get(notice, notice)
 
 
-def import_messages(rows):
+def import_messages(rows: Iterable[tuple[str, int, str]]) -> int:
     """Append the inbox rows the dump lacks; -> how many were written (INV-129).
 
     `rows` holds (address, date_ms, body) per inbox row. Through
@@ -91,23 +112,31 @@ def import_messages(rows):
     filter. The dump is named at the call, not by append_new()'s default, so
     a test can point it elsewhere. Kotlin calls this before start_server().
     """
+    global _read_to
     paths.ensure_data()
     # Plain Python values whatever the bridge handed over.
     clean = [(str(a), int(d), str(b)) for a, d, b in rows]
-    return watch_sms.append_new(clean, watch_sms.DUMP)
+    written = watch_sms.append_new(clean, watch_sms.DUMP)
+    # A row dated ahead of now is ignored, as high_water() does: it would hide
+    # every real message until its date came.
+    now_ms = int(time.time() * 1000)
+    _read_to = max([_read_to] + [d for _a, d, _b in clean if d <= now_ms])
+    return written
 
 
-def since_ms():
-    """The oldest inbox date Kotlin need ask for: a day before the newest record.
+def since_ms() -> int:
+    """The oldest inbox date Kotlin need ask for: a day before the newest row read.
 
-    0 for an empty dump, so the first open reads the whole inbox. The day of
-    overlap is absorbed by append_new()'s (date, body) key.
+    That is the newest record in the dump or, once this process has imported,
+    the newest inbox row it was handed, wanted or not. 0 for an empty dump, so
+    the first open reads the whole inbox. The day of overlap is absorbed by
+    append_new()'s (date, body) key.
     """
-    newest = watch_sms.high_water(watch_sms.DUMP)
-    return max(0, newest - DAY_MS) if newest else 0
+    newest = max(watch_sms.high_water(watch_sms.DUMP), _read_to)
+    return max(0, newest - DAY_MS)
 
 
-def start_server():
+def start_server() -> tuple[int, str]:
     """serve.main()'s steps on a fresh port, serving in a daemon thread.
 
     -> (port, token). Every route needs the token (§4.4, INV-122). An open is
@@ -115,32 +144,37 @@ def start_server():
     and it builds afresh.
     """
     global _running
-    stop_server()
-    supervise._warn_state_unsaved = False
-    paths.ensure_data()
-    port = supervise.free_port()
-    token = secrets.token_urlsafe(32)
-    server, state = serve.make_server(serve.build_model, token, port,
-                                      token_on_every_route=True,
-                                      battery_saver=battery_saver)
-    state.restore(paths.MODEL)
-    # Bound before the build, as in serve.main(): the page answers at once.
-    _rebuild(state)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    _running = (server, state, port, token)
-    return port, token
+    with _lock:
+        stop_server()
+        supervise._warn_state_unsaved = False
+        paths.ensure_data()
+        port = supervise.free_port()
+        token = secrets.token_urlsafe(32)
+        server, state = serve.make_server(serve.build_model, token, port,
+                                          token_on_every_route=True,
+                                          battery_saver=battery_saver)
+        state.restore(paths.MODEL)
+        # Bound before the build, as in serve.main(): the page answers at once.
+        _rebuild(state)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        _running = (server, state, port, token)
+        return port, token
 
 
-def _rebuild(state):
-    """serve.refresh(), noting when it started; -> whether it started."""
+def _rebuild(state: serve.State) -> bool:
+    """serve.refresh(), noting when it started; -> whether it started.
+
+    Called with _lock held."""
     global _built_at
     started = serve.refresh(state, serve.build_model)
     if started:
-        _built_at = time.monotonic()
+        _built_at = _elapsed()
     return started
 
 
-def should_rebuild(written, metered, choice, built_at, now, failed=False):
+def should_rebuild(written: int, metered: bool, choice: str,
+                   built_at: float | None, now: float,
+                   failed: bool = False) -> bool:
     """Whether returning to the app rebuilds (LOTTO-0106 §4.4, INV-130).
 
     Never on a metered network or with the choice "off". Otherwise on a new
@@ -154,7 +188,7 @@ def should_rebuild(written, metered, choice, built_at, now, failed=False):
             or now - built_at >= interval)
 
 
-def resume(written, metered):
+def resume(written: int, metered: bool) -> tuple[int, str] | None:
     """The app came back to the screen with its server still running.
 
     `written` is what import_messages() just wrote; `metered` is Android's
@@ -162,47 +196,53 @@ def resume(written, metered):
     start_server(); else (port, token). The page stays as it is:
     a rebuild runs in the background and the page's own poll(), which Kotlin
     calls on every return, reloads it once the rebuild finishes.
+    A return clears the re-buy pause, as PHONE_WORDING's sentence promises.
     """
-    if _running is None:
-        return None
-    _server, state, port, token = _running
-    choice = supervise.read_settings()["wifi_refresh"]
-    if should_rebuild(int(written), bool(metered), choice,
-                      _built_at, time.monotonic(), failed=state.stale):
-        _rebuild(state)
-    return port, token
+    with _lock:
+        if _running is None:
+            return None
+        supervise._warn_state_unsaved = False
+        _server, state, port, token = _running
+        choice = supervise.read_settings()["wifi_refresh"]
+        if should_rebuild(int(written), bool(metered), choice,
+                          _built_at, _elapsed(), failed=state.stale):
+            _rebuild(state)
+        return port, token
 
 
-def stop_server():
+def stop_server() -> None:
     global _running
-    if _running is None:
-        return
-    server = _running[0]
-    _running = None
-    server.shutdown()
-    server.server_close()
+    with _lock:
+        if _running is None:
+            return
+        server = _running[0]
+        _running = None
+        server.shutdown()
+        server.server_close()
 
 
-def refresh():
+def refresh() -> str:
     """The ⋮ menu's Refresh results. Returns at once; the page shows the result."""
-    if _running is None:
-        # Kotlin's menu is on the page, which the first open's server serves.
-        return supervise.refresh_message(supervise.REFRESH_FAILED)
-    started = _rebuild(_running[1])
+    with _lock:
+        if _running is None:
+            # Kotlin's menu is on the page, which the first open's server serves.
+            return supervise.refresh_message(supervise.REFRESH_FAILED)
+        started = _rebuild(_running[1])
     return supervise.refresh_message(
         supervise.REFRESH_RUNNING if started else supervise.REFRESH_BUSY)
 
 
-def fetch_older():
+def fetch_older() -> str:
     """The ⋮ menu's Fetch older results: waits for the download, then says how
     it went. On success the page re-scores, as the tray's does."""
     outcome = supervise.fetch_older()
-    if outcome == supervise.FETCH_DONE and _running is not None:
-        _rebuild(_running[1])
+    with _lock:
+        if outcome == supervise.FETCH_DONE and _running is not None:
+            _rebuild(_running[1])
     return supervise.FETCH_MESSAGE[outcome]
 
 
-def next_evening_ms():
+def next_evening_ms() -> int:
     """Milliseconds until the next supervise.CHECK_AT, South African time (§4.6)."""
     now = clock.now()
     due = datetime.datetime.combine(now.date(), supervise.CHECK_AT)
@@ -211,7 +251,7 @@ def next_evening_ms():
     return int((due - now).total_seconds() * 1000)
 
 
-def evening(today_iso=None):
+def evening(today_iso: str | None = None) -> list[str]:
     """The evening job's notices, each in its phone form (§4.2, INV-126).
 
     Kotlin imports the inbox first. `today_iso` is for a test; Kotlin passes

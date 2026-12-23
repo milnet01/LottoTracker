@@ -38,8 +38,9 @@ target-version = "py39"
 [lint]
 select = ["E4", "E7", "E9", "F", "ANN"]
 
-# Type hints (ANN) are required in tickets.py and serve.py only (LOTTO-0142):
-# both are read by every other module. Every other file is exempt until it is
+# Type hints (ANN) are required in tickets.py and serve.py (LOTTO-0142), which
+# every other module reads, and in android_entry.py (LOTTO-0151), which the
+# phone app's Kotlin calls unchecked. Every other file is exempt until it is
 # annotated, when it comes off this pattern.
 [lint.per-file-ignores]
-"!{tickets,serve}.py" = ["ANN"]
+"!{tickets,serve,android_entry}.py" = ["ANN"]

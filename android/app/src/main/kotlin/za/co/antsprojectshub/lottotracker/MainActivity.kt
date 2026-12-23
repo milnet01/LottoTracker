@@ -2,6 +2,7 @@ package za.co.antsprojectshub.lottotracker
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -31,9 +32,9 @@ class MainActivity : Activity() {
     // The port this activity's WebView has loaded, or 0 before the first.
     private var shownPort = 0
 
-    // Opening and closing run in order on one thread; a slow menu action
-    // (Fetch older results waits for its download) runs on another, so it
-    // never holds up stopping the server.
+    // Opens run in order on one thread; a slow menu action (Fetch older
+    // results waits for its download) runs on another, so it never holds up
+    // the next open.
     private val lifecycle: ExecutorService = Executors.newSingleThreadExecutor()
     private val actions: ExecutorService = Executors.newSingleThreadExecutor()
 
@@ -44,8 +45,13 @@ class MainActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             // The app's own page stays here; any other link opens in the browser.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                if (request.url.host == "127.0.0.1") return false
-                startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                // The port too: another app's loopback page must not load here.
+                if (request.url.host == "127.0.0.1" && request.url.port == shownPort) return false
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(this@MainActivity, R.string.no_browser, Toast.LENGTH_LONG).show()
+                }
                 return true
             }
 
@@ -88,6 +94,8 @@ class MainActivity : Activity() {
         lifecycle.execute {
             val written = SmsReader.importNew(this)
             val entry = Py.entry(this)
+            // Null for either reason to start a server: a fresh one was asked
+            // for, or resume() found none running.
             val resumed = if (fresh) null else entry.callAttr("resume", written, metered())
             if (resumed == null) {
                 val started = entry.callAttr("start_server").asList()
@@ -134,7 +142,9 @@ class MainActivity : Activity() {
                                             grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         // SMS allowed just now: import and rebuild, so the page shows the tickets.
-        if (SmsReader.allowed(this)) open(fresh = true)
+        // An answer about notifications alone starts nothing (INV-130).
+        val sms = permissions.indexOf(Manifest.permission.READ_SMS)
+        if (sms >= 0 && grantResults[sms] == PackageManager.PERMISSION_GRANTED) open(fresh = true)
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {

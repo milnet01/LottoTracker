@@ -6,5 +6,6 @@
     <string name="fetch_older_running">Fetching older results…</string>
     <string name="channel_name">Ticket warnings</string>
     <string name="notice_public">Lotto Tracker has a reminder for you</string>
+    <string name="no_browser">No app on this phone can open that link</string>
     <string name="starting">Starting…</string>
 </resources>

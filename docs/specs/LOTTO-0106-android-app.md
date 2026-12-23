@@ -74,9 +74,10 @@ consequences.
   installable once Android's developer verification reaches South Africa,
   which Google has announced for 2027.
   Source: https://developer.android.com/blog/posts/android-developer-verification-2027
-- **The re-buy notice says what the desktop's says.** It names the game, the
-  final draw date and the draws left — LOTTO-0034 §3.3's one bounded
-  exception, held by INV-54. No other notice carries ticket data.
+- **The re-buy notice names no ticket.** It is a fixed reminder, and the page
+  it opens names the ticket (§4.6, INV-132). The desktop's notice names the
+  game and the date; a locked phone can show a notice to anyone (settled by the
+  user 2026-11-23).
 - **The page is the desktop page, fitted to the phone.** `page.py` already
   carries width breakpoints down to `max-width:36rem`. No second set of
   screens.
@@ -102,7 +103,7 @@ Three narrower calls made while drafting, each reversible at review:
 android/                      Gradle project, Kotlin, Chaquopy plugin
   app/src/main/
     AndroidManifest.xml       permissions: READ_SMS, INTERNET, POST_NOTIFICATIONS
-    kotlin/.../MainActivity   WebView; starts and stops the server; ⋮ menu
+    kotlin/.../MainActivity   WebView; starts the server; ⋮ menu
     kotlin/.../SmsReader      queries Telephony.Sms.Inbox, hands rows to Python
     kotlin/.../EveningWorker  WorkManager job, once a day after 22:00 SAST
     res/xml/network_security_config.xml   cleartext to 127.0.0.1 only
@@ -128,10 +129,13 @@ def import_messages(rows: list[tuple[str, int, str]]) -> int
     # open, so the first build reads what was just imported.
 
 def since_ms() -> int
-    # watch_sms.high_water() less one day, or 0 for an empty dump. Kotlin asks
-    # the inbox only for rows newer than this, so the first open reads the
-    # whole inbox and every later one reads a day's worth. append_new()'s (date, body) key absorbs
-    # the overlap.
+    # A day before the newest inbox row this process has read or, before it has
+    # read any, before watch_sms.high_water(); 0 for an empty dump. Kotlin asks
+    # the inbox only for rows newer than this. So the first open ever reads the
+    # whole inbox, a new process reads from the newest lottery SMS on, and a
+    # return reads a day's worth. append_new()'s (date, body) key absorbs the
+    # overlap. What was read is not stored: an app update that widens wanted()
+    # must read again what the old filter refused.
 
 def start_server() -> tuple[int, str]
     # serve.main()'s steps, on a free port, serving in a daemon thread:
@@ -145,7 +149,8 @@ def start_server() -> tuple[int, str]
 
 def resume(written: int, metered: bool) -> tuple[int, str] | None
     # The app came back with its server running: (port, token),
-    # or None when no server runs (§4.4).
+    # or None when no server runs (§4.4). Clears the re-buy pause, as
+    # start_server() does.
 
 def should_rebuild(written, metered, choice, built_at, now, failed=False) -> bool
     # §4.4's return rule; pure, so INV-130 tests it with no server.
@@ -155,6 +160,7 @@ def battery_saver() -> bool
     # LOTTO-0002 INV-139's notice. False off the phone.
 
 def stop_server() -> None
+    # start_server() calls it to replace a running server. Kotlin never does.
 
 def refresh() -> str
     # The ⋮ menu's "Refresh results": serve.refresh() on the running
@@ -178,7 +184,8 @@ def evening(today_iso=None) -> list[str]
 
 With `today_iso` left `None`, `today` is `clock.today()`, as everywhere else
 (ADR-0009). Kotlin passes nothing; only a test passes a date. Kotlin calls
-every function here off the main thread.
+every function here off the main thread, from more than one: a lock covers the
+running server and its last build's time, and is never held during a download.
 
 ### 4.3 Where the data lives: a third `paths.py` form
 
@@ -231,12 +238,17 @@ finishes loading, because a call made during a reload is lost. Whether to rebuil
 results, so on a metered network a return never rebuilds; the user refreshes
 from the ⋮ menu. On an unmetered one the page's *Updating results* choice
 decides: every return (the default), at most hourly, daily or weekly, or
-never. A newly imported lottery SMS, or a last build that failed, also
+never. The interval is read from a clock that runs while the phone sleeps. A newly imported lottery SMS, or a last build that failed, also
 rebuilds, unless the choice is never. The choice is `wifi_refresh` in `settings.json`, read by
 `supervise.read_settings()` and written by `serve.write_settings()`, which
-keeps the file's other key (INV-131). Allowing SMS for the first time always
-starts a fresh server and build, whatever the network: the page built before
-holds no tickets.
+keeps the file's other key (INV-131). Allowing SMS in the app's
+prompt always starts a fresh server and build, whatever the network: the page
+built before holds no tickets. An answer about notifications alone starts
+nothing.
+
+**Links.** Only the app's own page, address and port both, loads in the
+`WebView`; another app may be serving a page on another port. Any other link
+goes to the phone's browser, and a phone with no app for it says so.
 
 The rest of LOTTO-0014 holds as written: the `Host` check, the five routes, the
 security headers, the body cap.
@@ -305,7 +317,8 @@ container, as `tools/build_appimage.sh` does, from
 `packaging/Containerfile.android`, which pins the JDK, the Android
 command-line tools and Gradle. `versionName` is
 `VERSION`'s text; `versionCode` is `major*10000 + minor*100 + patch`, so every
-release is higher than the one before.
+release is higher than the one before. A minor or patch of 100 or more would
+repeat a code, so the build refuses it.
 
 The container has network access, so the script hands it a copy of `android/`,
 `VERSION` and the listed Python sources, never the repository folder.
@@ -424,12 +437,15 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
 
 - **INV-129** — The phone imports through the dump's one writer path: every
   message `android_entry.import_messages()` writes passes `watch_sms.wanted()`,
-  and a second call with the same rows writes nothing.
+  and a second call with the same rows writes nothing. It next asks the inbox
+  for a day before the newest row it was handed, kept or refused, ignoring a row
+  dated ahead of now.
   *Test:* `tools/verify_watch.py::android_import`, on a temporary dump, with
-  one wanted row, one `EXCLUDE` row and a repeat; red under
-  `LOTTO_BREAK=import_own_writer`, since that verifier has no `--break` flag.
+  one wanted row, one `EXCLUDE` row, a repeat and a row dated ahead; red under
+  `LOTTO_BREAK` `import_own_writer` and `since_newest_kept`, since that verifier
+  has no `--break` flag.
   *Breaks when:* `import_messages()` writes the dump itself, or filters with its
-  own keyword list.
+  own keyword list, or `since_ms()` reads the dump alone.
 
 - **INV-130** — Returning to the app never downloads results on a metered
   network, nor with the choice `off`; on an unmetered one it rebuilds on a new
@@ -460,6 +476,16 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   `SMS_QUIET_NOTICE`. Red under `--break phone_shows_rebuy`.
   *Breaks when:* `evening()` passes a re-buy notice through `phone()` as the
   desktop does.
+
+- **INV-142** — A return to the app clears the re-buy pause; an interval of the
+  Wi-Fi choice counts the time the phone slept; and `resume()`, `refresh()` and
+  `stop_server()` wait while another thread holds the running server.
+  *Test:* `tools/verify_page.py::android_return_state`, which calls `resume()`
+  on a stand-in server with a clock that moved only in sleep, then each of the
+  three with the lock held; red under `--break` `return_keeps_pause`,
+  `clock_stops_asleep` and `server_unlocked`.
+  *Breaks when:* only `start_server()` clears the pause, the interval is read
+  from `time.monotonic()`, or `_running` is read outside the lock.
 
 LOTTO-0014's invariants and LOTTO-0034's INV-52 to INV-56 hold unchanged on the
 phone; this spec adds the boundary above and does not restate them.
@@ -509,6 +535,7 @@ phone; this spec adds the boundary above and does not restate them.
 | `android_page_wording` | INV-127 | `tools/verify_page.py` |
 | `android_return_rule` | INV-130 | `tools/verify_page.py` |
 | `wifi_choice_stored` | INV-131 | `tools/verify_page.py` |
+| `android_return_state` | INV-142 | `tools/verify_page.py` |
 | `phone_names_no_ticket` | INV-132 | `tools/verify_expiry.py` |
 | `phone_wording` | INV-126 | `tools/verify_expiry.py` |
 | `android_form` | INV-128 | `tools/verify_paths.py` |
@@ -584,6 +611,9 @@ locked phone: it shows only the fixed sentence.
 | INV-130 | `tools/verify_page.py::android_return_rule` |
 | INV-131 | `tools/verify_page.py::wifi_choice_stored` |
 | INV-132 | `tools/verify_expiry.py::phone_names_no_ticket` |
+| INV-142 | `tools/verify_page.py::android_return_state` |
+| `start_server()` and `fetch_older()` hold the lock too (§4.2) | **nothing** — a reviewer reading `android_entry.py` |
+| Which answer to the permission prompt starts a build, and which links stay in the app (§4.4) | **nothing** — a reviewer reading `MainActivity.kt` |
 | The page kept, and a rebuild run, on a return (§4.4) | **nothing** — the manual recipe in §7 |
 | Kotlin holds no decision (§4.1) | **nothing** — a reviewer reading the Kotlin |
 | Signing key kept off the repo and backed up (§4.8) | **nothing** — no `.gitignore` pattern or `verify_privacy.py` check covers a key file, and nothing checks the backup exists |

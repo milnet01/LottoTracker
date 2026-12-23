@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12 and later: no domain goes to cloud backup or to a new phone
-     (LOTTO-0106 §4.8). The dump is real personal data. -->
+     (LOTTO-0106 §4.8). The dump is real personal data. Both lists below and
+     the one in backup_rules.xml are the same: change all three together. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

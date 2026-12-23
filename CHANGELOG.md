@@ -56,6 +56,12 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A very long list of changed files can no longer skip the pre-push checks** (LOTTO-0007)
   The check could take such a push for documentation only, even with code in
   it. It had not been seen happening on a real push.
+- **Fixes in the phone app, before its first release** (LOTTO-0151)
+  Answering the notification question no longer starts a download on mobile
+  data. Coming back to the app restarts paused re-buy warnings, as its message
+  promises. The hourly, daily and weekly choices now count the time the phone
+  sleeps. Coming back also reads only the newest messages instead of
+  everything since your last ticket.
 - **The phone app's build no longer sees your real data** (LOTTO-0152)
   The app is built inside a container with internet access, which was given
   the whole project folder, real messages included. It now gets a copy of only

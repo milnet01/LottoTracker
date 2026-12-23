@@ -1159,7 +1159,8 @@ def android_import():
     One wanted row, one EXCLUDE row and the wanted row again: one record
     written, and a second call writes nothing. This file has no --break flag,
     so its red test is LOTTO_BREAK=import_own_writer, which swaps in a writer
-    of the phone's own that skips the filter.
+    of the phone's own that skips the filter. LOTTO_BREAK=since_newest_kept is
+    since_ms()'s: it forgets the newest row read.
     """
     import android_entry
 
@@ -1191,12 +1192,25 @@ def android_import():
             if again:
                 print(f"  DUPLICATES: importing the same rows again wrote {again}")
                 bad += 1
+            # The newest row READ, not the newest kept: row two is newer and
+            # refused, and asking from the kept one would read it again and
+            # again. A row dated ahead of now moves nothing (LOTTO-0151).
+            ahead = int(time.time() * 1000) + 30 * android_entry.DAY_MS
+            android_entry.import_messages([("Std Bank", ahead, BODIES[6])])
+            if os.environ.get("LOTTO_BREAK") == "since_newest_kept":
+                android_entry._read_to = 0
+            since = android_entry.since_ms()
+            if since != 1767936736697 - android_entry.DAY_MS:
+                print(f"  SINCE: since_ms() is {since}, not a day before the newest read")
+                bad += 1
+            android_entry._read_to = 0
             since = android_entry.since_ms()
             if since != 1767936736696 - android_entry.DAY_MS:
-                print(f"  SINCE: since_ms() is {since}, not a day before the newest")
+                print(f"  SINCE: a new process asks from {since}, not the dump's newest")
                 bad += 1
         finally:
             android_entry.import_messages = real_import
+            android_entry._read_to = 0
             watch_sms.DUMP = real_dump
     return bad
 

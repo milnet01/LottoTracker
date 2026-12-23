@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and earlier: the same exclusions as data_extraction_rules.xml. -->
+<!-- Android 11 and earlier: the exclusions data_extraction_rules.xml lists
+     twice for later versions. Change all three lists together. -->
 <full-backup-content>
     <exclude domain="root" path="." />
     <exclude domain="file" path="." />

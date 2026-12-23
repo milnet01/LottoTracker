@@ -7,10 +7,16 @@ plugins {
 val repo: File = rootDir.parentFile
 
 // versionName is VERSION's text; versionCode is major*10000 + minor*100 + patch,
-// so every release is higher than the one before (§4.8).
+// so every release is higher than the one before (§4.8) while minor and patch
+// stay below 100.
 val versionText: String = repo.resolve("VERSION").readText().trim()
-val versionNumber: Int = versionText.split(".").map { it.toInt() }
-    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+val versionCodeNumber: Int = versionText.split(".").map { it.toInt() }
+    .let { (major, minor, patch) ->
+        require(minor in 0..99 && patch in 0..99) {
+            "VERSION $versionText: a minor or patch of 100 or more would repeat a versionCode"
+        }
+        major * 10000 + minor * 100 + patch
+    }
 
 // The Python the phone runs: only what python-sources.txt lists (INV-124).
 val pythonSources: List<String> = rootDir.resolve("python-sources.txt").readLines()
@@ -33,7 +39,7 @@ android {
         applicationId = "za.co.antsprojectshub.lottotracker"
         minSdk = 24
         targetSdk = 36
-        versionCode = versionNumber
+        versionCode = versionCodeNumber
         versionName = versionText
         ndk {
             // Python 3.12 and newer is 64-bit only. x86_64 is for the emulator.
