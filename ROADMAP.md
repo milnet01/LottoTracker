@@ -1118,7 +1118,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: user-request-2026-11-28.
 
-- 🚧 [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
+- ✅ [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
   Review: Codebase
 
   - MainActivity.kt::onRequestPermissionsResult: any result with SMS
@@ -1142,12 +1142,14 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Built 2026-12-23; waits for the APK build to compile the Kotlin.
   Contract: docs/specs/LOTTO-0106-android-app.md INV-129, INV-130,
   INV-142.
+  Shipped 2026-12-23: the APK builds with these changes. The Kotlin has
+  no test and was not run on a phone.
   **Layman:** Several bugs in the paused phone app, to fix before it is ever released.
   Kind: fix.
   Source: review-code-2026-11-28.
   Priority: 3 — real faults, but in an app that is not released.
 
-- 🚧 [LOTTO-0152] **Tighten the APK build and its checks.**
+- ✅ [LOTTO-0152] **Tighten the APK build and its checks.**
   Review: Test
 
   - tools/verify_apk.py data check matches exact basenames, so a renamed
@@ -1163,6 +1165,9 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   import missing from the list fails the new check.
   Decided by the user 2026-12-05: fix these now; the release steps stay
   paused.
+  Shipped 2026-12-23: the APK built from the staged copy passes
+  tools/verify_apk.py. Contract: docs/specs/LOTTO-0106-android-app.md
+  INV-124, INV-125.
   **Layman:** The phone app's build and its safety checks have gaps that could let a private file into the app package.
   Kind: audit-fix.
   Source: review-tests-2026-11-28, review-code-2026-11-28.
