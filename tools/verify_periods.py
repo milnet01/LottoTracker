@@ -30,7 +30,7 @@ needs real data:
 
     periods_reconcile   lotto_sms_raw.txt AND the merged draw record
 
-The other three are synthetic and would pass on a bare runner - but a verifier
+The others are synthetic and would pass on a bare runner - but a verifier
 that silently skipped its one rot-prone case is the degraded-mode trap
 verify_privacy.py already carries and local-CI.sh's header warns about, so the
 file fails as a whole without its inputs rather than reporting a weaker pass.
@@ -104,7 +104,7 @@ def periods_reconcile():
 
     wins = check.check(all_tickets)
 
-    compared = 0
+    compared = held = 0
     for t in all_tickets:
         if not t.resolved:
             continue
@@ -112,7 +112,13 @@ def periods_reconcile():
         inc = {pf: i for pf, _c, i in TIER_PRICES[(t.game, era)]}
         for pf, _pool in t.pools:
             if history.scorable(t, pf):
-                compared += inc[pf] * len(t.boards) * t.ndraws
+                per_draw = inc[pf] * len(t.boards)
+                compared += per_draw * t.ndraws
+                # Counted here, not by history.covered(): the buckets and the
+                # residue sum to `compared` whatever that function returns.
+                start = t.start.strftime("%Y-%m-%d")
+                known = sum(d["date"] >= start for d in history.all_draws(t.game, pf))
+                held += per_draw * min(known, t.ndraws)
 
     got = serve.period_buckets(
         all_tickets, wins,
@@ -123,10 +129,10 @@ def periods_reconcile():
     months = sum(b["spend_cents"] for b in got["buckets"] if b["kind"] == "month")
     years = sum(b["spend_cents"] for b in got["buckets"] if b["kind"] == "year")
     res = got["no_result_cents"]
-    need(months + res == compared,
-         f"months {months} + residue {res} != compared spend {compared}")
-    need(years + res == compared,
-         f"years {years} + residue {res} != compared spend {compared}")
+    need(res == compared - held,
+         f"residue {res}, but the draws not held cost {compared - held}")
+    need(months == held, f"months {months} != {held}, the cost of the draws held")
+    need(years == held, f"years {years} != {held}, the cost of the draws held")
     need(got["buckets"], "the real dump produced no buckets at all")
 
     # The WIN side carries an assertion too, so `wins` above - which is what
@@ -145,6 +151,22 @@ def periods_reconcile():
          f"wins of resolved tickets total {won_all}c")
     return (f"{len(got['buckets'])} buckets, {compared}c reconciled, "
             f"{won_m}c won filed consistently")
+
+
+def undrawn_is_residue():
+    """INV-57 - a paid-for draw with no result is reported beside the buckets.
+
+    Synthetic, because the real dump holds such a draw only on some days.
+    """
+    t = ticket(start="2026-03-28", ndraws=10)
+    got = serve.period_buckets([t], [], draws("2026-03-29", "2026-03-31", "2026-04-02"),
+                               increments)
+    for kind in ("month", "year"):
+        spent = sum(b["spend_cents"] for b in buckets_of(got, kind).values())
+        need(spent == 1500, f"{kind} buckets hold {spent}c, expected 1500 (3 draws held)")
+    need(got["no_result_cents"] == 3500,
+         f"residue {got['no_result_cents']}, expected 3500 (7 draws not held)")
+    return "3 draws bucketed, 7 in the residue"
 
 
 def periods_by_draw_date():
@@ -172,7 +194,16 @@ def periods_by_draw_date():
          f"April won {m['2026-04']['won_cents']}, expected 2000")
     need(m["2026-03"]["won_cents"] == 0,
          f"March won {m['2026-03']['won_cents']}, expected 0 - the win was in April")
-    return "spend 1000/1000 across two months, win in the second"
+
+    # The same across a year end, for the year buckets.
+    t = ticket(start="2025-12-29", ndraws=3)
+    win = {"ref": SENTINEL, "date": "2026-01-03", "amount": 20.0}
+    y = buckets_of(serve.period_buckets(
+        [t], [win], draws("2025-12-31", "2026-01-03", "2026-01-07"), increments), "year")
+    figures = {k: (b["spend_cents"], b["won_cents"]) for k, b in y.items()}
+    need(figures == {"2025": (500, 0), "2026": (1000, 2000)},
+         f"(spent, won) per year across a year end: {figures}")
+    return "spend and win each filed under the draw's own month and year"
 
 
 def periods_over_checkable():
@@ -235,6 +266,12 @@ def empty_period_is_absent():
          "no spend - INV-60's win side")
     need(set(m_stray) == {"2026-01", "2026-03"},
          f"the stray win changed the key set: {sorted(m_stray)}")
+    # And for years: draws in 2024 and 2026, with a win dated in 2025.
+    stray = [{"ref": t.ref, "date": "2025-02-11", "amount": 25.0}]
+    y_stray = buckets_of(serve.period_buckets(
+        [t], stray, draws("2024-12-30", "2026-01-05"), increments), "year")
+    need(set(y_stray) == {"2024", "2026"},
+         f"no draw fell in 2025, yet the years are {sorted(y_stray)}")
 
     only_unresolved = ticket(ref=UNRESOLVED_REF, start="2026-06-01",
                              ndraws=1, resolved=False)
@@ -295,6 +332,7 @@ def current_period_marked():
 
 CASES = [
     ("periods_reconcile", "INV-57", periods_reconcile),
+    ("undrawn_is_residue", "INV-57", undrawn_is_residue),
     ("periods_by_draw_date", "INV-58", periods_by_draw_date),
     ("periods_over_checkable", "INV-59", periods_over_checkable),
     ("empty_period_is_absent", "INV-60", empty_period_is_absent),
@@ -303,13 +341,16 @@ CASES = [
 
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
 BREAKS = {
-    "fold_residue_into_bucket": "periods_reconcile",
+    "every_draw_counted": "periods_reconcile",
     "wins_dropped": "periods_reconcile",
+    "fold_residue_into_bucket": "undrawn_is_residue",
     "attribute_by_purchase": "periods_by_draw_date",
+    "year_by_purchase": "periods_by_draw_date",
     "period_spend_is_lifetime": "periods_over_checkable",
     "period_won_unfiltered": "periods_over_checkable",
     "zero_bucket_for_empty_period": "empty_period_is_absent",
     "conjure_bucket_from_win": "empty_period_is_absent",
+    "conjure_year_from_win": "empty_period_is_absent",
     "current_unlabelled": "current_period_marked",
     "current_reads_clock": "current_period_marked",
     "current_month_always": "current_period_marked",
@@ -362,7 +403,7 @@ def _apply_break(name):
         if ACTIVE_CASE != BREAKS[name]:
             return real(all_tickets, wins, entry_draws, incs)
 
-        if name == "conjure_bucket_from_win":
+        if name in ("conjure_bucket_from_win", "conjure_year_from_win"):
             # INV-60's WIN side. period_buckets() takes its key set from the
             # spend side and drops a win whose period carries none; this is
             # what keying the win side with setdefault would do instead, and
@@ -379,6 +420,8 @@ def _apply_break(name):
                 cents = round(w["amount"] * 100)
                 for kind, key in (("year", w["date"][:4]),
                                   ("month", w["date"][:7])):
+                    if kind == "month" and name == "conjure_year_from_win":
+                        continue
                     if (kind, key) not in have:
                         out["buckets"].append(
                             {"key": key, "kind": kind, "label": key,
@@ -386,13 +429,26 @@ def _apply_break(name):
                         have.add((kind, key))
             return out
 
-        if name == "attribute_by_purchase":
-            # Every draw filed under the ticket's purchase month.
+        if name == "every_draw_counted":
+            # The whole pool instead of the ndraws the ticket paid for.
+            def whole_pool(t, pf):
+                d = entry_draws(t, pf)
+                return None if d is None else [
+                    r["date"] for r in history.all_draws(t.game, pf)]
+            return real(all_tickets, wins, whole_pool, incs)
+
+        if name in ("attribute_by_purchase", "year_by_purchase"):
+            # Every draw filed under the ticket's purchase period.
             def by_purchase(t, pf):
                 d = entry_draws(t, pf)
                 return None if d is None else [
                     t.bought.strftime("%Y-%m-%d")] * len(d)
-            return real(all_tickets, wins, by_purchase, incs)
+            out = real(all_tickets, wins, by_purchase, incs)
+            if name == "year_by_purchase":  # the months stay right
+                out["buckets"] = [b for b in out["buckets"] if b["kind"] == "year"] + [
+                    b for b in real(all_tickets, wins, entry_draws, incs)["buckets"]
+                    if b["kind"] == "month"]
+            return out
 
         if name == "period_spend_is_lifetime":
             # Drop the resolved filter on the SPEND side.

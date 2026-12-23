@@ -193,7 +193,13 @@ def cents_not_floats():
     assert recs[0]["category"] == "agree", (
         f"cents-equal payout categorised {recs[0]['category']!r}, expected "
         f"'agree' - compared in rands rather than whole cents")
-    return "0.1+0.2 == 0.30 in cents"
+    # 4.35 * 100 is 434.99..., so cutting it to whole cents loses one.
+    assert int(4.35 * 100) == 434, "the rounding fixture no longer exercises the rule"
+    recs = check.reconcile(tk, [_win(SENTINEL, 435)], [_payout(SENTINEL, 435)])
+    assert (recs[0]["category"], recs[0]["computed_cents"]) == ("agree", 435), (
+        f"a R4.35 win paid in full reads {recs[0]['category']!r} at "
+        f"{recs[0]['computed_cents']}c")
+    return "0.1+0.2 == 0.30 in cents; R4.35 is 435"
 
 
 def disagreement_keeps_both():
@@ -270,6 +276,16 @@ def unscored_is_not_unexplained():
     return "all-scorable -> unexplained; mixed -> unscored"
 
 
+def no_ticket_is_its_own():
+    """INV-45: a payout whose ticket the dump does not hold is `no_ticket`."""
+    tk = [_ticket(SYNTH_B, start=_scorable_start())]
+    recs = check.reconcile(tk, [], [_payout(SENTINEL, 500), _payout(SYNTH_B, 300)])
+    got = {r["ref"]: (r["category"], r["paid_cents"], r["computed_cents"]) for r in recs}
+    want = {SENTINEL: ("no_ticket", 500, None), SYNTH_B: ("unexplained", 300, 0)}
+    assert got == want, f"category, paid and computed: {got}, want {want}"
+    return "a payment with no ticket is kept, and apart from an unexplained one"
+
+
 def categories_partition():
     """INV-45: every reference lands in exactly one category, none dropped."""
     tk = load()
@@ -308,8 +324,10 @@ def unpaid_carries_draw_date():
     # so a case run over real data alone passes without executing the rule.
     tk = [_ticket(SENTINEL, start=_scorable_start()),
           _ticket(SYNTH_D, start=_scorable_start())]
+    # The earliest is neither first nor last, so neither can stand in for it.
     wins = [_win(SENTINEL, 800, date="2026-07-09"),
-            _win(SENTINEL, 200, date="2026-07-02")]
+            _win(SENTINEL, 200, date="2026-07-02"),
+            _win(SENTINEL, 300, date="2026-07-16")]
     recs = check.reconcile(tk, wins, [_payout(SYNTH_D, 100)])
     unpaid = [r for r in recs if r["category"] == "unpaid"]
     assert len(unpaid) == 1, f"expected one unpaid record, got {len(unpaid)}"
@@ -570,6 +588,14 @@ def disagreements_are_named():
     recs = check.reconcile([t], [_win(SENTINEL, 500)], [_payout(SENTINEL, 481)])
     assert recs[0]["reason"] == "unnamed", f"reason {recs[0]['reason']}"
     assert (recs[0]["paid_cents"], recs[0]["computed_cents"]) == (481, 500), recs[0]
+    # Two whose reason hangs on the gap reconcile() works out, one each way.
+    both = [_win(SENTINEL, 500, date=a), _win(SENTINEL, 1234, date="2026-07-02")]
+    for name, wins, paid, want in (
+            ("one message twice", both[:1], [500, 500], ("low", "repeated_message")),
+            ("one draw unpaid", both, [500], ("high", "no_message_for_draw"))):
+        r = check.reconcile([t], wins, [_payout(SENTINEL, c) for c in paid])[0]
+        got = r["category"], r["reason"]
+        assert got == want, f"through reconcile(), {name}: {got}, want {want}"
     recs = check.reconcile([t], [_win(SENTINEL, 500)], [_payout(SENTINEL, 500)])
     assert recs[0]["reason"] is None, f"agree carries a reason: {recs[0]['reason']}"
     return f"{len(cases)} reasons and near misses; reconcile() moves no figure"
@@ -609,7 +635,7 @@ def daily_priced_from_its_page():
     feed = [{"matches": check.api_label("daily", 3, None), "winAmount": 2000}]
     real_pay, real_div = check.payouts, check.divisions
 
-    def gone(*_a):
+    def gone(*_a, **_k):
         raise OSError("the page is not there")
 
     def cut_off(*_a):
@@ -687,11 +713,18 @@ def daily_priced_from_its_page():
             urllib.request.urlopen = lambda *a, **k: Reply(row)
             assert backfill.payouts("daily", 0, "2026-07-01") == {"3": 19.4}
             assert len(os.listdir(tmp)) == 1, "a page with prizes was not cached"
+            # The next build, with the site down: only the kept page can answer.
+            backfill._pages.clear()
             urllib.request.urlopen = gone
-            assert backfill.payouts("daily", 0, "2026-07-01") == {"3": 19.4}
+            try:
+                kept = backfill.payouts("daily", 0, "2026-07-01")
+            except OSError as e:
+                raise AssertionError(f"the kept page was not read: {e}") from e
+            assert kept == {"3": 19.4}, f"the kept page reads {kept}"
         finally:
             backfill.CACHE, backfill.time.sleep = real_cache, real_sleep
             urllib.request.urlopen = real_open
+            backfill._pages.clear()  # or a later case prices a real win from it
     return "the page answers first, the feed is marked, an empty page is not kept"
 
 
@@ -862,6 +895,7 @@ CASES = [
     ("young_page_not_kept", "INV-90", young_page_not_kept),
     ("page_trouble_costs_one_try", "INV-90", page_trouble_costs_one_try),
     ("unscored_is_not_unexplained", "INV-44", unscored_is_not_unexplained),
+    ("no_ticket_is_its_own", "INV-45", no_ticket_is_its_own),
     ("categories_partition", "INV-45", categories_partition),
     ("unpaid_carries_draw_date", "INV-46", unpaid_carries_draw_date),
     ("no_payouts_is_not_agreement", "INV-47", no_payouts_is_not_agreement),
@@ -879,6 +913,7 @@ ACTIVE_CASE = None  # set by main(); a break fires only in its own case
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
 BREAKS = {
     "daily_from_feed": "daily_priced_from_its_page",
+    "kept_page_not_read": "daily_priced_from_its_page",
     "young_page_kept": "young_page_not_kept",
     "early_page_trusted": "young_page_not_kept",
     "full_disk_loses_the_prize": "page_trouble_costs_one_try",
@@ -887,10 +922,14 @@ BREAKS = {
     "payout_misread": "payout_amount_is_read",
     "payout_per_message": "multiple_payouts_sum",
     "compare_in_rands": "cents_not_floats",
+    "cents_cut_not_rounded": "cents_not_floats",
     "adopt_bank_figure": "disagreement_keeps_both",
     "merge_unscored": "unscored_is_not_unexplained",
-    "drop_no_ticket": "categories_partition",
+    "drop_no_ticket": "no_ticket_is_its_own",
+    "no_ticket_unexplained": "no_ticket_is_its_own",
+    "drop_a_reference": "categories_partition",
     "no_first_win": "unpaid_carries_draw_date",
+    "last_win_named": "unpaid_carries_draw_date",
     "census_without_payouts": "no_payouts_is_not_agreement",
     "short_paid_reads_paid": "payment_follows_record",
     "no_records_reads_paid": "payment_follows_record",
@@ -908,6 +947,7 @@ BREAKS = {
     "reason_moves_figure": "disagreements_are_named",
     "estimate_named_first": "disagreements_are_named",
     "estimate_any_size": "disagreements_are_named",
+    "gap_reversed": "disagreements_are_named",
     "unpaid_in_the_totals": "report_compares_paid_with_scored",
     "empty_page_two_is_loss": "empty_source_is_not_a_loss",
     "daily_missing_row_estimate": "empty_source_is_not_a_loss",
@@ -1048,7 +1088,15 @@ def _apply_break(name):
         results.settled = settled
         return
     if name == "daily_from_feed":
-        check.daily_page_price = lambda *a: None
+        real_daily = check.daily_page_price
+        check.daily_page_price = lambda *a: (
+            None if ACTIVE_CASE == BREAKS[name] else real_daily(*a))
+        return
+    if name == "kept_page_not_read":
+        import backfill
+        real_kept = backfill._kept_when_settled
+        backfill._kept_when_settled = lambda *a: (
+            ACTIVE_CASE != BREAKS[name] and real_kept(*a))
         return
     if name in ("one_name_for_eight", "any_plain_row_is_a_name", "strange_row_unsaid"):
         real_label, real_retired = check.paying_label, check.retired_divisions
@@ -1139,6 +1187,8 @@ def _apply_break(name):
             return [{"ref": w["ref"], "paid_cents": None,
                      "computed_cents": round(w["amount"] * 100),
                      "category": "unpaid", "first_win": w["date"]} for w in wins]
+        if name == "cents_cut_not_rounded":
+            wins = [dict(w, amount=int(w["amount"] * 100) / 100) for w in wins]
         recs = real(tk, wins, payouts)
         for r in recs:
             if name == "payout_per_message" and r["paid_cents"]:
@@ -1163,8 +1213,22 @@ def _apply_break(name):
                 r["computed_cents"] = r["paid_cents"]
             elif name == "no_first_win":
                 r["first_win"] = None
+            elif name == "last_win_named":
+                r["first_win"] = next((w["date"] for w in reversed(wins)
+                                       if w["ref"] == r["ref"]), None)
+            elif name == "no_ticket_unexplained" and r["category"] == "no_ticket":
+                r["category"] = "unexplained"
+            elif name == "gap_reversed" and r["reason"]:
+                r["reason"] = check.disagreement_reason(
+                    r["category"], r["computed_cents"] - r["paid_cents"],
+                    [t for t in tk if t.ref == r["ref"]],
+                    [w for w in wins if w["ref"] == r["ref"]],
+                    [p for p in payouts if p.ref == r["ref"]],
+                    max(str(p.received)[:10] for p in payouts))
         if name == "drop_no_ticket":
             recs = [r for r in recs if r["category"] != "no_ticket"]
+        elif name == "drop_a_reference":
+            recs = recs[1:]
         return recs
 
     check.reconcile = broken

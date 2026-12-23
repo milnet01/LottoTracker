@@ -1004,8 +1004,8 @@ in the project, not the next free number in this file.
   is asked once per page and build. A page already on disk that was saved that soon is asked
   for again too. Lotto and PowerBall stay on the feed. Added 2026-11-02
   (LOTTO-0084).
-  *Test:* `tools/verify_payouts.py::daily_priced_from_its_page`, with break
-  `daily_from_feed`; `young_page_not_kept`, with breaks `young_page_kept` and
+  *Test:* `tools/verify_payouts.py::daily_priced_from_its_page`, with breaks
+  `daily_from_feed` and `kept_page_not_read`; `young_page_not_kept`, with breaks `young_page_kept` and
   `early_page_trusted`; `page_trouble_costs_one_try`, with breaks
   `full_disk_loses_the_prize` and `failed_page_asked_again`; `empty_source_is_not_a_loss`, with break
   `daily_missing_row_estimate`; and `tools/verify_page.py::estimate_is_said`, with break

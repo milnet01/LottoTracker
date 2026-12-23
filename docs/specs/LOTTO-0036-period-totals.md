@@ -432,17 +432,21 @@ been checked.
 - **INV-57** — The month buckets plus `periods.no_result_cents` sum exactly to
   `spend.compared_cents`, and so do the year buckets. No cent is in two buckets
   of the same kind and none is lost.
-  *Test:* `tools/verify_periods.py::periods_reconcile`, and its
-  `--break fold_residue_into_bucket`. The same case holds each kind's
+  *Test:* `tools/verify_periods.py::periods_reconcile`, which counts the draws
+  held itself and holds the buckets and the residue each to their own cost,
+  with `--break every_draw_counted`. The same case holds each kind's
   `won_cents` against the case's own total of the resolved tickets' wins;
-  `--break wins_dropped` reddens it (LOTTO-0130).
+  `--break wins_dropped` reddens it (LOTTO-0130). `undrawn_is_residue` holds a
+  synthetic ticket with fewer draws held than bought, with
+  `--break fold_residue_into_bucket`.
   *Breaks when:* `periods.no_result_cents` is dropped, or folded into a bucket
   instead of reported beside them — against the live dump on 2026-08-27 the
   month buckets alone come to 1090350 against a compared total of 1106350,
   short by the 16000 the residue holds. Or the builder iterates
   `history.all_draws()` rather than `history.covered()`, counting every draw in
-  the pool instead of the `ndraws` the ticket paid for, which makes the buckets
-  exceed the total instead.
+  the pool instead of the `ndraws` the ticket paid for. The residue then falls
+  by what the buckets gain, so their sum still equals the total: only checking
+  each apart shows it.
   **Not** broken by deriving the share as `entry_cost_cents // ndraws` — §4.1
   shows that is an algebraic identity, so a clause naming it would be one no
   implementation could fail.
@@ -456,8 +460,9 @@ been checked.
 
 - **INV-58** — A cost and a win are attributed to the period of the draw, never
   of the purchase. An entry whose draws span two months contributes to both.
-  *Test:* `tools/verify_periods.py::periods_by_draw_date`, and its
-  `--break attribute_by_purchase`.
+  *Test:* `tools/verify_periods.py::periods_by_draw_date`, for months and then
+  for years with a ticket whose draws cross a year end, and its
+  `--break attribute_by_purchase` and `--break year_by_purchase`.
   *Breaks when:* the builder keys a bucket on `t.bought` or `t.start` rather
   than on `d["date"]` and `w["date"]`. The fixture is a single ticket bought in
   the last days of a month whose ten draws run into the next, so a
@@ -491,9 +496,9 @@ been checked.
 - **INV-60** — A bucket exists only where at least one draw of a scorable entry
   **of a resolved ticket** fell in it. No bucket's figures are unknown, so `R0.00` in
   a bucket always means *checked, won nothing*.
-  *Test:* `tools/verify_periods.py::empty_period_is_absent`, and its two
-  breaks, `--break zero_bucket_for_empty_period` and
-  `--break conjure_bucket_from_win`.
+  *Test:* `tools/verify_periods.py::empty_period_is_absent`, and its breaks
+  `--break zero_bucket_for_empty_period`, `--break conjure_bucket_from_win`
+  and, for a year alone, `--break conjure_year_from_win`.
   *Breaks when:* on the SPEND side, the builder enumerates every month between
   the first and last scored draw rather than only the months that carry one, so
   a gap month renders as R0.00 spent and R0.00 won — the cardinal rule breached
@@ -586,10 +591,11 @@ scripts from eight to nine. That is the ordinary shape for this project:
 
 | Case | Invariant | What it exercises |
 |---|---|---|
-| `periods_reconcile` | INV-57 | recomputes the expected buckets from `tickets.py::TIER_PRICES` and `history.covered()` — never by calling `serve.py`'s own `tier_increments()`, which is the code under test — and asserts month buckets + `no_result_cents`, and year buckets + `no_result_cents`, both equal to `spend.compared_cents`; and each kind's `won_cents` equal to the wins of resolved tickets, summed in the case |
-| `periods_by_draw_date` | INV-58 | a ticket bought in the last days of a month whose ten draws run into the next, **winning on a draw in the second month**; asserts two buckets, the spend split falling where the draw dates fall, and the win landing in the second bucket |
+| `periods_reconcile` | INV-57 | recomputes the expected buckets from `tickets.py::TIER_PRICES` and `history.covered()` — never by calling `serve.py`'s own `tier_increments()`, which is the code under test — and asserts the month buckets and the year buckets each equal to the cost of the draws held, and `no_result_cents` equal to the rest of `spend.compared_cents`; and each kind's `won_cents` equal to the wins of resolved tickets, summed in the case |
+| `undrawn_is_residue` | INV-57 | a synthetic ticket with fewer draws held than bought; asserts the bucket spend and the residue |
+| `periods_by_draw_date` | INV-58 | a ticket bought in the last days of a month whose ten draws run into the next, **winning on a draw in the second month**; asserts two buckets, the spend split falling where the draw dates fall, and the win landing in the second bucket; then the same for the two year buckets across a year end |
 | `periods_over_checkable` | INV-59 | asserts the bucket spend equals the recomputed scorable-and-resolved figure and is strictly less than the lifetime figure (so the fixture cannot be degenerate), **and** that a bucket's `won_cents` excludes the winnings of an unresolved ticket the fixture carries for that purpose |
-| `empty_period_is_absent` | INV-60 | a fixture whose scored draws skip a month; asserts no bucket for that month, that a month reachable only through an unresolved ticket produces no bucket either, and that a win dated in a month carrying no spend conjures no bucket. It asserts nothing about the row or the `<option>` and does not need to: `_periods_section()` builds both from `buckets` in one loop, so a period with no bucket has neither by construction. `current_month` is the one row not built from `buckets`, and INV-71 owns it |
+| `empty_period_is_absent` | INV-60 | a fixture whose scored draws skip a month; asserts no bucket for that month, that a month reachable only through an unresolved ticket produces no bucket either, and that a win dated in a month, or a year, carrying no spend conjures no bucket. It asserts nothing about the row or the `<option>` and does not need to: `_periods_section()` builds both from `buckets` in one loop, so a period with no bucket has neither by construction. `current_month` is the one row not built from `buckets`, and INV-71 owns it |
 | `current_period_marked` | INV-71 | `mark_current()` over INV-71's fixture, whose fixed `today` is not the newest period: the two current labels, every other label, key and figure unchanged, no `current_month`; then the fixture without its current-month bucket, asserting `current_month`, the labels, and an unchanged bucket count |
 
 **INV-71's page half is in `tools/verify_page.py`**, case
@@ -612,8 +618,7 @@ is part of this item.
 believed.** These are greenfield, so there is no pre-fix code to red-test
 against — the `--break` flag is what makes "observed failing" reproducible, and
 `docs/specs/LOTTO-0034-ticket-expiry-warning.md` records the same reasoning for
-`tools/verify_expiry.py`. In `tools/verify_periods.py`, ten breaks for five
-cases, INV-59 and INV-60 carrying two each and INV-71 four; `tools/verify_page.py` gains one,
+`tools/verify_expiry.py`. `tools/verify_periods.py --list` names each break and its case; `tools/verify_page.py` gains one,
 `unscored_month_shows_zero`.
 
 ## 8. Alternatives considered (and rejected)

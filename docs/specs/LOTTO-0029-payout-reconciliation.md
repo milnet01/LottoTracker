@@ -334,7 +334,9 @@ scoring its 1,238 entries — it is not observable.
 
 - **INV-42** — Money is compared in whole cents. *Test:*
   `tools/verify_payouts.py::cents_not_floats` → a computed win and a payment
-  equal in cents but unequal as float rands categorise as `agree`.
+  equal in cents but unequal as float rands categorise as `agree`, and so does
+  a win of R4.35, which cutting to whole cents would make 434c (break
+  `cents_cut_not_rounded`).
   *Breaks when:* the comparison is written against `win["amount"]`, which `amount()`
   returns as a float, so a sum of three prize divisions can miss its equal by
   one part in 10^13 and report a phantom disagreement.
@@ -376,6 +378,9 @@ scoring its 1,238 entries — it is not observable.
   `load_payouts()` and `check()` directly, never from `reconcile()`'s own
   output — and taken after the `"?"` sentinel of §6 is excluded from both
   sides; 1 + 0 + 61 + 15 + 2 + 4 + 142 = 225 today, in §4.3's decision order.
+  `no_ticket_is_its_own` → a **synthetic** payment with no ticket is
+  `no_ticket`, never `unexplained` (breaks `no_ticket_unexplained` and
+  `drop_no_ticket`).
   *Breaks when:* the conditions are evaluated as an unordered set, so the one
   no-ticket reference matches `unexplained` too and is counted twice; or the
   `no_ticket` case is filtered out at the join, which is the likely one, since
@@ -389,7 +394,8 @@ scoring its 1,238 entries — it is not observable.
 - **INV-46** — An `unpaid` record carries `first_win`, the date of its earliest
   winning line, and its count is never asserted to be zero. *Test:*
   `tools/verify_payouts.py::unpaid_carries_draw_date` → against a **synthetic**
-  computed win with no payout, the record's `first_win` is set; the real count
+  reference with three wins and no payout, `first_win` is the earliest, which is
+  neither first nor last in the list (break `last_win_named`); the real count
   is printed, not asserted. The fixture must be synthetic: the category is
   empty today, so a case run over real data alone would pass without executing
   the rule. *Breaks when:* the record
@@ -411,7 +417,7 @@ scoring its 1,238 entries — it is not observable.
   reference the app computed a win for satisfies `unpaid`'s condition, so a
   report that keeps the table announces 78 prizes the bank never paid — the category §4.3
   calls the dangerous direction, filled entirely with fiction.
-- **INV-80** — Every `low` and `high` record carries a `reason` from `check.py::REASON_NOTE`, read from the data by `disagreement_reason()`, and every other category carries `None`. A record that fits no reason reads `unnamed`, and `reconcile_report()` prints each reason's count. The reasons the figures can show exactly are asked first. `feed_price` is asked last, and only where the gap is smaller than the reference's estimated prizes together, because an estimate elsewhere on the ticket does not explain a missing payment. That bound is a judgement: past it the reference reads `unnamed`, which is the safe side. A reason moves no figure and no category (INV-43). Added 2026-10-30 (LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-80  disagreements_are_named  PASS  14 reasons and near misses; reconcile() moves no figure`. Breaks `reason_never_unnamed`, `reason_moves_figure`, `estimate_named_first` and `estimate_any_size` each redden that case alone. *Breaks when:* a classifier names everything, which empties the pile by hiding what is in it; or naming a reason adopts the bank's figure..
+- **INV-80** — Every `low` and `high` record carries a `reason` from `check.py::REASON_NOTE`, read from the data by `disagreement_reason()`, and every other category carries `None`. A record that fits no reason reads `unnamed`, and `reconcile_report()` prints each reason's count. The reasons the figures can show exactly are asked first. `feed_price` is asked last, and only where the gap is smaller than the reference's estimated prizes together, because an estimate elsewhere on the ticket does not explain a missing payment. That bound is a judgement: past it the reference reads `unnamed`, which is the safe side. A reason moves no figure and no category (INV-43). Added 2026-10-30 (LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-80  disagreements_are_named  PASS  14 reasons and near misses; reconcile() moves no figure`. Breaks `reason_never_unnamed`, `reason_moves_figure`, `estimate_named_first`, `estimate_any_size` and `gap_reversed` each redden that case alone. *Breaks when:* a classifier names everything, which empties the pile by hiding what is in it; or naming a reason adopts the bank's figure..
 
 ## 6. Failure modes
 
@@ -459,7 +465,7 @@ messages arrive, following `tools/verify_pools.py`'s stated convention. The
 asserted terms are named rather than left to "the zero-terms", because a count
 that happens to be zero today is not thereby a contract. What is asserted:
 **0** purchase debits accepted as payouts, **0** references dropped by the
-partition, and the **synthetic** fixtures of INV-43, INV-44 and INV-46.
+partition, and the **synthetic** fixtures of INV-43 to INV-46.
 
 **Every real-dump category count is printed and none is asserted** — not
 `unpaid`, and not `unexplained` or `unscored` either. §8 rejects
@@ -503,6 +509,7 @@ be putting real content where that check cannot see it.
 | `cents_not_floats` | INV-42 |
 | `disagreement_keeps_both` | INV-43 |
 | `unscored_is_not_unexplained` | INV-44 |
+| `no_ticket_is_its_own` | INV-45 |
 | `categories_partition` | INV-45 |
 | `unpaid_carries_draw_date` | INV-46 |
 | `no_payouts_is_not_agreement` | INV-47 |
