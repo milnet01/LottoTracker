@@ -4548,6 +4548,40 @@ def stdlib_errors_carry_headers():
         srv.shutdown()
 
 
+def settings_read_when_served():
+    """INV-145 — the switches show what is stored when the page is served, not
+    what was stored when the model was built."""
+    temp_home()
+    built_with = fixture_model()["settings"]
+    if broken("settings_frozen_at_build"):
+        serve._settings_snapshot = lambda: built_with
+    srv, state, port, _t = serve_on(lambda: fixture_model())
+    host = f"127.0.0.1:{port}"
+
+    def switches():
+        html = req(port, "GET", "/", host=host)[2].decode()
+        found = {}
+        for name in ("autostart", "open_on_start"):
+            tag = re.search(rf'<input[^>]*id="{name}"[^>]*>', html)
+            if tag is None:
+                raise Fail(f"the page has no {name} switch")
+            found[name] = " checked" in tag.group(0)
+        return found
+
+    try:
+        state.finish(fixture_model())
+        for want in (True, False):
+            st, _h, _b = req(port, "POST", "/settings", host=host,
+                             headers={"X-Lotto-Token": "tok"},
+                             body={"autostart": want, "open_on_start": want})
+            need(st == 200, f"POST /settings: got {st}")
+            got = switches()
+            need(got == {"autostart": want, "open_on_start": want},
+                 f"both settings are stored as {want}, and the page shows {got}")
+    finally:
+        srv.shutdown()
+
+
 def request_framing_strict():
     """LOTTO-0014 §4.1 — a Content-Length that is not plain digits is 400, and
     a body sent with Transfer-Encoding is refused or the connection closed,
@@ -4904,6 +4938,7 @@ CASES = [
     ("fetch_older_reports_outcome", "INV-112", fetch_older_reports_outcome),
     ("deadline_judged_when_served", "INV-135", deadline_judged_when_served),
     ("stdlib_errors_carry_headers", "INV-12", stdlib_errors_carry_headers),
+    ("settings_read_when_served", "INV-145", settings_read_when_served),
     ("request_framing_strict", "0124", request_framing_strict),
     ("page_values_escaped", "0124", page_values_escaped),
     ("missing_dates_in_words", "0125", missing_dates_in_words),
@@ -5038,6 +5073,7 @@ BREAKS = {
     "deadline_frozen_at_build": "deadline_judged_when_served",
     "faint_text_on_panel": "theme_is_dark_and_readable",
     "stdlib_error_bare": "stdlib_errors_carry_headers",
+    "settings_frozen_at_build": "settings_read_when_served",
     "lenient_content_length": "request_framing_strict",
     "transfer_encoding_ignored": "request_framing_strict",
     "font_unchecked": "page_values_escaped",

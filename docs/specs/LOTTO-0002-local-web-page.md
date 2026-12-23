@@ -28,6 +28,7 @@ INV-87, INV-89, INV-96, INV-115, §11, §13. Shipped in 1.0.0.
 **Amended 2026-12-04** for LOTTO-0122, LOTTO-0123 and LOTTO-0125: §4.1, INV-62,
 INV-135, §6, §7, §11.
 **Amended 2026-12-23** for LOTTO-0136: §4.1, INV-87, INV-96, INV-143, §7, §11.
+**Amended 2026-12-23** for LOTTO-0162: §4.1, §4.7, INV-145, §7, §11.
 **Amended 2026-12-07** for LOTTO-0147: §4.7, §10.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
@@ -295,10 +296,12 @@ signature that cannot carry it would force that caller to widen the contract.
 renderer is pure (below) and there is no `GET /settings` route — LOTTO-0014
 §4.1's surface is a fixed set of routes and that is deliberate — so without this key the
 panel has no way to know which way either switch is currently set, and would
-render both in an arbitrary state on every load. The builder reads them from
+render both in an arbitrary state on every load. They are read from
 the two places §4.7 names: `autostart` is the *presence* of the `.desktop`
-file, `open_on_start` is the key in `settings.json`. `POST /settings` returns
-the same shape, which is what the switches snap back to.
+file, `open_on_start` is the key in `settings.json`. `do_GET` reads them again
+over the builder's copy at every load, since a switch can move after the build
+(INV-145). `POST /settings` returns the same shape, which is what the switches
+snap back to.
 
 **One state, three words, and they are deliberately not merged.**
 **Unscorable** is the model's word and matches the code — `history.scorable()`
@@ -974,7 +977,8 @@ owned by LOTTO-0106 §4.4.
 | Open the page when the tray starts | `open_on_start` in `~/.config/lotto-tracker/settings.json` |
 
 The autostart setting has no separate record — the file *is* the state, so the
-switch cannot drift from what the desktop actually does. Both paths honour
+switch cannot drift from whether an entry exists; which program it starts is
+kept current by LOTTO-0015 §4.4. Both paths honour
 `$XDG_CONFIG_HOME` and fall back to `~/.config`.
 
 **Turning autostart off deletes the file**, and a file that was already gone is
@@ -1008,7 +1012,8 @@ In a source checkout `serve.autostart_exec()` is
 `"<sys.executable>" "<dirname(abspath(serve.__file__))>/tray.py"`; in the
 AppImage it is `"<$APPIMAGE>"`, the file's own path (LOTTO-0015 §4.4, INV-108).
 Both fields are quoted, because a repository directory containing a space would
-otherwise split into two arguments and the entry would silently do nothing. The
+otherwise split into two arguments and the entry would silently do nothing;
+LOTTO-0015 §4.4 owns the escaping of a path's special characters. The
 interpreter is `sys.executable`, not the string `python3`: the autostart
 session's `PATH` is not the one the server was installed under, and this is
 precisely the launch path where that bites. (LOTTO-0013 §4.2 applies the same
@@ -1019,8 +1024,8 @@ LOTTO-0014's INV-14 assert them.
 `open_on_start` defaults to **false** (LOTTO-0095: the tray autostarts at
 login, and the user did not want a tab opened at every boot; it defaulted to
 true until 2026-11-06), and it has **three** readers: `tray.py`
-at startup (LOTTO-0013 §4.3 owns what the tray *does* with it), the model
-builder on every build (§4.1's `settings` key), and `POST /settings` when it
+at startup (LOTTO-0013 §4.3 owns what the tray *does* with it), the page
+at every build and load (§4.1's `settings` key), and `POST /settings` when it
 re-reads after writing.
 **The same fallback binds all three: a missing, unreadable or malformed
 `settings.json` yields the default rather than raising.** Stating it once, here,
@@ -1579,6 +1584,13 @@ them unqualified.
   Break `deadline_frozen_at_build`.
   *Breaks when:* `serve.current_wins()` is dropped from `do_GET` or `_accept`.
 
+- **INV-145** — The page's switches show the settings as stored when the page is
+  served, never as they were when the model was built.
+  *Test:* `tools/verify_page.py`, case `settings_read_when_served`: both switches
+  moved on and off through `POST /settings`, with no rebuild between. Break
+  `settings_frozen_at_build`.
+  *Breaks when:* `do_GET` renders the model's own `settings`.
+
 - **INV-137** — The last good model survives a restart, and is never shown as
   new: the page names the date it was checked and says a newer check is
   running, or that the last one failed.
@@ -1746,6 +1758,7 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `failed_refresh_keeps_model` | INV-18 |
 | `first_failure_offers_refresh` | §6, a failed first build |
 | `last_model_survives_restart` | INV-137 |
+| `settings_read_when_served` | INV-145 |
 | `only_settled_tables_kept` | INV-138 |
 | `failure_said_in_words` | INV-139 |
 | `status_poll_survives_a_hang` | INV-140 |
@@ -1925,6 +1938,7 @@ LOTTO-0014 §8.)
 | INV-17 refresh re-fetches | `tools/verify_page.py::refresh_refetches` |
 | INV-18 failed refresh keeps the model | `tools/verify_page.py::failed_refresh_keeps_model` — red-tested by `--break clear_model_on_failure` and `--break stale_says_nothing_checked` |
 | INV-135 deadlines judged on the day served | `tools/verify_page.py::deadline_judged_when_served` — red-tested by `--break deadline_frozen_at_build` |
+| INV-145 the switches show the stored settings | `tools/verify_page.py::settings_read_when_served` — red-tested by `--break settings_frozen_at_build` |
 | INV-137 the last good model survives a restart, dated | `tools/verify_page.py::last_model_survives_restart` — red-tested by three breaks |
 | INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept` and `--break empty_table_kept` |
 | INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error` and `--break battery_saver_unnamed`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
@@ -2088,6 +2102,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0162-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0162: INV-145 added, so the switches are read at each load; §4.7 hands the autostart entry's program and its escaping to LOTTO-0015 §4.4. |
 | 0007-z-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0007 (z): INV-86's column floor and card width move from `90rem` to `99rem`, measured, because the Accept and Undo buttons were cut off; §4.5's empty *Not yet paid* names the banner only when one is drawn (case `empty_wins_name_a_real_banner`). |
 | 0156-impl | 2026-12-22 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0156: the last good model and settled draws' prize tables are kept on disk (INV-137, INV-138), a failure is said in words (INV-139), and the poll survives a hung request (INV-140). INV-17 and INV-18 say how they meet the kept files. |
 | 0136-impl | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0136: the styles and typeface move from the page to `/style.css`, which the browser may keep, as the user decided on 2026-12-05. INV-143 added; INV-87 and INV-96 no longer rest on the page needing no route. |

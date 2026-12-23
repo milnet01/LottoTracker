@@ -205,11 +205,24 @@ def autostart_exec() -> str:
     # FROZEN and $APPIMAGE set: '"<$APPIMAGE>"'
     # FROZEN, no $APPIMAGE:     '"<sys.executable>"'   (an unpacked build)
     # source:                   '"<sys.executable>" "<HERE>/tray.py"'  (today's bytes)
+
+def refresh_autostart() -> None:
+    # A frozen start: rewrite an existing entry's Exec line where it differs.
 ```
 
 `$APPIMAGE` is the path of the `.AppImage` file, set by the AppImage runtime.
 The source form is byte-identical to today's, so LOTTO-0014 INV-14 and
 `tools/verify_page.py`'s autostart assertions keep passing unchanged.
+
+Each path is escaped as the Desktop Entry specification asks of a quoted
+argument: `"`, a backtick, `$` and `\` take a backslash, the value's own
+backslashes then double, and `%` is written `%%`. An ordinary path is unchanged.
+
+The file's name carries its version, so a new version has a new path. `serve.main()`
+calls `refresh_autostart()` once the port is bound: in a frozen run with an entry
+present, it writes the running file's path into the `Exec` line and leaves every
+other line alone. It leaves an entry that names `tray.py`, which a source checkout
+wrote, and never creates one.
 
 ### 4.5 What the page says when data is missing
 
@@ -327,9 +340,15 @@ project's modules, because every path is fixed at import.
   (`--break cwd_is_code`).
 
 - **INV-108** — The autostart entry's `Exec` line names `$APPIMAGE` in a frozen
-  run that has it, and is today's bytes in a source run.
-  *Test:* `tools/verify_paths.py`, case `autostart_exec`, for the frozen forms;
-  `tools/verify_page.py`'s existing autostart assertions for the source form.
+  run that has it, and is today's bytes in a source run. A path a desktop would
+  read as anything but itself is escaped, and a frozen start re-points an entry
+  another AppImage left (§4.4).
+  *Test:* `tools/verify_paths.py`, cases `autostart_exec`, for the frozen forms
+  and a path holding every reserved character (`--break autostart_path_raw`), and
+  `autostart_follows`, which runs `serve.main()` over an older entry
+  (`--break autostart_version_kept`) and a source checkout's
+  (`--break autostart_takes_source`); `tools/verify_page.py`'s existing autostart
+  assertions for the source form. **Nothing** logs in to a desktop.
   *Breaks when:* the frozen form writes `sys.executable` while `$APPIMAGE` is
   set (`--break autostart_names_mount`); the entry then points into a mount that
   is gone at next login.
@@ -425,7 +444,7 @@ project's modules, because every path is fixed at import.
 
 - `tools/verify_paths.py` — new, both lanes, needs no personal data. Cases
   `data_paths`, `resources_from_bundle`, `child_commands`, `autostart_exec`,
-  `host_env` (INV-105, INV-106, INV-107, INV-108, INV-109). Each case runs in a fresh interpreter, for
+  `autostart_follows`, `host_env` (INV-105, INV-106, INV-107, INV-108, INV-109). Each case runs in a fresh interpreter, for
   the reason §5 opens with. Carries `--break` and `--list` like
   `verify_page.py`.
 - `tools/verify_page.py` — three new cases: `no_dump_names_folder`,
@@ -487,7 +506,7 @@ The new verifiers are added to `.claude/rules/verifiers.md`, and
 | INV-105 | `tools/verify_paths.py::data_paths` |
 | INV-106 | `tools/verify_paths.py::resources_from_bundle` |
 | INV-107 | `tools/verify_paths.py::child_commands` |
-| INV-108 | `tools/verify_paths.py::autostart_exec` (frozen); `tools/verify_page.py` autostart assertions (source) |
+| INV-108 | `tools/verify_paths.py::autostart_exec` (frozen) and `::autostart_follows` (after an update); `tools/verify_page.py` autostart assertions (source) |
 | INV-109 | Partial: `tools/verify_paths.py::host_env` checks the environment handed over; **nothing** checks that a browser started with the bundle's path would fail |
 | INV-110 | `tools/verify_page.py::no_dump_names_folder` |
 | `lottotracker.py` imports each module inside its branch | **nothing** — INV-19's check imports `serve` and `supervise`, never the dispatcher |

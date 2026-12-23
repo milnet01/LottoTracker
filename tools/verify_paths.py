@@ -162,11 +162,74 @@ def autostart_exec():
     import serve
     if BREAK == "autostart_names_mount":
         serve.autostart_exec = lambda: f'"{sys.executable}"'
+    if BREAK == "autostart_path_raw":
+        serve._exec_arg = lambda path: f'"{path}"'
     serve.write_settings({"autostart": True})
     with open(serve.autostart_path(), encoding="utf-8") as fh:
         lines = [ln for ln in fh.read().splitlines() if ln.startswith("Exec=")]
-    want = f'Exec="{os.environ.get("APPIMAGE") or sys.executable}"'
-    need(lines == [want], f"the autostart entry has {lines}, want [{want!r}]")
+    want = os.environ.get("APPIMAGE") or sys.executable
+    need([exec_path(ln[len("Exec="):]) for ln in lines] == [want],
+         f"the autostart entry has {lines}, which does not name {want!r}")
+
+
+def exec_path(value):
+    """The one program a desktop reads from an Exec value, by the Desktop Entry
+    rules: the string's own escapes, then the quoted argument's, then %%."""
+    text = value.replace("\\\\", "\\")
+    need(len(text) > 1 and text[0] == text[-1] == '"', f"Exec is not quoted: {value}")
+    out, i, inner = "", 0, text[1:-1]
+    while i < len(inner):
+        ch = inner[i]
+        if ch == "\\" or ch == "%":
+            i += 1
+            after = inner[i:i + 1]
+            need(after and (after in '"`$\\' if ch == "\\" else after == "%"),
+                 f"a bare {ch} in Exec: {value}")
+            ch = after
+        else:
+            need(ch not in '"`$', f"an unescaped {ch} in Exec: {value}")
+        out += ch
+        i += 1
+    return out
+
+
+def autostart_follows():
+    import serve
+    if BREAK == "autostart_version_kept":
+        serve.refresh_autostart = lambda: None
+    if BREAK == "autostart_takes_source":
+        serve.SOURCE_ENTRY = "no such name"
+
+    class Server:
+        def serve_forever(self):
+            raise KeyboardInterrupt
+
+        def server_close(self):
+            pass
+
+    os.environ["LOTTO_NO_BUILD"] = "1"
+    serve.make_server = lambda *a, **k: (Server(), None)
+    entry = serve.autostart_path()
+
+    def after_start(text):
+        with open(entry, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        serve.main()
+        with open(entry, encoding="utf-8") as fh:
+            return fh.read()
+
+    serve.main()
+    need(not os.path.exists(entry), "starting the app turned start-at-login on")
+    serve.write_settings({"autostart": True})
+    with open(entry, encoding="utf-8") as fh:
+        fresh = fh.read() + "Hidden=true\n"
+    now = 'Exec="' + os.environ["APPIMAGE"] + '"'
+    need(now in fresh, f"the entry does not hold {now}")
+    old = fresh.replace(now, 'Exec="/opt/fixture/LottoTracker-older-x86_64.AppImage"')
+    need(after_start(old) == fresh,
+         "after an update the entry still names the old file, or lost another line")
+    source = fresh.replace(now, 'Exec="/usr/bin/python3" "/src/tray.py"')
+    need(after_start(source) == source, "the entry of a source checkout was taken over")
 
 
 def host_env():
@@ -436,6 +499,16 @@ def autostart_exec():
     run("autostart_exec", "frozen", want,
         dict(extra, APPIMAGE="/opt/fixture/LottoTracker-fixture-x86_64.AppImage"))
     run("autostart_exec", "frozen", want, extra)  # unpacked: sys.executable
+    # Every character the Desktop Entry rules reserve inside a quoted argument.
+    run("autostart_exec", "frozen", want,
+        dict(extra, APPIMAGE='/opt/50% of $HOME `x` "q" back\\slash/Lotto.AppImage'))
+
+
+def autostart_follows():
+    """INV-108 — a frozen start re-points an entry left by another AppImage."""
+    extra, want = frozen_xdg()
+    run("autostart_follows", "frozen", want,
+        dict(extra, APPIMAGE="/opt/fixture/LottoTracker-fixture-x86_64.AppImage"))
 
 
 def host_env():
@@ -459,6 +532,7 @@ CASES = [
     ("resources_from_bundle", "INV-106", resources_from_bundle),
     ("child_commands", "INV-107", child_commands),
     ("autostart_exec", "INV-108", autostart_exec),
+    ("autostart_follows", "INV-108", autostart_follows),
     ("host_env", "INV-109", host_env),
     ("android_form", "INV-128", android_form),
     ("phone_sources", "INV-124", phone_sources),
@@ -473,6 +547,9 @@ BREAKS = {
     "frozen_spawns_script": "child_commands",
     "cwd_is_code": "child_commands",
     "autostart_names_mount": "autostart_exec",
+    "autostart_path_raw": "autostart_exec",
+    "autostart_version_kept": "autostart_follows",
+    "autostart_takes_source": "autostart_follows",
     "browser_bundle_env": "host_env",
     "bundle_paths_kept": "host_env",
     "android_data_is_code": "android_form",

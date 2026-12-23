@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -124,6 +125,21 @@ X-GNOME-Autostart-enabled=true
 """
 
 
+# What a source checkout's autostart entry names, and an AppImage's never does.
+SOURCE_ENTRY = "/tray.py"
+
+
+def _exec_arg(path: str) -> str:
+    """`path` as one quoted argument of a .desktop Exec value.
+
+    Two rules apply, the inner one first: inside the quotes " ` $ and \\ each
+    take a backslash, then the value is a string, whose own backslashes double.
+    % starts a field code, so a real one doubles too.
+    """
+    quoted = re.sub(r'(["`$\\])', r"\\\1", path)
+    return '"' + quoted.replace("\\", "\\\\").replace("%", "%%") + '"'
+
+
 def autostart_exec() -> str:
     """The autostart entry's Exec value (LOTTO-0015 §4.4, INV-108).
 
@@ -132,8 +148,36 @@ def autostart_exec() -> str:
     names its program. A source checkout writes the bytes it always has.
     """
     if paths.FROZEN:
-        return f'"{os.environ.get("APPIMAGE") or sys.executable}"'
-    return f'"{sys.executable}" "{HERE}/tray.py"'
+        return _exec_arg(os.environ.get("APPIMAGE") or sys.executable)
+    return f"{_exec_arg(sys.executable)} {_exec_arg(HERE + SOURCE_ENTRY)}"
+
+
+def refresh_autostart() -> None:
+    """Point an existing autostart entry at the AppImage now running (INV-108).
+
+    The file's name carries its version, so after an update the entry names the
+    old one while the switch still reads on. Only the Exec line changes: a
+    desktop keeps its own keys in this file. A source checkout's entry is left
+    alone, so trying an AppImage does not take over what starts at login. Never
+    raises: the page matters more than the entry.
+    """
+    if not paths.FROZEN:
+        return
+    with _settings_lock:
+        try:
+            with open(autostart_path(), encoding="utf-8") as fh:
+                before = fh.read()
+            after = "".join(
+                f"Exec={autostart_exec()}\n"
+                if line.startswith("Exec=") and SOURCE_ENTRY not in line else line
+                for line in before.splitlines(keepends=True))
+            if after != before:
+                paths.write_atomic(autostart_path(), after)
+        except FileNotFoundError:
+            pass  # start-at-login is off
+        except (OSError, ValueError) as exc:
+            print(f"could not update the autostart entry: {type(exc).__name__}",
+                  file=sys.stderr)
 
 
 def _settings_snapshot() -> dict[str, Any]:
@@ -863,8 +907,7 @@ def keep_model(path: str, model: Record, built: str) -> None:
             if os.path.exists(path):
                 os.remove(path)
             return
-        # Not the settings: a switch moved after the build would show its old
-        # state. do_GET reads them fresh when the model has none.
+        # Not the settings: do_GET reads them fresh, so a kept copy is waste.
         kept = {k: v for k, v in model.items() if k != "settings"}
         paths.write_atomic(path, json.dumps(
             {"version": KEPT_VERSION, "built": built, "model": kept}))
@@ -1304,18 +1347,14 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                         # The phone's refresh choices and labels, so page.py
                         # imports nothing of supervise's.
                         "wifi_choices": list(WIFI_REFRESH.items()),
+                        # Over the model's own: a switch moved since the build
+                        # would show its old state (INV-145). Every state with no
+                        # model needs them too.
+                        "settings": _settings_snapshot(),
                     }
                 )
                 if model is None and not error and not building:
                     view["no_build"] = True
-                # `view = dict(model or {})` carries no settings when there is no
-                # model, which is every empty-page state except no_dump (which
-                # builds its own). Without this both switches render UNCHECKED
-                # whatever is actually stored - a page reporting a state that is
-                # not the state, on the one page whose entire job is not doing
-                # that. Read only when absent; a built model already carries it.
-                if "settings" not in view:
-                    view["settings"] = _settings_snapshot()
                 # LOTTO-0104 §4.4: a copy of each win, flagged from the store.
                 # INV-135: deadlines judged now, before the store flags them.
                 view["wins"], view["accepted_unreadable"] = accepted_view(
@@ -1463,6 +1502,7 @@ def main() -> None:
         server, state = make_server(build_model, token, port)
     except OSError as exc:
         raise SystemExit(f"cannot bind 127.0.0.1:{port} — {exc}")
+    refresh_autostart()
     # Bind before the first build, not after: the server answers immediately
     # with a "building" page rather than leaving the browser to time out.
     if not no_build:
