@@ -379,7 +379,7 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
 
 - **INV-124** — The APK holds no data file: no member named
   `lotto_sms_raw.txt`, `archive_results.json`, `accepted.json`,
-  `sms_threads.json`, `expiry_warned.json`, `last_model.json` or
+  `sms_threads.json`, `sms_caught_up.json`, `expiry_warned.json`, `last_model.json` or
   `settings.json`, and none under `archive_cache/`; none, whatever its name,
   with the content of this machine's own data files or holding a ticket
   reference; and nothing in the app's Python archive that

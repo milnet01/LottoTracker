@@ -36,8 +36,8 @@ PACKAGE = "za.co.antsprojectshub.lottotracker"
 
 # Every file that holds the user's data (INV-124), and the cache folder.
 DATA_FILES = {"lotto_sms_raw.txt", "archive_results.json", "accepted.json",
-              "sms_threads.json", "expiry_warned.json", "settings.json",
-              "last_model.json"}
+              "sms_threads.json", "sms_caught_up.json",
+              "expiry_warned.json", "settings.json", "last_model.json"}
 DATA_FOLDER = "archive_cache/"
 # Below this many bytes a file is matched by name only: a near-empty JSON file
 # can equal an innocent one.

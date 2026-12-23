@@ -15,6 +15,7 @@ statement used to make for free:
   INV-39  a KDE Connect restart is noticed rather than survived by half
   INV-133 only the chosen device writes; a signal-path write error is caught
   INV-134 history is asked a few threads per tick, replies written per tick
+  INV-160 a catch-up cut short is finished by the next one
   INV-129 the Android app imports through the same writer path (LOTTO-0106)
 
 INV-32 is checked against SQLite rather than against a second transcription of
@@ -578,14 +579,15 @@ def deliver(receivers, signal, *args, path=None):
 
 
 def _run_with_fakes(connect, drive, once=False, folder=None, now=None,
-                    timeouts=None):
+                    timeouts=None, quits=None):
     """Run the real watch_sms.run() against stand-in dbus, GLib and clock.
 
     Needs no phone, no KDE Connect and no dbus-python. `drive(tick, now,
     receivers)` plays the main loop: it advances `now[0]`, calls `tick()` and
     stops when it returns False, and can emit signals through `receivers`
     (signal name -> [(handler, keyword arguments)]). `timeouts`, if given,
-    gets one entry per timer run() starts, so a case can count them.
+    gets one entry per timer run() starts, and `quits` one per loop.quit(),
+    so a case can count them.
     """
     import contextlib
     import io
@@ -602,7 +604,8 @@ def _run_with_fakes(connect, drive, once=False, folder=None, now=None,
             drive(lambda: ticks[0](), now, receivers)
 
         def quit(self):
-            pass
+            if quits is not None:
+                quits.append(True)
 
     def add_signal_receiver(fn, **kw):
         receivers.setdefault(kw.get("signal_name"), []).append((fn, kw))
@@ -868,6 +871,208 @@ def history_requests_are_paced():
     last = max((i for i, n in enumerate(per_tick) if n), default=-1)
     if not ended or ended[0] - last < watch_sms.QUIET / 2:
         print("  PACED: --once ended before the last request's quiet window")
+        bad += 1
+    return bad
+
+
+def interrupted_catch_up_is_finished():
+    """LOTTO-0170, INV-160: history a cut-short catch-up still owed is asked for.
+
+    The snapshot appends every thread's newest message before the history
+    underneath is asked for, so the dump's newest record cannot say how far
+    the catch-up got. Interrupted by KDE Connect going away, and again by the
+    process ending, the next one must ask for every thread; once complete, no
+    thread is asked again. LOTTO_BREAK=mark_is_dump_newest forgets the mark.
+    """
+    count = 8
+    threads = [conv_msg(BODIES[2], 1700000000000 + t, t) for t in range(count)]
+    every = list(range(count))
+    saved = (watch_sms.read_caught_up, watch_sms.write_caught_up)
+    if os.environ.get("LOTTO_BREAK") == "mark_is_dump_newest":
+        watch_sms.read_caught_up = lambda path=None: None
+        watch_sms.write_caught_up = lambda date_ms, path=None: None
+
+    def round_of(folder, drive):
+        phone = FakePhone(threads=threads)
+        got = _run_with_fakes(lambda: phone, drive, folder=folder)
+        return got, phone.requests
+
+    def ticks(tick, clock, n):
+        for _ in range(n):
+            clock[0] += 2
+            if tick() is False:
+                return
+
+    def part_way(tick, clock, _receivers, phone_box):
+        # Up to the first few requests, and no further.
+        for _ in range(200):
+            if not phone_box[0].requests:
+                ticks(tick, clock, 1)
+
+    bad = 0
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            # KDE Connect goes away part-way; the retry asks for every thread.
+            box = [FakePhone(threads=threads)]
+
+            def gone(tick, clock, receivers):
+                part_way(tick, clock, receivers, box)
+                deliver(receivers, "NameOwnerChanged", watch_sms.KDECONNECT,
+                        ":1.1", "")
+                box[0].requests.clear()
+                clock[0] += watch_sms.RETRY_EVERY
+                part_way(tick, clock, receivers, box)
+
+            got = _run_with_fakes(lambda: box[0], gone, folder=tmp)
+            if got["died"] or not box[0].requests:
+                print(f"  INTERRUPTED: no history asked after KDE Connect came "
+                      f"back ({got['died']})")
+                bad += 1
+            # That run ended part-way too. A new process starts over.
+            got, asked = round_of(tmp, lambda t, c, _r: ticks(t, c, 200))
+            if got["died"] or sorted(asked) != every:
+                print(f"  INTERRUPTED: a new run asked {sorted(asked)}, not "
+                      f"all {count} threads ({got['died']})")
+                bad += 1
+            # That one completed: nothing has moved, so nothing is asked.
+            got, asked = round_of(tmp, lambda t, c, _r: ticks(t, c, 200))
+            if asked:
+                print(f"  INTERRUPTED: asked {sorted(asked)} again after a "
+                      "complete catch-up")
+                bad += 1
+            # The dump deleted: collect it all again, past a high mark.
+            os.unlink(os.path.join(tmp, "dump.txt"))
+            got, asked = round_of(tmp, lambda t, c, _r: ticks(t, c, 200))
+            if sorted(asked) != every:
+                print(f"  INTERRUPTED: with the dump gone, asked {sorted(asked)}")
+                bad += 1
+        with tempfile.TemporaryDirectory() as tmp:
+            # An install from before the mark: bounded by the dump's newest.
+            path = os.path.join(tmp, "dump.txt")
+            watch_sms.append_new([("Std Bank", 1700000000005, BODIES[0])], path)
+            got, asked = round_of(tmp, lambda t, c, _r: ticks(t, c, 200))
+            if sorted(asked) != [6, 7]:
+                print(f"  INTERRUPTED: with no saved mark, asked {sorted(asked)}, "
+                      "not only the threads newer than the dump")
+                bad += 1
+            for text in ("{not json", '"x"', "-4", "true"):
+                with open(watch_sms.caught_up_path(path), "w") as fh:
+                    fh.write(text)
+                if saved[0](path) is not None:
+                    print(f"  MARK: {text!r} was read as a mark")
+                    bad += 1
+    finally:
+        watch_sms.read_caught_up, watch_sms.write_caught_up = saved
+    return bad
+
+
+def failing_disk_is_retried_slowly():
+    """LOTTO-0170, INV-133: a disk that keeps failing is retried once a minute.
+
+    Each retry makes the phone send its whole conversation list again. --once
+    must give up rather than retry for ever. LOTTO_BREAK=failure_not_spaced
+    takes the minute away.
+    """
+    snap = [conv_msg(BODIES[2], 1700000000000, 3)]
+    minute = watch_sms.RETRY_EVERY
+    real_append, real_high = watch_sms.append_new, watch_sms.high_water
+
+    def no_space(*_args):
+        raise OSError(28, "No space left on device")
+
+    def tries(once, seconds, live=False):
+        phone, ended = FakePhone(threads=snap), []
+
+        def drive(tick, clock, receivers):
+            for _ in range(int(seconds / 2)):
+                clock[0] += 2
+                if tick() is False:
+                    ended.append(clock[0])
+                    return
+                if live:
+                    deliver(receivers, "conversationUpdated", snap[0],
+                            path=phone.object_path)
+
+        got = _run_with_fakes(lambda: phone, drive, once=once)
+        return phone.asked, ended, got
+
+    bad = 0
+    if os.environ.get("LOTTO_BREAK") == "failure_not_spaced":
+        watch_sms.RETRY_EVERY = 0.0
+    try:
+        watch_sms.append_new = no_space
+        for live in (False, True):
+            asked, _ended, got = tries(False, 600, live)
+            if got["died"] or not 2 <= asked <= 600 / minute + 1:
+                print(f"  FAILING DISK: {asked} catch-ups in ten minutes "
+                      f"(live messages: {live}, {got['died']})")
+                bad += 1
+        asked, ended, got = tries(True, 3 * watch_sms.CATCHUP_CAP)
+        if not ended or got["died"] != "RuntimeError":
+            print(f"  FAILING DISK: --once never gave up ({got['died']})")
+            bad += 1
+        watch_sms.append_new = real_append
+        watch_sms.high_water = no_space
+        asked, _ended, got = tries(False, 600)
+        if got["died"] or not 2 <= asked <= 600 / minute + 1:
+            print(f"  FAILING DISK: {asked} catch-ups in ten minutes when the "
+                  f"dump cannot be read ({got['died']})")
+            bad += 1
+        if "OSError" not in got["out"]:
+            print("  FAILING DISK: a dump that cannot be read was not reported")
+            bad += 1
+    finally:
+        watch_sms.append_new, watch_sms.high_water = real_append, real_high
+        watch_sms.RETRY_EVERY = minute
+    return bad
+
+
+def stop_signal_writes_what_is_held():
+    """LOTTO-0170, INV-160: SIGTERM leaves the loop, so held replies are written.
+
+    The tray stops the watcher with SIGTERM, whose default ends the process
+    before run()'s last flush. LOTTO_BREAK=sigterm_kills installs no handler.
+    """
+    import signal
+    import types
+
+    phone = FakePhone(threads=[conv_msg(BODIES[2], 1700000009999, 5)])
+    quits, handled = [], []
+
+    def drive(tick, clock, receivers):
+        for _ in range(200):
+            if not phone.requests:
+                clock[0] += 2
+                tick()
+        deliver(receivers, "conversationUpdated",
+                conv_msg(BODIES[0], 1700000000001, 5), path=phone.object_path)
+        # Sent only once it is known to be handled: the default would end
+        # this verifier.
+        handled.append(callable(signal.getsignal(signal.SIGTERM)))
+        if handled[0]:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    bad = 0
+    before = signal.getsignal(signal.SIGTERM)
+    real_signal = watch_sms.signal
+    if os.environ.get("LOTTO_BREAK") == "sigterm_kills":
+        watch_sms.signal = types.SimpleNamespace(
+            SIGTERM=signal.SIGTERM, signal=lambda *_a: None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            got = _run_with_fakes(lambda: phone, drive, folder=tmp, quits=quits)
+            dates = [d for _a, d, _b in tickets.rows(tickets.read_dump(
+                os.path.join(tmp, "dump.txt")))]
+    finally:
+        watch_sms.signal = real_signal
+    if got["died"] or handled != [True] or not quits:
+        print(f"  SIGTERM: it does not leave the loop ({got['died']})")
+        bad += 1
+    if 1700000000001 not in dates:
+        print("  SIGTERM: a reply still held was not written")
+        bad += 1
+    if signal.getsignal(signal.SIGTERM) != before:
+        print("  SIGTERM: run() left its handler installed")
         bad += 1
     return bad
 
@@ -1383,6 +1588,9 @@ CASES = (
     ("torn_tail_is_not_swallowed", torn_tail_is_not_swallowed),
     ("signal_write_failure_is_caught", signal_write_failure_is_caught),
     ("history_requests_are_paced", history_requests_are_paced),
+    ("interrupted_catch_up_is_finished", interrupted_catch_up_is_finished),
+    ("failing_disk_is_retried_slowly", failing_disk_is_retried_slowly),
+    ("stop_signal_writes_what_is_held", stop_signal_writes_what_is_held),
     ("idle_watcher_stops_its_timer", idle_watcher_stops_its_timer),
     ("history_replies_read_the_dump_once", history_replies_read_the_dump_once),
     ("run_state_is_complete", run_state_is_complete),

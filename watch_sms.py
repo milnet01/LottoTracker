@@ -25,6 +25,8 @@ autostarted session is the desktop's log.
 
 import fcntl
 import json
+import os
+import signal
 import sys
 import time
 from typing import Any, Callable, Optional
@@ -200,6 +202,30 @@ def write_threads(ids, path=THREADS):
     paths.write_atomic(path, json.dumps(sorted(int(i) for i in ids)))
 
 
+def caught_up_path(path=DUMP):
+    """The file holding how far catch-ups of `path` have reached: beside it."""
+    return os.path.join(os.path.dirname(path), "sms_caught_up.json")
+
+
+def read_caught_up(path=DUMP):
+    """The date (ms) up to which a catch-up has collected everything, or None.
+
+    None for a missing or unreadable file, never an error: catch_up_bound()
+    then starts from the dump's newest record.
+    """
+    try:
+        with open(caught_up_path(path), encoding="utf-8") as fh:
+            got = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return got if type(got) is int and got >= 0 else None
+
+
+def write_caught_up(date_ms, path=DUMP):
+    """Remember that everything up to `date_ms` is in the dump."""
+    paths.write_atomic(caught_up_path(path), json.dumps(int(date_ms)))
+
+
 # --------------------------------------------------------------------- the phone
 #
 # KDE Connect's ConversationMessage struct, in its own field order:
@@ -287,10 +313,10 @@ def pull_targets(snapshot, known, newest_held):
     """Which threads to ask for history, given the newest message in each.
 
     `snapshot` is (date_ms, thread_id, matched) per thread, from
-    activeConversations(). `newest_held` is the newest date the dump already
-    holds (high_water()). A thread earns a history request when it has MOVED since the dump
-    was last written - its newest message is newer than anything we have - and
-    it is either lottery-shaped now or has been before.
+    activeConversations(). `newest_held` is the date everything has been
+    collected up to (catch_up_bound()). A thread earns a history request when
+    it has MOVED since then - its newest message is newer - and it is either
+    lottery-shaped now or has been before.
 
     That bound is the whole point. 543 of the phone's 2,325 threads match the
     filter (measured 2026-08-13, the bank sends from many shortcodes), so
@@ -337,6 +363,25 @@ def high_water(path=DUMP):
               f"[0, now] and are ignored when working out how far the "
               f"catch-up has already reached.", file=sys.stderr, flush=True)
     return max(usable, default=0)
+
+
+def catch_up_bound(path=DUMP):
+    """The date everything in the dump is complete up to; saves it when lower.
+
+    Not high_water() alone. A catch-up appends each thread's newest message
+    before it asks for the history underneath, so the dump's newest record
+    already covers threads whose history was never fetched if it is
+    interrupted. The saved mark rises only when a catch-up completes.
+
+    With no saved mark this is high_water(), saved at once, so a first
+    catch-up that is cut short starts again from the same place. A dump older
+    than the mark (deleted, or put back from a copy) lowers it.
+    """
+    held, mark = high_water(path), read_caught_up(path)
+    bound = held if mark is None else min(mark, held)
+    if bound != mark:
+        write_caught_up(bound, path)
+    return bound
 
 
 class Watch:
@@ -540,8 +585,9 @@ class RunState:
     """
 
     __slots__ = ("phase", "conv", "list_len", "still_ticks", "started",
-                 "retry_at", "waiting_since", "ticking", "threads_listed",
-                 "newest_held", "known_threads")
+                 "retry_at", "run_began", "ticking", "threads_listed",
+                 "newest_held", "known_threads", "list_whole",
+                 "newest_listed")
 
     def __init__(self, conv):
         # waiting, discovering, catching-up or listening.
@@ -555,8 +601,8 @@ class RunState:
         self.still_ticks = 0
         self.started = 0.0              # when this catch-up began (monotonic)
         self.retry_at = 0.0             # no reconnect attempt before this
-        # None means "not currently waiting"; tick() starts the clock.
-        self.waiting_since: Optional[float] = None
+        # When run() began (monotonic): what bounds --once.
+        self.run_began = time.monotonic()
         # Whether tick()'s timer is running. It stops once listening.
         self.ticking = False
         # Threads the snapshot listed; None until one is read. --once reads
@@ -565,6 +611,11 @@ class RunState:
         # The bound pull_targets() applies, read when a catch-up begins.
         self.newest_held = 0
         self.known_threads: set = set()
+        # Whether the list had stopped growing when it was read, and the
+        # newest date in it: what a completed catch-up may claim to cover.
+        self.list_whole = False
+        self.newest_listed = 0
+
 
 def run(once=False, path=DUMP, threads_path=THREADS):
     """Catch up, then listen. Returns the number of messages written."""
@@ -600,24 +651,31 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             state.ticking = True
             GLib.timeout_add_seconds(TICK_S, tick)
 
-    def wait_again(retry_at=None):
-        """Back to waiting. Live signals write straight away meanwhile; what
+    def wait_again(retry_at):
+        """Back to waiting, until `retry_at` (monotonic). Live signals write straight away meanwhile; what
         a catch-up held is flushed by the next one, or at exit. Re-arms the
         timer, which a listening watcher has stopped."""
         state.phase = "waiting"
         watch.buffering = False
-        if retry_at is not None:
-            state.retry_at = retry_at
+        state.retry_at = retry_at
         arm()
 
-    # A signal's write failed: catch up again, at once (LOTTO-0120).
-    watch.on_failure = lambda: wait_again(0.0)
+    def write_failed():
+        """A signal's write failed: catch up again, at once (LOTTO-0120).
+
+        Already waiting, the wait stands: on a full disk every message fails,
+        and each would otherwise start another catch-up straight away.
+        """
+        if state.phase != "waiting":
+            wait_again(0.0)
+
+    watch.on_failure = write_failed
 
     bus = dbus.SessionBus()
-    for signal in ("conversationCreated", "conversationUpdated"):
+    for name in ("conversationCreated", "conversationUpdated"):
         bus.add_signal_receiver(
             watch.handle,
-            signal_name=signal,
+            signal_name=name,
             dbus_interface="org.kde.kdeconnect.device.conversations",
             path_keyword="path",  # handle() keeps only watch.device's
         )
@@ -627,22 +685,25 @@ def run(once=False, path=DUMP, threads_path=THREADS):
 
         Everything the cycle is bounded by is re-read here rather than closed
         over once, and that is what makes it re-runnable after a reconnect:
-        the high-water mark has moved (the watcher wrote while the daemon was
-        up), the known-thread set has grown, and `pulled` has to forget what
-        it asked the now-dead proxy for or the replacement asks for nothing.
+        the bound may have moved, the known-thread set has grown, and
+        `pulled` has to forget what it asked the now-dead proxy for or the
+        replacement asks for nothing.
+
+        The phase is set last, so a failure anywhere here leaves the watcher
+        in the state it was in, and tick() waits before trying again.
         """
         path_of = getattr(state.conv, "object_path", None)
         watch.device = str(path_of) if path_of else None
         state.conv.requestAllConversationThreads()
-        state.phase = "discovering"
         state.list_len = -1
         state.still_ticks = 0
         state.started = time.monotonic()
-        state.newest_held = high_water(path)
+        state.newest_held = catch_up_bound(path)
         state.known_threads = set(watch.threads)
         watch.pulled.clear()
         watch.queue.clear()
         watch.buffering = True
+        state.phase = "discovering"
 
     def owner_changed(name, old_owner, new_owner):
         """KDE Connect stopped or came back (INV-39, LOTTO-0007 (l))."""
@@ -674,19 +735,16 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             # One state, not two: "the daemon went away" and "the daemon came
             # back" both mean "try to connect again", and NameOwnerChanged is
             # only what makes the next attempt immediate.
-            # The waiting clock is started HERE rather than at each of the
-            # three places that set the phase, so a fourth one cannot forget.
-            if state.waiting_since is None:
-                state.waiting_since = time.monotonic()
             # --once is a CATCH-UP, so waiting forever is not one of its
             # outcomes. Without this ceiling the RuntimeError at the end of
             # run() is unreachable - every path through this branch returns
             # True before the loop.quit() that would let the run end - so
             # `--once` against an absent daemon hung silently and
             # indefinitely, which is neither of the two answers §4.8 allows
-            # it. Same cap as the catch-up's own.
-            if (once and time.monotonic() - state.waiting_since
-                    > CATCHUP_CAP):
+            # it. Same cap as the catch-up's own, counted from the start of
+            # the run: a connect that succeeds and then fails to write would
+            # restart any shorter clock for ever.
+            if once and time.monotonic() - state.run_began > CATCHUP_CAP:
                 loop.quit()
                 return False
             if time.monotonic() < state.retry_at:
@@ -694,7 +752,11 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             try:
                 state.conv = connect()
                 begin_catchup()
-            except Exception:  # noqa: BLE001 - means "not yet"
+            except Exception as exc:  # noqa: BLE001 - means "not yet"
+                if isinstance(exc, OSError):
+                    # The disk, not KDE Connect, and it may not mend itself.
+                    print(f"catch-up could not start: {type(exc).__name__} - "
+                          "retrying", file=sys.stderr, flush=True)
                 # Reaching for it is also what BRINGS IT BACK: the bus name is
                 # D-Bus activatable, so the attempt starts the daemon. Measured
                 # 2026-08-15 - NOTHING else did. A watcher that only listened
@@ -706,7 +768,6 @@ def run(once=False, path=DUMP, threads_path=THREADS):
                 # rather than the answer.
                 state.retry_at = time.monotonic() + RETRY_EVERY
                 return True
-            state.waiting_since = None
             print("KDE Connect is back - catching up on what it missed.",
                   flush=True)
         try:
@@ -720,7 +781,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             # REMOVES a timeout source whose callback raised - an escaping
             # exception would stop the watcher permanently, which is a worse
             # version of the defect this handler exists to fix.
-            wait_again()
+            wait_again(time.monotonic() + RETRY_EVERY)
         except Exception as exc:  # noqa: BLE001
             # And that argument has nothing to do with D-Bus. snapshot(),
             # flush() and the append underneath them all touch the disk, so
@@ -731,7 +792,9 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             # while handling one can quote it.
             print(f"catch-up failed: {type(exc).__name__} - retrying",
                   file=sys.stderr, flush=True)
-            wait_again()
+            # A minute, not the next tick: a full disk fails every time, and
+            # each try makes the phone send its whole list again.
+            wait_again(time.monotonic() + RETRY_EVERY)
         if state.phase == "listening":
             # Nothing left to do on a timer: a live signal writes at once,
             # and wait_again() re-arms for a reconnect or a failed write.
@@ -757,8 +820,13 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         if not discovery_settled(count, state.still_ticks,
                                  time.monotonic() - state.started):
             return
+        state.list_whole = state.still_ticks * TICK_S >= QUIET
         seen, rows = watch.snapshot(state.conv)
         state.threads_listed = seen
+        now_ms = int(time.time() * 1000)
+        state.newest_listed = max(
+            (date_ms for date_ms, _t, _m in rows if date_ms <= now_ms),
+            default=0)
         watch.last_signal = time.monotonic()
         asked = watch.pull_history(
             state.conv,
@@ -771,11 +839,15 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         """Send the next few history requests, write the replies held.
 
         Ends - and only then lets --once exit - once every request is sent
-        and QUIET seconds have passed since the last request or reply.
+        and QUIET seconds have passed since the last request or reply. Only
+        then does the saved mark rise, and only if the list was whole: a list
+        cut off by CATCHUP_CAP may lack threads nothing has asked for.
         """
         watch.send_some(state.conv)
         watch.flush()
         if not watch.queue and watch.idle_for() >= QUIET:
+            if state.list_whole and state.newest_listed > state.newest_held:
+                write_caught_up(state.newest_listed, path)
             watch.buffering = False
             state.phase = "listening"
 
@@ -797,6 +869,9 @@ def run(once=False, path=DUMP, threads_path=THREADS):
     if not once:
         print("listening for new lottery SMSes over KDE Connect "
               f"(known threads: {len(watch.threads)})", flush=True)
+    # The tray stops this process with SIGTERM, which would end it with replies
+    # still held. Leaving the loop reaches the flush below instead.
+    old_handler = signal.signal(signal.SIGTERM, lambda *_: loop.quit())
     try:
         loop.run()
     except KeyboardInterrupt:
@@ -806,13 +881,15 @@ def run(once=False, path=DUMP, threads_path=THREADS):
     except OSError as exc:
         print(f"writing held SMSes failed: {type(exc).__name__}",
               file=sys.stderr, flush=True)
-    if once and (state.phase == "waiting" or state.threads_listed == 0):
-        # --once is a catch-up, so ending it still waiting, or with a phone that
-        # listed nothing all the way to the cap, means the catch-up did not
-        # happen. Exiting 0 here would be the project's cardinal
+    finally:
+        signal.signal(signal.SIGTERM, old_handler)
+    if once and (state.phase != "listening" or state.threads_listed == 0):
+        # --once is a catch-up, so ending it before it reached "listening", or
+        # with a phone that listed nothing all the way to the cap, means the
+        # catch-up did not happen. Exiting 0 here would be the project's cardinal
         # failure by the shortest road: nothing collected, reported as fine.
-        raise RuntimeError("KDE Connect never answered, so nothing was "
-                           "caught up. Import over the cable meanwhile.")
+        raise RuntimeError("the catch-up did not finish. Run it again, or "
+                           "import over the cable.")
     return watch.written
 
 

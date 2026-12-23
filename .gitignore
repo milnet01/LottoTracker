@@ -23,6 +23,8 @@ archive_results.json
 # tracked files against the DUMP's content and would not recognise a file of
 # phone-derived thread ids as personal data.
 sms_threads.json*
+# How far the last completed catch-up reached (LOTTO-0170): one date.
+sms_caught_up.json*
 
 # The sidecar whose flock serialises two watchers appending to the dump
 # (LOTTO-0007 (i), INV-38). Always empty - it is held, never written.
