@@ -20,10 +20,6 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   warning each evening. No release carries it yet.
   `tools/verify_apk.py` checks the file holds no personal data, asks only for
   its listed permissions, and keeps its data out of Android's backups.
-- **The last results stay on the page after a restart** (LOTTO-0156)
-  The page used to be empty until a new check finished, and on a phone with
-  Battery Saver on that check often failed. Now your last figures show at once,
-  with the date they were checked, and stay if the new check fails.
 - **The phone app keeps its page when you switch away and back** (LOTTO-0106)
   Found on the first phone test: every return reset the page to "reading
   SMSes". Now the page stays as it was, and results update in the background.
@@ -39,6 +35,24 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   opened from a download, because it reads SMS. Installed through Obtainium, a
   free app installer, it installs and asks for SMS directly. The README's
   phone steps say how.
+
+### Fixed
+
+- **The phone page no longer hides behind the title bar** (LOTTO-0159)
+  On newer Android the top of the page, with the Refresh results button, sat
+  under the title bar, and its last lines under the navigation buttons. The
+  page now fits between them.
+
+## [1.2.0] - 2026-12-23
+
+**Theme:** Correct Lotto and PowerBall prizes, quicker checks, and results that stay on the page after a restart.
+
+### Added
+
+- **The last results stay on the page after a restart** (LOTTO-0156)
+  The page used to be empty until a new check finished, and on a phone with
+  Battery Saver on that check often failed. Now your last figures show at once,
+  with the date they were checked, and stay if the new check fails.
 
 ### Changed
 
@@ -113,10 +127,6 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **The phone page no longer hides behind the title bar** (LOTTO-0159)
-  On newer Android the top of the page, with the Refresh results button, sat
-  under the title bar, and its last lines under the navigation buttons. The
-  page now fits between them.
 - **A Daily Lotto results page cut off part way no longer fails the check** (LOTTO-0084)
   The prize is shown as an estimate until the page can be read, as it already
   was when the page was missing.
