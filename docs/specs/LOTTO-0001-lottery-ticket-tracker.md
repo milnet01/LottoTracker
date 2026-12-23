@@ -1079,6 +1079,13 @@ in the project, not the next free number in this file.
   `expiry.DRAW_DAYS` (LOTTO-0112): then a page listing no draws, and a 404 for
   a page not made yet, both mean nothing was drawn. Any other error is refused
   on that day too.
+- **One row of an archive page cannot be read.** Its month is not a month name,
+  or its balls do not fit `backfill.py::SHAPE`. The row is said out loud, and
+  the whole year is then refused as a hole: `build()` writes nothing, the
+  archive already held stays, and the page is not cached. An archive missing
+  that draw would be scored straight across it (INV-6). A row dated today or
+  later is dropped without refusing the year, since its draw may not be fully
+  published, and a row with no numbers at all is a draw not held.
 - **A past year's page was cached while that year was running.** It stops at
   the day it was saved. `backfill.py::cached()` trusts a past year's page only
   if it was saved after that year ended, and asks for it again otherwise
@@ -1095,8 +1102,8 @@ in the project, not the next free number in this file.
   slug, it names the main-ball count and whether a special is expected, and
   `parse_page()` checks every row against it. A row that disagrees is
   dropped and said out loud — `SKIPPED <slug> <date>: ...`, naming what it
-  saw and what was expected — so the draw is *absent* from the archive
-  rather than wrong in it. A wrong record is worse than no record.
+  saw and what was expected — and the year is refused, as above. A wrong record
+  is worse than no record.
 - **A purchase message holds a value that cannot be real.** `parse()` refuses
   it, and the page and the tray say that a ticket could not be read (INV-155).
 - **An unrecognised SMS format.** `parse()` returns `None` and the message is
@@ -1364,7 +1371,8 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-141 a prize table is the asked draw's own | `tools/verify_sources.py::prize_tables_are_the_draws_own`, live |
 | INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page` and `tools/verify_page.py::estimate_is_said` |
 | archive payout scrape | `tools/verify_pools.py` (INV-22) — an unscrapable payout page now raises instead of pricing an archive win at R0.00. What remains unchecked is narrower: a page that parses into a **wrong** table, which is well-formed and not detectably wrong from inside |
-| `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line instead of raising `KeyError` and losing the page (LOTTO-0007 (b), fixed 2026-09-28) |
+| `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line and counts it as unread, instead of raising `KeyError` (LOTTO-0007 (b)) |
+| §6 an archive page with an unreadable row refuses its year | `tools/verify_sources.py::unread_row_refuses_year`, break `LOTTO_BREAK=unread_row_dropped`. A linked row whose balls match no pattern at all is taken for a draw not held, and is said by **nothing** |
 | §6 archive holes (LOTTO-0112) | `tools/verify_sources.py::archive_refuses_holes` — a past year with no draws is refused, 1 January before a draw is not, page or 404, and a past year's page saved while it ran is fetched again |
 | §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
 | INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first` and `::huge_multiplay_is_not_expanded`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |

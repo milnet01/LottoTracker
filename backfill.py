@@ -157,17 +157,20 @@ def nothing_drawn_yet(slug, year):
 def year_rows(slug, year):
     """-> (draws, None), or (None, why) for a year that would be a hole.
 
-    A cached page that lists nothing is asked for again. A fresh page is
-    cached only when it lists draws: a 200 carrying none (a changed layout,
-    an error page) cached for a closed year would be a hole for ever
-    (LOTTO-0112).
+    A cached page that lists nothing, or a row that cannot be read, is asked
+    for again. A fresh page is cached only when it lists draws and every one
+    was read: a 200 carrying none (a changed layout, an error page) cached for
+    a closed year would be a hole for ever (LOTTO-0112), and one unread row is
+    a hole too, which covered() would score an entry straight across.
     """
     html = cached(slug, year)
-    rows = parse_page(html, slug) if html is not None else {}
-    if rows:
+    rows, unread = parse_page(html, slug) if html is not None else ({}, 0)
+    if rows and not unread:
         return rows, None
     html = fetch(slug, year)
-    rows = parse_page(html, slug)
+    rows, unread = parse_page(html, slug)
+    if unread:
+        return None, f"{unread} of its past draws could not be read"
     if rows:
         paths.write_atomic(listing_path(slug, year), html)
         return rows, None
@@ -177,8 +180,13 @@ def year_rows(slug, year):
 
 
 def parse_page(html, slug):
-    """-> {'YYYY-MM-DD': {'main': [...], 'special': int|None}}"""
-    out = {}
+    """-> ({'YYYY-MM-DD': {'main': [...], 'special': int|None}}, unread)
+
+    `unread` counts the rows dropped that are, or may be, a past draw. A row
+    dated today or later is dropped without counting: its draw may not be held
+    or fully published yet, so nothing is missing.
+    """
+    out, unread = {}, 0
     for row in html.split("<tr>")[1:]:
         # The link slug is not always the page slug: since the June 2026
         # rebrand, /lotto-plus-2/ rows link to /lotto-5-max/ and
@@ -193,6 +201,7 @@ def parse_page(html, slug):
             # safer than a crash that loses the whole page (LOTTO-0007 (b)).
             print(f"  SKIPPED {slug} {m.group(0)}: month {m.group(2)!r} is "
                   "not a month name. The site's link format has changed.")
+            unread += 1
             continue
         date = f"{m.group(3)}-{month:02d}-{int(m.group(1)):02d}"
         main, special = [], None
@@ -213,9 +222,11 @@ def parse_page(html, slug):
                   f"special={special!r} - expected {n_main} and "
                   f"{'a' if want_special else 'no'} special. The site's"
                   " ball markup has changed; do not trust this page.")
+            if date < clock.today().isoformat():
+                unread += 1
             continue
         out[date] = {"main": main, "special": special}
-    return out
+    return out, unread
 
 
 # The archive is scraped from the year of the earliest purchase SMS to the
@@ -253,7 +264,8 @@ def build(years=None):
                 failed.append(f"{slug} {y}: HTTP {e.code}")
                 continue
             if got is None:
-                # A 200 with no draws is the same hole as a 404.
+                # A 200 with no draws, or with a draw nobody can read, is the
+                # same hole as a 404.
                 failed.append(f"{slug} {y}: {why}")
                 continue
             rows.update(got)

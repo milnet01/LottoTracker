@@ -378,7 +378,7 @@ def private_files():
     need(watch_sms.append_new([msg]) == 1, "the message was not written")
     # A page fetched for a past year is cached, and makes the cache folder.
     backfill.fetch = lambda slug, year: "page"
-    backfill.parse_page = lambda html, slug: {"2024-01-03": {}}
+    backfill.parse_page = lambda html, slug: ({"2024-01-03": {}}, 0)
     backfill.clock.today = lambda: datetime.date(2026, 1, 1)
     backfill.year_rows("lotto", 2024)
     modes("created", 0o700 if own else 0o755)

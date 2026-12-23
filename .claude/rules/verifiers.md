@@ -27,7 +27,8 @@ archive:
 ```bash
 python3 tools/verify_sources.py   # INV-3: the two results sources agree on overlap.
                                   # LOTTO-0112: an archive year or feed page that
-                                  # would leave a hole is refused
+                                  # would leave a hole is refused, and so is a year
+                                  # with one past draw it cannot read (LOTTO-0172)
 python3 tools/verify_coverage.py  # INV-6: each entry scored over exactly its draws
 python3 tools/verify_privacy.py   # INV-4: no real SMS content is tracked by git
 python3 tools/verify_pools.py     # INV-7/11/22/26/31/121: prices resolve; partly-checkable

@@ -37,10 +37,11 @@ def parse_page_reads_months():
            '<li class="ball bonus-ball">7</li></ul></tr>')
     html = "".join(row.format(d=d, m=m) for d, m in (
         (2, "september"), (5, "sep"), (9, "sept"), (12, "ma"), (16, "foo")))
-    got = sorted(parse_page(html, "lotto"))
+    rows, unread = parse_page(html, "lotto")
+    got = sorted(rows)
     want = ["2026-09-02", "2026-09-05", "2026-09-09"]
-    if got != want:
-        print(f"  MONTHS: parsed {got}, expected {want}")
+    if got != want or unread != 2:
+        print(f"  MONTHS: parsed {got}, {unread} unread, expected {want}, 2 unread")
         return False
     return True
 
@@ -244,6 +245,57 @@ def archive_refuses_holes():
     return ok
 
 
+def unread_row_refuses_year():
+    """LOTTO-0172: a year with one past draw that cannot be read is refused
+    whole, so the archive already held stays. A row for a draw not held yet
+    refuses nothing. Red under LOTTO_BREAK=unread_row_dropped. Pure."""
+    import tempfile
+    good, bad = "2026-03-03", "2026-03-10"
+    whole = listing("lotto", [good, bad])
+    first, last = whole.split("<tr>")[1:]
+    reworded = last.replace("bonus-ball", "bonus-ball new")
+    pages = {(s, 2026): listing(s, [good]) for s in backfill.SLUGS}
+    ok = True
+    real_parse = backfill.parse_page
+    if os.environ.get("LOTTO_BREAK") == "unread_row_dropped":
+        backfill.parse_page = lambda html, slug: (real_parse(html, slug)[0], 0)
+    real_archive, real_build = backfill.ARCHIVE, backfill.build
+
+    def only_2026(years=None):
+        return real_build(range(2026, 2027))
+
+    backfill.build = only_2026
+    try:
+        for what, row, today, refused in (
+                ("a past draw with changed ball markup", reworded, "2026-03-20", True),
+                ("a past draw with an unknown month",
+                 last.replace("-march-", "-foo-"), "2026-03-20", True),
+                ("today's draw, half published", reworded, bad, False),
+                ("a listed draw with no numbers yet",
+                 last.split("<li")[0] + "</ul></tr>", "2026-03-20", False)):
+            pages[("lotto", 2026)] = f"<tr>{first}<tr>{row}"
+            with tempfile.TemporaryDirectory() as tmp, stub_archive(pages, today):
+                backfill.ARCHIVE = os.path.join(tmp, "archive.json")
+                with open(backfill.ARCHIVE, "w", encoding="utf-8") as fh:
+                    fh.write("held before")
+                why = ""
+                try:
+                    backfill.write_archive()
+                except RuntimeError as exc:
+                    why = str(exc)
+                with open(backfill.ARCHIVE, encoding="utf-8") as fh:
+                    kept = fh.read() == "held before"
+                cached = os.path.exists(backfill.listing_path("lotto", 2026))
+            if (kept, cached, "lotto 2026" in why) != (refused, not refused, refused):
+                print(f"  UNREAD ROW: {what}: archive kept {kept}, page cached {cached}, "
+                      f"refusal {why!r}")
+                ok = False
+    finally:
+        backfill.parse_page = real_parse
+        backfill.ARCHIVE, backfill.build = real_archive, real_build
+    return ok
+
+
 def feed_rows_checked():
     """LOTTO-0112: a feed row with the wrong ball count or a drawTime that is
     not a UTC timestamp is skipped, and the feed is read past one page until
@@ -353,6 +405,8 @@ def main():
     if not feed_before_handover_is_ignored():
         return 1
     if not archive_refuses_holes():
+        return 1
+    if not unread_row_refuses_year():
         return 1
     if not feed_rows_checked():
         return 1
