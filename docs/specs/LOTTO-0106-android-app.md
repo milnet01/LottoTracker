@@ -179,7 +179,7 @@ def fetch_older() -> str
 
 def next_evening_ms() -> int
     # Milliseconds from clock.now() to the next supervise.CHECK_AT in South
-    # African time: the evening job's first delay (§4.6).
+    # African time: the evening job's first delay, and each next one (§4.6).
 
 def evening(today_iso=None, can_show=True) -> list[str]
     # import is done by Kotlin first; this returns
@@ -305,7 +305,10 @@ as warned (LOTTO-0034 INV-53). Allowing notices later still brings the warning
 (INV-182).
 
 The evening job is a `PeriodicWorkRequest` of 24 hours, first run after
-`android_entry.next_evening_ms()`. WorkManager may run it later than asked;
+`android_entry.next_evening_ms()`. Each run sets the next to the next evening,
+because WorkManager counts a period from the run before and a late run would
+make every later one late. Opening the app leaves the schedule alone, or an
+open while a run is late would skip that evening. WorkManager may run it later than asked;
 that is accepted, because a ticket warned about at 23:30 is still warned about
 before its last draw.
 
@@ -701,7 +704,7 @@ locked phone: it shows only the fixed sentence.
 | The page kept, and a rebuild run, on a return (§4.4) | **nothing** — the manual recipe in §7 |
 | Kotlin holds no decision (§4.1) | **nothing** — a reviewer reading the Kotlin |
 | Signing key kept off the repo and backed up (§4.8) | **nothing** — no `.gitignore` pattern or `verify_privacy.py` check covers a key file, and nothing checks the backup exists |
-| Evening job runs after 22:00 SAST (§4.6) | **nothing** — the manual recipe in §7 |
+| Evening job runs after 22:00 SAST, and a late run does not make the next one late (§4.6) | **nothing** — the manual recipe in §7 |
 
 ## 11. Cross-doc impact
 
