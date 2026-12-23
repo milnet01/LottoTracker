@@ -988,7 +988,7 @@ owned by LOTTO-0106 §4.4.
 
 The autostart setting has no separate record — the file *is* the state, so the
 switch cannot drift from whether an entry exists; which program it starts is
-kept current by LOTTO-0015 §4.4. Both paths honour
+kept current by LOTTO-0015 §4.4. Both paths honour an absolute
 `$XDG_CONFIG_HOME` and fall back to `~/.config`.
 
 **Turning autostart off deletes the file**, and a file that was already gone is
@@ -1038,7 +1038,8 @@ at startup (LOTTO-0013 §4.3 owns what the tray *does* with it), the page
 at every build and load (§4.1's `settings` key), and `POST /settings` when it
 re-reads after writing.
 **The same fallback binds all three: a missing, unreadable or malformed
-`settings.json` yields the default rather than raising.** Stating it once, here,
+`settings.json` yields the default rather than raising, and so does a value of
+the wrong kind** (`tools/verify_page.py::bad_settings_fall_back`). Stating it once, here,
 matters because each reader fails differently if left to decide for itself — the
 tray never appears, the build dies, or a toggle 500s — and all three would be
 caused by one corrupt file that should simply have been ignored. This document

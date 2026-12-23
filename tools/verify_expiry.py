@@ -32,8 +32,8 @@ not reference-shaped at all.
 Every case that calls expiry_notices() passes a temporary state_path -
 expired_tickets_are_silent, notice_is_said_once, notice_names_nothing_else,
 state_file_is_pruned, unknown_game_is_loud, unsaved_state_pauses_warnings,
-malformed_ticket_is_named, tickets_load_from_any_directory, two_trays_warn_once
-and tables_share_games. The isolation is that injected
+malformed_ticket_is_named, tickets_load_from_any_directory, two_trays_warn_once,
+tables_share_games and lock_refused_still_warns. The isolation is that injected
 argument, never $XDG_CONFIG_HOME: _tmp_state() returns a path under
 tempfile.mkdtemp() and nothing here touches the environment.
 
@@ -449,6 +449,27 @@ def two_trays_warn_once():
     return "two concurrent trays, one notice"
 
 
+def lock_refused_still_warns():
+    """LOTTO-0168: a filesystem with no working locks costs no warning."""
+    import errno
+    real = supervise.fcntl.flock
+
+    def refused(fd, op):
+        raise OSError(errno.ENOLCK, "No locks available")
+
+    state = _tmp_state()
+    due = [ticket(start=datetime.datetime(2026, 8, 21), ndraws=2)]
+    supervise.fcntl.flock = refused
+    try:
+        first = supervise.expiry_notices(TODAY, due, state)
+        second = supervise.expiry_notices(TODAY, due, state)
+    finally:
+        supervise.fcntl.flock = real
+    assert len(first) == 1 and first[0] not in supervise.FAULT_NOTICES, f"gave {first!r}"
+    assert second == [], f"the unlocked call kept no record: {second!r}"
+    return "warned once with the lock refused"
+
+
 def tables_share_games():
     """LOTTO-0119: DISPLAY_NAME names every DRAW_DAYS game, and a game in one
     table only is reported as unknown rather than raising."""
@@ -837,6 +858,7 @@ CASES = [
     ("phone_names_no_ticket", "INV-132", phone_names_no_ticket),
     ("two_trays_warn_once", "0119", two_trays_warn_once),
     ("tables_share_games", "0119", tables_share_games),
+    ("lock_refused_still_warns", "0168", lock_refused_still_warns),
 ]
 
 BREAKS = {
@@ -863,6 +885,7 @@ BREAKS = {
     "quiet_notice_names_date": "sms_quiet_notice_is_fixed",
     "phone_wording_skipped": "phone_wording",
     "phone_shows_rebuy": "phone_names_no_ticket",
+    "lock_failure_escapes": "lock_refused_still_warns",
 }
 
 
@@ -906,7 +929,7 @@ ALSO_RED = {
     # warnings. Nothing written means nothing fails, so the re-buy notice
     # reaches evening() instead of the paused one.
     "never_records": ["state_file_is_pruned", "unsaved_state_pauses_warnings",
-                      "phone_wording"],
+                      "phone_wording", "lock_refused_still_warns"],
     # The same failing save, uncaught: the OSError escapes evening() too.
     "write_failure_escapes": ["phone_wording"],
     # Both phone cases run with no dump and expect the quiet notice; an empty
@@ -1021,6 +1044,18 @@ def _apply_break(name):
         real = supervise.sms_quiet_notices
         supervise.sms_quiet_notices = lambda today, path=None: [
             f"{body} Last seen {today}." for body in real(today, path)]
+    elif name == "lock_failure_escapes":
+        # flock()'s own refusal left to escape, as only the open was guarded.
+        import contextlib
+        real = supervise._warn_lock
+
+        @contextlib.contextmanager
+        def unguarded_lock(path):
+            with tempfile.TemporaryFile() as fh:
+                supervise.fcntl.flock(fh, supervise.fcntl.LOCK_EX)
+            with real(path):
+                yield
+        supervise._warn_lock = unguarded_lock
     elif name == "phone_wording_skipped":
         # A desktop notice with no phone form: the table left empty.
         import android_entry

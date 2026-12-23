@@ -16,6 +16,7 @@ module state is _warn_state_unsaved, the re-buy warning's pause flag.
 import contextlib
 import datetime
 import fcntl
+import http.client
 import json
 import os
 import secrets
@@ -565,7 +566,9 @@ def _warn_lock(path):
     watch_sms.lock_path()'s reason: the state file is replaced by a rename,
     and a lock on a replaced file locks nothing. Python opens it close-on-exec,
     so no child holds it. Where it cannot be opened, the call goes on unlocked:
-    the write beside it fails too and pauses the warnings (INV-65).
+    the write beside it fails too and pauses the warnings (INV-65). Where the
+    filesystem has no working locks, it goes on unlocked too: a second tray
+    might repeat a notice, which beats no notice at all.
     """
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), mode=0o700, exist_ok=True)
@@ -574,7 +577,8 @@ def _warn_lock(path):
         yield
         return
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
@@ -689,7 +693,10 @@ def _expiry_notices(today, tickets, path):
 
 
 def config_home():
-    return os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+    # A relative value is ignored, as paths.py ignores one: the tray and the
+    # server run in different folders, so each would read its own settings.
+    base = os.environ.get("XDG_CONFIG_HOME") or ""
+    return base if os.path.isabs(base) else os.path.join(
         os.path.expanduser("~"), ".config"
     )
 
@@ -736,8 +743,10 @@ def read_settings():
             data = json.load(fh)
         if isinstance(data, dict) and isinstance(data.get("open_on_start"), bool):
             open_on_start = data["open_on_start"]
-        if isinstance(data, dict) and data.get("wifi_refresh") in WIFI_REFRESH:
-            wifi_refresh = data["wifi_refresh"]
+        # isinstance first: a list or an object cannot be looked up in a dict.
+        choice = data.get("wifi_refresh") if isinstance(data, dict) else None
+        if isinstance(choice, str) and choice in WIFI_REFRESH:
+            wifi_refresh = choice
     except (OSError, ValueError):
         pass
     return {
@@ -850,6 +859,11 @@ def _port_or_default(port):
     return n, None
 
 
+# What a request that got no usable HTTP answer raises. HTTPException is in
+# neither of the others: it is a reply cut short, or one that is not HTTP.
+NO_ANSWER = (urllib.error.URLError, OSError, http.client.HTTPException)
+
+
 class Supervisor:
     """Owns the token, the port and the child process. No Qt anywhere."""
 
@@ -858,6 +872,9 @@ class Supervisor:
         self.url = f"http://127.0.0.1:{self.port}"
         self.token = None
         self.child = None
+        # For every request to our own server. urlopen() would obey the
+        # session's http_proxy and send the token off the machine (INV-154).
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         # What the last refresh THIS Supervisor waited out found (LOTTO-0019
         # §4.5). Initialised here rather than on first use: refresh() returns
         # REFRESH_BUSY on a 409 WITHOUT polling, so a first-ever refused
@@ -944,11 +961,11 @@ class Supervisor:
             if self.child is not None and not self.is_running():
                 return False
             try:
-                urllib.request.urlopen(self.url + "/status", timeout=1)
+                self._opener.open(self.url + "/status", timeout=1)
                 return True
             except urllib.error.HTTPError:
                 return True
-            except (urllib.error.URLError, OSError):
+            except NO_ANSWER:
                 time.sleep(0.1)
         return False
 
@@ -991,7 +1008,7 @@ class Supervisor:
         req = urllib.request.Request(
             self.url + path, method="POST", headers={"X-Lotto-Token": self.token}
         )
-        with urllib.request.urlopen(req, timeout=timeout) as res:
+        with self._opener.open(req, timeout=timeout) as res:
             return res.read().decode()
 
     def status(self, timeout=5.0):
@@ -1002,7 +1019,7 @@ class Supervisor:
         421 and 500 this raises on, so the obvious dedup would make a server
         that answers 421 look like one that is not listening (§4.1).
         """
-        with urllib.request.urlopen(self.url + "/status", timeout=timeout) as res:
+        with self._opener.open(self.url + "/status", timeout=timeout) as res:
             return json.loads(res.read().decode())
 
     def refresh(self, timeout=300.0, interval=2.0, wait_turn=False):
@@ -1060,7 +1077,7 @@ class Supervisor:
             left = deadline - time.monotonic()
             try:
                 answer = self.status(timeout=max(0.0, min(5.0, left)))
-            except (urllib.error.URLError, OSError, ValueError):
+            except (*NO_ANSWER, ValueError):
                 # One dropped response, or one malformed body, is not evidence
                 # that a thirty-second build failed. Only a child of OURS that
                 # has died ends the wait early (§4.6 case 1); a Supervisor that

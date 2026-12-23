@@ -300,6 +300,10 @@ onto it**: readiness counts *any* HTTP status as an answer, including the 421
 and 500 that `status()` raises on, so the obvious dedup would make a server that
 answers 421 look like one that is not listening.
 
+**Every request to the server ignores the session's proxy settings.** `urllib`
+obeys `http_proxy` even for a loopback address, which would hand the token to
+the proxy and make its answer read as the server's (INV-154).
+
 **`is_running()` and `is_ready()` are different questions, and only the second
 is safe to open a browser on.** `Popen` returns before the child has bound
 anything, so `is_running()` is true during a window in which the port refuses
@@ -802,8 +806,8 @@ wants to fail fast, the refresh poll is talking to a server it already knows is
 up.
 
 **A poll that fails is not by itself an answer — three cases, and only one of
-them stops the wait.** A `status()` call can fail by being unreachable or by
-returning a body that will not parse, and neither says anything about the build:
+them stops the wait.** A `status()` call can fail by being unreachable, by a
+reply cut short or not HTTP at all, or by a body that will not parse, and neither says anything about the build:
 
 1. **The `Supervisor` owns a child that is no longer running** → `refresh()`
    raises at once rather than spending the remaining budget. The *died* against
@@ -984,7 +988,7 @@ reason.
 
 ## 5. Invariants
 
-This document holds INV-19, INV-20, INV-23, INV-25, INV-99, INV-102, INV-103 and INV-153. LOTTO-0001 holds INV-1 to
+This document holds INV-19, INV-20, INV-23, INV-25, INV-99, INV-102, INV-103, INV-153 and INV-154. LOTTO-0001 holds INV-1 to
 INV-6, INV-22 and INV-26, LOTTO-0009 INV-7 to INV-11, LOTTO-0014 INV-12 to INV-14 and
 INV-21, and LOTTO-0002 INV-15 to INV-18 and INV-24. CHANGELOG.md cites them
 unqualified, so the numbers do not move on a split.
@@ -1204,6 +1208,12 @@ unqualified, so the numbers do not move on a split.
   *Breaks when:* the download runs on the thread pool
   (`--break quit_waits_for_fetch`).
 
+- **INV-154** — No request a `Supervisor` makes goes through a proxy, whatever
+  the environment names. The token stays on this machine.
+  *Test:* `tools/verify_page.py`, case `loopback_ignores_proxy`.
+  *Breaks when:* a request uses `urlopen()` or a default opener
+  (`--break loopback_through_proxy`).
+
 ## 6. Failure modes
 
 - **No system tray on the desktop**, *on the tray path*. `QSystemTrayIcon.isSystemTrayAvailable()`
@@ -1334,6 +1344,8 @@ verification block — five commands — is what a contributor actually runs.
 | `tray_toggle_stays_usable`, `tray_startup_failures_reap`, `stop_never_raises_or_misses`, `no_tray_ends_on_signal` | LOTTO-0118: §4.2, §4.3, §6 |
 | `tray_says_what_failed` | LOTTO-0003 INV-152; §4.3's tooltip; §6's no-browser notice |
 | `quit_does_not_wait_for_fetch` | INV-153 |
+| `loopback_ignores_proxy` | INV-154 |
+| `broken_reply_is_not_the_end` | §4.6 case 2 |
 | `evening_check_when_due` | INV-102 |
 | `evening_check_reports_only_wins` | INV-103 |
 
@@ -1551,6 +1563,8 @@ without shipping a second `serve.py`.
 | §6 the tray exiting non-zero with no system tray, and SIGTERM ending it while the message shows | `tools/verify_page.py::no_tray_ends_on_signal`, on Qt's offscreen platform with the answer forced |
 | §4.3 the tooltip back at rest after an action, a failed refresh shown as a fault, and §6 an `open_browser()` that raises blamed on the browser | `tools/verify_page.py::tray_says_what_failed`, on Qt's offscreen platform |
 | INV-153 a quit not waiting for *Fetch older results* | `tools/verify_page.py::quit_does_not_wait_for_fetch` |
+| INV-154 no request through a proxy | `tools/verify_page.py::loopback_ignores_proxy` |
+| §4.6 case 2, and `is_ready()`, waiting past a broken reply | `tools/verify_page.py::broken_reply_is_not_the_end` |
 | INV-102 when the evening check is due | `tools/verify_page.py::evening_check_when_due` |
 | INV-103 what the evening check says | `tools/verify_page.py::evening_check_reports_only_wins` |
 | §4.8 the tray running the check on its poll, and showing what it is handed | **nothing** — `tray.py` needs a display. Code review only |

@@ -1500,6 +1500,117 @@ def arrival_refresh_waits_its_turn():
          "a stopped server still owed a refresh after its start built one")
 
 
+def _raw_server(answers):
+    """A loopback server sending each connection the next of `answers`, the last
+    one repeatedly. Returns (socket to close, port, requests seen)."""
+    srv = socket.create_server(("127.0.0.1", 0))
+    seen = []
+
+    def run():
+        while True:
+            try:
+                conn, _addr = srv.accept()
+            except OSError:
+                return  # closed by the case
+            with conn:
+                conn.settimeout(5)
+                try:
+                    seen.append(conn.recv(65536))
+                    conn.sendall(answers[min(len(seen), len(answers)) - 1])
+                except OSError:
+                    pass
+
+    threading.Thread(target=run, daemon=True).start()
+    return srv, srv.getsockname()[1], seen
+
+
+def _raw_answer(body, length=None):
+    return (f"HTTP/1.1 200 OK\r\nConnection: close\r\n"
+            f"Content-Length: {len(body) if length is None else length}\r\n\r\n"
+            f"{body}").encode()
+
+
+def loopback_ignores_proxy():
+    """INV-154 — a session's http_proxy never sees a request to our own server,
+    nor its token."""
+    temp_home()
+    idle = json.dumps({"building": False, "stale": False, "found": None})
+    proxy, proxy_port, leaked = _raw_server([_raw_answer(idle)])
+    own, port, seen = _raw_server([_raw_answer(idle)])
+    names = ("http_proxy", "HTTP_PROXY", "no_proxy", "NO_PROXY", "all_proxy", "ALL_PROXY")
+    before = {n: os.environ.pop(n) for n in names if n in os.environ}
+    os.environ["http_proxy"] = f"http://127.0.0.1:{proxy_port}"
+    try:
+        sup = supervise.Supervisor(port=port)
+        sup.token = "tok"
+        if broken("loopback_through_proxy"):
+            sup._opener = urllib.request.build_opener()
+        ready = sup.is_ready(timeout=5)
+        outcome = sup.refresh(timeout=5, interval=0.05)
+    finally:
+        del os.environ["http_proxy"]
+        os.environ.update(before)
+        proxy.close()
+        own.close()
+    need(not leaked, f"{len(leaked)} requests went to the proxy")
+    need(ready and outcome == supervise.REFRESH_DONE and len(seen) == 3,
+         f"the server saw {len(seen)} requests, and refresh() gave {outcome!r}")
+
+
+def broken_reply_is_not_the_end():
+    """LOTTO-0013 §4.6 case 2 — a reply cut short, or one that is not HTTP, is
+    waited past by is_ready() and refresh() alike."""
+    temp_home()
+    if broken("broken_reply_escapes"):
+        supervise.NO_ANSWER = (urllib.error.URLError, OSError)
+    idle = _raw_answer(json.dumps({"building": False, "stale": False, "found": None}))
+    garbled = b"not http at all\r\n\r\n"
+    # is_ready: garbled, answered. refresh: the POST, a short reply, the end.
+    srv, port, _seen = _raw_server(
+        [garbled, idle, idle, _raw_answer('{"build', length=500), idle])
+    try:
+        sup = supervise.Supervisor(port=port)
+        sup.token = "tok"
+        try:
+            need(sup.is_ready(timeout=5), "a server that then answered read as not ready")
+            outcome = sup.refresh(timeout=5, interval=0.05)
+        except http.client.HTTPException as exc:
+            raise Fail(f"one broken reply ended the wait: {exc!r}") from None
+        need(outcome == supervise.REFRESH_DONE, f"refresh() gave {outcome!r}")
+    finally:
+        srv.close()
+
+
+def bad_settings_fall_back():
+    """LOTTO-0002 §4.7 — a value of the wrong kind in settings.json yields its
+    default, and a relative $XDG_CONFIG_HOME is ignored."""
+    temp_home()
+    if broken("settings_value_unchecked"):
+        # RED-TEST: the lookup alone, which a list or an object makes raise.
+        real_read = supervise.read_settings
+
+        def unchecked():
+            with open(supervise.settings_path(), encoding="utf-8") as fh:
+                hash(json.load(fh).get("wifi_refresh"))  # what the lookup does first
+            return real_read()
+        supervise.read_settings = unchecked
+    if broken("relative_config_home"):
+        supervise.config_home = lambda: (
+            os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"))
+    for bad in (["always"], {"always": 1}, 1, None, "sometimes"):
+        supervise.paths.write_atomic(supervise.settings_path(), json.dumps(
+            {"wifi_refresh": bad, "open_on_start": True}))
+        try:
+            got = supervise.read_settings()
+        except TypeError as exc:
+            raise Fail(f"wifi_refresh={bad!r} raised out of the reader: {exc}") from None
+        need(got["wifi_refresh"] == supervise.WIFI_REFRESH_DEFAULT and got["open_on_start"],
+             f"wifi_refresh={bad!r} read as {got}")
+    os.environ["XDG_CONFIG_HOME"] = "relative"
+    need(supervise.config_home() == os.path.expanduser("~/.config"),
+         f"a relative $XDG_CONFIG_HOME was used: {supervise.config_home()!r}")
+
+
 def nothing_in_the_url():
     """INV-21 — no ticket data in any URL, fragment or title; no-store on all."""
     temp_home()
@@ -5501,6 +5612,9 @@ CASES = [
     ("nothing_in_the_url", "INV-21", nothing_in_the_url),
     ("refresh_reports_the_build", "INV-23", refresh_reports_the_build),
     ("arrival_refresh_waits_its_turn", "INV-150", arrival_refresh_waits_its_turn),
+    ("loopback_ignores_proxy", "INV-154", loopback_ignores_proxy),
+    ("broken_reply_is_not_the_end", "0168", broken_reply_is_not_the_end),
+    ("bad_settings_fall_back", "0168", bad_settings_fall_back),
     ("port_from_environment", "INV-24", port_from_environment),
     ("tray_headless_when_managed", "INV-25", tray_headless_when_managed),
     ("tray_signal_reaps_children", "INV-99", tray_signal_reaps_children),
@@ -5654,6 +5768,10 @@ BREAKS = {
     "browser_error_blames_server": "tray_says_what_failed",
     "late_death_unsaid": "tray_says_what_failed",
     "quit_waits_for_fetch": "quit_does_not_wait_for_fetch",
+    "loopback_through_proxy": "loopback_ignores_proxy",
+    "broken_reply_escapes": "broken_reply_is_not_the_end",
+    "settings_value_unchecked": "bad_settings_fall_back",
+    "relative_config_home": "bad_settings_fall_back",
     "port_silent_fallback": "port_from_environment",
     "lotto_port_wins": "port_from_environment",
     "supervisor_ignores_port": "port_from_environment",

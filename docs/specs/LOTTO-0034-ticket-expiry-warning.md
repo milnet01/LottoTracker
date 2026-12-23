@@ -376,6 +376,8 @@ the read, the selection and the write run under an exclusive `flock` on the
 sidecar `expiry_warned.json.lock`, and a second tray reads what the first
 wrote. Without it both read before either wrote, and both warned.
 `tools/verify_expiry.py::two_trays_warn_once` checks it.
+Where the filesystem refuses the lock, the call goes on without it: a second tray
+might then repeat a notice, which beats giving none.
 
 Read failures follow `read_settings()`'s rule exactly: a missing, unreadable
 or malformed file yields the empty set rather than raising. The consequence is
@@ -855,6 +857,7 @@ for `verify_page.py`.
 | `sms_quiet_rule` | INV-82 |
 | `sms_quiet_notice_is_fixed` | INV-83 |
 | `two_trays_warn_once`, `tables_share_games` | LOTTO-0119: §4.5, §4.7 |
+| `lock_refused_still_warns` | §4.5 |
 | `sms_quiet_on_page` (in `tools/verify_page.py`) | INV-84 |
 | `tray_scores_an_arrival` (in `tools/verify_page.py`) | INV-151 |
 
@@ -879,8 +882,8 @@ this one does not get a weak mode.
 `expired_tickets_are_silent`, `notice_is_said_once`,
 `notice_names_nothing_else`, `state_file_is_pruned`, `unknown_game_is_loud`,
 `unsaved_state_pauses_warnings`, `malformed_ticket_is_named`,
-`tickets_load_from_any_directory`, `two_trays_warn_once` and
-`tables_share_games`. **The isolation is the injected argument §4.7 provides,
+`tickets_load_from_any_directory`, `two_trays_warn_once`,
+`tables_share_games` and `lock_refused_still_warns`. **The isolation is the injected argument §4.7 provides,
 not an environment variable**: `_tmp_state()` returns a path under
 `tempfile.mkdtemp()`, and the verifier never sets `$XDG_CONFIG_HOME`.
 
@@ -971,6 +974,7 @@ would silently destroy the feature it exists to check, before every push.
 | A draw day changing in the real world | **nothing in production** — INV-49 catches it only when the verifier is run. Accepted, as for `TIER_PRICES`. |
 | §4.5's write-before-notice ORDERING | **nothing** — inside `expiry_notices()` both orderings look identical to two successive calls, so INV-53 catches the write being removed and not its being moved. Observing it needs the process to die between the two statements. Held by the paragraph in §4.5. |
 | `DISPLAY_NAME` covering every `DRAW_DAYS` key, and a game in one table only reading as unknown (§4.7) | `tools/verify_expiry.py::tables_share_games` |
+| A filesystem that refuses the lock costing no warning (§4.5) | `tools/verify_expiry.py::lock_refused_still_warns` |
 | Two trays saying a notice once (§4.5's lock) | `tools/verify_expiry.py::two_trays_warn_once` |
 | `ndraws` above `tickets.MAX_DRAWS` refused at parse (§4.1) | `tools/verify_expiry.py::huge_draw_count_is_refused` |
 
