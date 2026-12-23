@@ -3836,6 +3836,16 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   inside app.exec(), so the queued quit ends it;
   verify_page.py::no_tray_ends_on_signal was red (SIGTERM did not end
   it) before the fix and green after.
+  (z) Seen 2026-12-23 while recording trailer clips of 1.2.0. Two page flaws,
+  neither fixed.
+  - **The Undo button is cut off on a common window size.** On the Wins tab,
+    Accepted by you is 1428 px wide in a 1400 px box, so Undo needs a
+    sideways scroll. Measured with demo_page.py's model at window widths
+    1441, 1536, 1600, 1707 and 1920; fine at 1280, 1440 and 2560. The
+    Not yet paid and Paid tables fit at every one.
+  - **Not yet paid says "see the banner above" when there is no banner.**
+    With every entry checkable and no win waiting, the sentence still ends
+    that way, and page.py draws no banner.
   Source: cold-eyes-2026-08-01 loop 3.
 
 - ✅ [LOTTO-0026] **A feed-side rename of `MATCH n` scores every line as a loss.**
