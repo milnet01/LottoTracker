@@ -541,7 +541,7 @@ def android_routes_need_token():
                    ({"Cookie": "other=" + tok}, "right value, wrong cookie name"),
                    ({"X-Lotto-Token": "phonetoken-abcde"}, "wrong header")]
         for hdrs, label in refused:
-            for path in ("/", "/status"):
+            for path in ("/", "/status", "/style.css"):
                 st, _h, body = req(port, "GET", path, host=host, headers=hdrs)
                 need(st == 403, f"GET {path} ({label}): expected 403, got {st}")
                 need(body == b"", f"GET {path} ({label}): the 403 carries a body")
@@ -553,8 +553,9 @@ def android_routes_need_token():
             # The converse, so the refusals above are about the token and not
             # about a page that carried no ticket in the first place.
             need(SENTINEL.encode() in body, f"GET / ({label}): no ticket on the page")
-            st, _h, _b = req(port, "GET", "/status", host=host, headers=hdrs)
-            need(st == 200, f"GET /status ({label}): expected 200, got {st}")
+            for path in ("/status", "/style.css"):
+                st, _h, _b = req(port, "GET", path, host=host, headers=hdrs)
+                need(st == 200, f"GET {path} ({label}): expected 200, got {st}")
         st, _h, _b = req(port, "POST", "/refresh", host=host,
                          headers={"Cookie": f"lotto_token={tok}"})
         need(st == 403, f"POST /refresh with the cookie alone: expected 403, got {st}")
@@ -3198,7 +3199,8 @@ def latest_first_and_sortable():
 def page_follows_window_width():
     """INV-86 — a centred column, 75% of a wide window; cards on a narrow one."""
     html = render_pure(fixture_model())
-    column = re.search(r"\.column\{([^}]*)\}", html)
+    css = page.stylesheet(None)
+    column = re.search(r"\.column\{([^}]*)\}", css)
     if column is None:
         raise Fail("there is no column rule")
     need("margin:0 auto" in column.group(1), "the column is not centred")
@@ -3207,20 +3209,20 @@ def page_follows_window_width():
     need("max-width:100%" in column.group(1),
          "the column can run wider than a narrow window")
     need('<main class="column">' in html, "the page does not sit in the column")
-    media = re.search(r"@media\(max-width:[0-9.]+rem\)\{(.*?)\n\}", html, re.S)
+    media = re.search(r"@media\(max-width:[0-9.]+rem\)\{(.*?)\n\}", css, re.S)
     if media is None:
         raise Fail("nothing changes the layout on a narrow window")
     need(".cards td{" in media.group(1) and "display:block" in media.group(1),
          "a narrow window does not stack the rows into cards")
     # A window between the two figures would get a table its column cannot hold.
-    need(html.count("(max-width:99rem)") == 2,
+    need(css.count("(max-width:99rem)") == 2,
          "the cards do not start where the column stops fitting the widest table")
     need("attr(data-label)" in media.group(1),
          "a card's lines carry no labels")
     need('class="tablewrap cards"' in html,
          "the ticket tables are not marked as cards")
     # The columns the user saw wrapping: dates and money must stay on one line.
-    need(".cards th,.cards td{white-space:nowrap}" in html,
+    need(".cards th,.cards td{white-space:nowrap}" in css,
          "ordinary cells can still wrap")
 
 
@@ -3261,7 +3263,7 @@ def tabs_never_hide_a_warning():
     need(html.count('aria-selected="true"') == 1, "not exactly one tab is selected")
     need(html.count('class="tabpanel on"') == 1, "not exactly one panel starts open")
     # With no script, every section must stay on the page: only `.js` hides.
-    need(".js .tabpanel:not(.on){display:none}" in html
+    need(".js .tabpanel:not(.on){display:none}" in page.stylesheet(None)
          and 'className="js"' in html.split("<body>", 1)[0],
          "the hiding rule does not depend on the script running")
     need('href="#' not in html, "a link would put a fragment in the URL")
@@ -3806,7 +3808,7 @@ def filters_say_what_they_hide():
 
 
 def app_icon_in_page():
-    """INV-87 — the browser tab shows the app's own icon, with no fifth route."""
+    """INV-87 — the browser tab shows the app's own icon, with no route for it."""
     import base64
 
     temp_home()
@@ -3828,7 +3830,7 @@ def app_icon_in_page():
                 need(serve.refresh(state, build), "the opening refresh was declined")
                 need(state.wait_idle(5), "the opening build did not finish")
         need(req(port, "GET", "/favicon.ico", host=host)[0] == 404,
-             "a fifth route answers: LOTTO-0014 allows four")
+             "the icon has a route: LOTTO-0014 §4.1 names none for it")
     finally:
         srv.shutdown()
     need('rel="icon"' not in render_pure(fixture_model()),
@@ -3836,30 +3838,92 @@ def app_icon_in_page():
 
 
 def typeface_in_page():
-    """INV-96 — the page carries its own typeface, with no fifth route, and works without."""
+    """INV-96 — the stylesheet carries the page's own typeface, and works without."""
     import base64
 
     temp_home()
     srv, _state, port, _t = serve_on(lambda: fixture_model())
     try:
-        page_bytes = req(port, "GET", "/", host=f"127.0.0.1:{port}")[2].decode()
+        style = req(port, "GET", "/style.css", host=f"127.0.0.1:{port}")[2].decode()
     finally:
         srv.shutdown()
     face = re.search(r'@font-face\{[^}]*src:url\(data:font/woff2;base64,([A-Za-z0-9+/=]+)\)',
-                     page_bytes)
+                     style)
     if face is None:
-        raise Fail("the page carries no typeface")
+        raise Fail("the stylesheet carries no typeface")
     font_dir = os.path.join(ROOT, "fonts")
     with open(os.path.join(font_dir, "AtkinsonHyperlegibleNext-latin-wght.woff2"), "rb") as fh:
         need(base64.b64decode(face.group(1)) == fh.read(),
-             "the typeface on the page is not the file in fonts/")
+             "the stylesheet's typeface is not the file in fonts/")
     need(os.path.exists(os.path.join(font_dir, "OFL.txt")),
          "the typeface ships without its licence, which its licence requires")
-    bare = render_pure(fixture_model())
+    bare = page.stylesheet(None)
     need("@font-face" not in bare,
          "page.py found a typeface nobody gave it, so it read the disk")
     need(re.search(r'body\{font:[^;}]*"Atkinson Hyperlegible Next",system-ui,sans-serif', bare),
          "with no typeface file the page has no system font to fall back on")
+
+
+def style_is_kept():
+    """INV-143 — the browser may keep the stylesheet, and nothing else.
+
+    Only at the address the page names, which carries a hash of the content:
+    a changed stylesheet gets a new address, so a kept one is never stale.
+    """
+    temp_home()
+    if broken("style_not_kept"):
+        serve.KEPT_HEADERS = serve.SECURITY_HEADERS
+    if broken("style_address_fixed"):
+        import types
+        serve.hashlib = types.SimpleNamespace(
+            sha256=lambda data: types.SimpleNamespace(hexdigest=lambda: "0" * 64))
+
+    def address_and(check):
+        srv, state, port, _t = serve_on(lambda: fixture_model())
+        host = f"127.0.0.1:{port}"
+        try:
+            state.finish(fixture_model())
+            _st, hdrs, body = req(port, "GET", "/", host=host)
+            check_headers(hdrs, "GET /")  # the page itself: no-store
+            html = body.decode()
+            need(SENTINEL in html, "the fixture page shows no ticket")
+            need("<style" not in html and "@font-face" not in html,
+                 "the page still sends its styles with every load")
+            links = re.findall(r'<link rel="stylesheet" href="([^"]+)">', html)
+            need(len(links) == 1, f"the page names {len(links)} stylesheets")
+            if check:
+                check(port, host, links[0])
+            return links[0]
+        finally:
+            srv.shutdown()
+
+    def served(port, host, address):
+        st, hdrs, body = req(port, "GET", address, host=host)
+        low = {k.lower(): v for k, v in hdrs.items()}
+        need(st == 200, f"GET {address}: got {st}")
+        need(low.get("content-type") == "text/css; charset=utf-8",
+             f"the stylesheet is served as {low.get('content-type')!r}")
+        kept = low.pop("cache-control", "")
+        need("immutable" in kept and "max-age=" in kept and "private" in kept,
+             f"the browser may not keep the stylesheet: {kept!r}")
+        check_headers({**low, "Cache-Control": "no-store"}, "GET /style.css")
+        need(not set(low) - EXPECTED_HEADERS - {"content-type"}, "an unexpected header")
+        need(body.decode() == page.stylesheet(serve.APP_FONT), "not the page's stylesheet")
+        need(SENTINEL.encode() not in body, "the stylesheet holds a ticket")
+        for other in ("/style.css", "/style.css?v=old"):
+            st, hdrs, _b = req(port, "GET", other, host=host)
+            need(st == 200, f"GET {other}: got {st}")
+            check_headers(hdrs, f"GET {other}")
+
+    first = address_and(served)
+    need(address_and(None) == first, "the address changes though the styles did not")
+    real_css = page.CSS
+    try:
+        page.CSS = real_css + "/* changed */"
+        need(address_and(None) != first,
+             "changed styles keep the old address, so the browser shows the old ones")
+    finally:
+        page.CSS = real_css
 
 
 def matched_balls_marked():
@@ -4080,6 +4144,9 @@ def android_page_wording():
         html = render_pure(dict(model, platform="android")).lower()
         for word in DESKTOP_WORDS:
             need(word not in html, f"{name}: the phone's page says {word!r}")
+    for word in DESKTOP_WORDS:
+        need(word not in page.stylesheet(None).lower(),
+             f"the phone's stylesheet says {word!r}")
     desktop = {n: render_pure(dict(m, platform="desktop")) for n, m in states.items()}
     need("KDE Connect" in desktop["no_dump"], "the desktop no-messages notice lost its way in")
     need("tray menu" in desktop["no_archive"], "the desktop older-results notice lost its menu")
@@ -4145,9 +4212,11 @@ def android_return_rule():
 def android_return_state():
     """LOTTO-0106 INV-142 — what returning to the app keeps, clears and measures.
 
-    resume() with a stand-in server: it clears the re-buy pause, counts an
-    interval by a clock that runs while the phone sleeps, and it, refresh() and
-    stop_server() wait their turn while another thread holds the server.
+    resume() with stand-in servers and serve.refresh() run on the spot: it
+    clears the re-buy pause, counts an interval by a clock that runs while the
+    phone sleeps, and remembers a message that a return on mobile data could
+    not rebuild for. It, refresh() and stop_server() act on the server that is
+    running once the lock is theirs, not on one they read before waiting.
     """
     import contextlib
     import threading
@@ -4157,44 +4226,88 @@ def android_return_state():
     import android_entry
     import supervise
     rebuilt = []
-    server = types.SimpleNamespace(shutdown=lambda: None, server_close=lambda: None)
-    real = (android_entry._rebuild, supervise.read_settings, time.clock_gettime,
-            android_entry._lock, android_entry._elapsed)
+
+    def refresh_now(state, builder):
+        rebuilt.append(state)
+        builder()
+        return True
+
+    def running(name):
+        closed = []
+        server = types.SimpleNamespace(shutdown=lambda: closed.append(name),
+                                       server_close=lambda: None)
+        state = types.SimpleNamespace(stale=False, name=name, closed=closed)
+        return (server, state, 1, name)
+
+    asleep = [0]
+    real = (serve.refresh, serve.build_model, supervise.read_settings,
+            time.clock_gettime, android_entry._lock, android_entry._elapsed)
     try:
-        android_entry._rebuild = lambda state: rebuilt.append(state) or True
+        serve.refresh = refresh_now
+        serve.build_model = lambda: {}
         supervise.read_settings = lambda: {"wifi_refresh": "hourly"}
-        # The phone slept for two hours: only the clock that counts sleep moved.
-        asleep = 2 * 60 * 60
+        # Only the clock that counts sleep moves while the phone is asleep.
         time.clock_gettime = lambda clock: time.monotonic() + (
-            asleep if clock == time.CLOCK_BOOTTIME else 0)
+            asleep[0] if clock == time.CLOCK_BOOTTIME else 0)
         if broken("clock_stops_asleep"):
             android_entry._elapsed = time.monotonic
-        android_entry._running = (server, types.SimpleNamespace(stale=False), 1, "t")
-        android_entry._built_at = time.monotonic()
+        android_entry._running = running("first")
+        android_entry._unread = False
+        android_entry._build()
         supervise._warn_state_unsaved = True
         got = android_entry.resume(0, False)
-        need(got == (1, "t"), f"resume() returned {got!r}")
+        need(got == (1, "first"), f"resume() returned {got!r}")
         if broken("return_keeps_pause"):
             supervise._warn_state_unsaved = True
         need(not supervise._warn_state_unsaved,
              "the re-buy pause survived a return to the app")
+        need(not rebuilt, "an hourly choice rebuilt at once")
+        asleep[0] = 2 * 60 * 60
+        android_entry.resume(0, False)
         need(len(rebuilt) == 1, "an hourly choice did not rebuild after two hours asleep")
+        android_entry.resume(0, False)
+        need(len(rebuilt) == 1, "a build did not restart the hour")
+
+        # A ticket SMS read on mobile data waits for the next Wi-Fi return.
+        real_append = android_entry.watch_sms.append_new
+
+        def wrote_one(messages, path=""):
+            return 1
+        android_entry.watch_sms.append_new = wrote_one
+        try:
+            android_entry.import_messages([])
+        finally:
+            android_entry.watch_sms.append_new = real_append
+        android_entry.resume(1, True)
+        need(len(rebuilt) == 1, "a return on mobile data rebuilt")
+        if broken("import_forgotten"):
+            android_entry._unread = False
+        android_entry.resume(0, False)
+        need(len(rebuilt) == 2, "a ticket imported on mobile data never reached the page")
+
         if broken("server_unlocked"):
             android_entry._lock = contextlib.nullcontext()
-        held = android_entry._lock
-        for fn, args in ((android_entry.resume, (0, True)), (android_entry.refresh, ()),
+        asleep[0] += 2 * 60 * 60  # so resume() rebuilds
+        for fn, args in ((android_entry.resume, (0, False)), (android_entry.refresh, ()),
                          (android_entry.stop_server, ())):
-            with held:
+            android_entry._running = running("old")
+            before = len(rebuilt)
+            with android_entry._lock:
                 other = threading.Thread(target=fn, args=args, daemon=True)
                 other.start()
                 other.join(0.2)
                 need(other.is_alive(), f"{fn.__name__}() did not wait for the other thread")
+                android_entry._running = new = running("new")
             other.join(5)
             need(not other.is_alive(), f"{fn.__name__}() never finished")
+            used = new[1].closed if fn is android_entry.stop_server else [
+                s.name for s in rebuilt[before:]]
+            need(used == ["new"], f"{fn.__name__}() acted on {used}, not the running server")
     finally:
-        (android_entry._rebuild, supervise.read_settings, time.clock_gettime,
-         android_entry._lock, android_entry._elapsed) = real
+        (serve.refresh, serve.build_model, supervise.read_settings,
+         time.clock_gettime, android_entry._lock, android_entry._elapsed) = real
         android_entry._running = android_entry._built_at = None
+        android_entry._unread = False
         supervise._warn_state_unsaved = False
 
 
@@ -4430,10 +4543,9 @@ def page_values_escaped():
     """LOTTO-0124 — the typeface reaches the stylesheet only as a woff2 data:
     address, and a ticket's count of draws to come is escaped."""
     hostile = 'data:font/woff2;base64,QUJD) format("woff2")}body{display:none}/*'
-    html = render_pure(fixture_model(font=hostile))
-    need("body{display:none}" not in html,
+    need("body{display:none}" not in page.stylesheet(hostile),
          "a font value carrying ) and } rewrote the page's stylesheet")
-    need("@font-face" in render_pure(fixture_model(font="data:font/woff2;base64,QUJD")),
+    need("@font-face" in page.stylesheet("data:font/woff2;base64,QUJD"),
          "a well-formed font address was refused")
     entry = dict(fixture_model()["entries"][0], draws_remaining=_Shown(9))
     html = render_pure(fixture_model(entries=[entry]))
@@ -4718,6 +4830,7 @@ CASES = [
     ("page_follows_window_width", "INV-86", page_follows_window_width),
     ("app_icon_in_page", "INV-87", app_icon_in_page),
     ("typeface_in_page", "INV-96", typeface_in_page),
+    ("style_is_kept", "INV-143", style_is_kept),
     ("tabs_never_hide_a_warning", "INV-89", tabs_never_hide_a_warning),
     ("sections_fold", "INV-115", sections_fold),
     ("estimate_is_said", "INV-90", estimate_is_said),
@@ -4763,6 +4876,8 @@ BREAKS = {
     "no_cards": "page_follows_window_width",
     "no_icon": "app_icon_in_page",
     "no_font": "typeface_in_page",
+    "style_not_kept": "style_is_kept",
+    "style_address_fixed": "style_is_kept",
     "warning_in_a_tab": "tabs_never_hide_a_warning",
     "section_not_folded": "sections_fold",
     "division_gap_hidden": "division_gap_shown",
@@ -4803,6 +4918,7 @@ BREAKS = {
     "clock_stops_asleep": "android_return_state",
     "return_keeps_pause": "android_return_state",
     "server_unlocked": "android_return_state",
+    "import_forgotten": "android_return_state",
     "settings_write_one_key": "wifi_choice_stored",
     "wifi_choice_unmarked": "wifi_choice_stored",
     "reflect_path": "no_reflected_headers",

@@ -16,7 +16,8 @@ to false.
 --break NAME plants one defect in what was read, after reading it, and the
 named case must then fail: `data_file` adds a dump, `renamed_in_python` a file
 under another name beside the app's Python, `renamed_elsewhere` a ticket
-reference in a file outside it, `extra_permission` and `sdk23_permission` a
+reference in a file outside it, `known_content` a file with the content of a
+data file, `extra_permission` and `sdk23_permission` a
 permission in each form aapt2 prints, `backup_on` drops allowBackup="false".
 """
 
@@ -24,7 +25,6 @@ import glob
 import hashlib
 import io
 import os
-import pathlib
 import re
 import subprocess
 import sys
@@ -66,7 +66,7 @@ PERMISSIONS = {
 }
 
 BREAKS = ("data_file", "renamed_in_python", "renamed_elsewhere",
-          "extra_permission", "sdk23_permission", "backup_on")
+          "known_content", "extra_permission", "sdk23_permission", "backup_on")
 
 
 class Fail(Exception):
@@ -88,17 +88,13 @@ def members(data, prefix=""):
 
 
 def python_sources():
-    """The files android/python-sources.txt lists, globs expanded."""
+    """The files android/python-sources.txt lists."""
     with open(SOURCES, encoding="utf-8") as fh:
         lines = [ln.strip() for ln in fh]
-    listed = set()
-    for pattern in lines:
-        if not pattern or pattern.startswith("#"):
-            continue
-        hits = [str(p.relative_to(ROOT)) for p in pathlib.Path(ROOT).glob(pattern)]
-        if not hits:
-            raise Fail(f"python-sources.txt lists {pattern}, which matches no file")
-        listed.update(hits)
+    listed = {ln for ln in lines if ln and not ln.startswith("#")}
+    missing = sorted(p for p in listed if not os.path.isfile(os.path.join(ROOT, p)))
+    if missing:
+        raise Fail(f"python-sources.txt lists {', '.join(missing)}, which is no file")
     return listed
 
 
@@ -207,7 +203,13 @@ def main(argv):
             found.append(("assets/notes.txt", b"VAS" + b"1" * 11))
         if not any(name.startswith(APP_PYTHON) for name, _ in found):
             raise Fail(f"no {APP_PYTHON} in the APK, so its Python was not checked")
-        leaks = data_leaks(found, python_sources(), local_data())
+        known = local_data()
+        if broken == "known_content":
+            found.append(("assets/notes.bin", b"planted"))
+            known = known | {digest(b"planted")}
+        elif not known:
+            print("  NOTE  this folder holds no data file, so no content was compared")
+        leaks = data_leaks(found, python_sources(), known)
         if leaks:
             raise Fail(f"data files in the APK: {', '.join(leaks)}")
 

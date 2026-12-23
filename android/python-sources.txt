@@ -6,7 +6,8 @@
 # included. find_lotto_sms.py is left out: only watch_sms.connect() imports it,
 # and the phone never calls connect().
 #
-# One path or glob per line, from the repository root. Read by
+# One path per line, from the repository root. No globs: a stray private file in
+# fonts/ would match one. Read by
 # android/app/build.gradle.kts, tools/build_apk.sh and tools/verify_apk.py.
 android_entry.py
 backfill.py
@@ -21,5 +22,7 @@ serve.py
 supervise.py
 tickets.py
 watch_sms.py
-icons/*.svg
-fonts/*
+icons/tray-running.svg
+icons/tray-stopped.svg
+fonts/AtkinsonHyperlegibleNext-latin-wght.woff2
+fonts/OFL.txt

@@ -36,20 +36,19 @@ tasks() {  # tasks <total> once, then tasks +1 after each step
 }
 tasks 2   # the build image, Gradle
 
-# The copy: android/ as git sees it (no Gradle output), VERSION, and the Python
-# that android/python-sources.txt lists. Made afresh, so nothing removed from
-# the list lingers.
+# The copy: android/'s files that git tracks, VERSION, and the Python that
+# android/python-sources.txt lists. An untracked file may be private, so a new
+# one needs a git add first. Made afresh, so nothing removed from the list
+# lingers.
 STAGE=build/android-src
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-git ls-files -z --cached --others --exclude-standard android |
+git ls-files -z android |
     xargs -0 cp --parents -t "$STAGE"
 cp VERSION "$STAGE/"
-while IFS= read -r pattern; do
-    case $pattern in '' | '#'*) continue ;; esac
-    # Unquoted on purpose: a line may be a glob.
-    # shellcheck disable=SC2086
-    cp --parents -t "$STAGE" $pattern
+while IFS= read -r source; do
+    case $source in '' | '#'*) continue ;; esac
+    cp --parents -t "$STAGE" "$source"
 done < android/python-sources.txt
 
 # Rootless podman maps the container's root to the user, so build/ stays

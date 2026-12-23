@@ -64,8 +64,12 @@ WIFI_INTERVAL_S = {
 _lock = threading.RLock()
 # The running server and its state, or None. Set by start_server() only.
 _running: tuple[ThreadingHTTPServer, serve.State, int, str] | None = None
-# _elapsed() when the last build started, or None before the first.
+# _elapsed() when the last build started, or None before the first. Set by
+# _build(), so a build the page's own button starts counts too.
 _built_at: float | None = None
+# Whether a message was imported that no build has read yet. A return that may
+# not rebuild (mobile data, a build already running) leaves it for the next.
+_unread = False
 # The date of the newest inbox row this process has imported, in ms, or 0.
 # In memory only: an update to the app that widens watch_sms.wanted() starts a
 # new process, which must read again what the old filter refused.
@@ -112,16 +116,24 @@ def import_messages(rows: Iterable[tuple[str, int, str]]) -> int:
     filter. The dump is named at the call, not by append_new()'s default, so
     a test can point it elsewhere. Kotlin calls this before start_server().
     """
-    global _read_to
+    global _read_to, _unread
     paths.ensure_data()
     # Plain Python values whatever the bridge handed over.
     clean = [(str(a), int(d), str(b)) for a, d, b in rows]
     written = watch_sms.append_new(clean, watch_sms.DUMP)
-    # A row dated ahead of now is ignored, as high_water() does: it would hide
-    # every real message until its date came.
-    now_ms = int(time.time() * 1000)
-    _read_to = max([_read_to] + [d for _a, d, _b in clean if d <= now_ms])
+    _read_to = max([_not_ahead(_read_to)] + [_not_ahead(d) for _a, d, _b in clean])
+    if written:
+        with _lock:
+            _unread = True
     return written
+
+
+def _not_ahead(date_ms: int) -> int:
+    """`date_ms`, or 0 when it is later than now, as high_water() judges it.
+
+    A row dated by a fast clock would hide every real message until its date.
+    """
+    return date_ms if date_ms <= int(time.time() * 1000) else 0
 
 
 def since_ms() -> int:
@@ -132,7 +144,7 @@ def since_ms() -> int:
     the first open reads the whole inbox. The day of overlap is absorbed by
     append_new()'s (date, body) key.
     """
-    newest = max(watch_sms.high_water(watch_sms.DUMP), _read_to)
+    newest = max(watch_sms.high_water(watch_sms.DUMP), _not_ahead(_read_to))
     return max(0, newest - DAY_MS)
 
 
@@ -150,26 +162,28 @@ def start_server() -> tuple[int, str]:
         paths.ensure_data()
         port = supervise.free_port()
         token = secrets.token_urlsafe(32)
-        server, state = serve.make_server(serve.build_model, token, port,
+        server, state = serve.make_server(_build, token, port,
                                           token_on_every_route=True,
                                           battery_saver=battery_saver)
         state.restore(paths.MODEL)
         # Bound before the build, as in serve.main(): the page answers at once.
-        _rebuild(state)
+        serve.refresh(state, _build)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         _running = (server, state, port, token)
         return port, token
 
 
-def _rebuild(state: serve.State) -> bool:
-    """serve.refresh(), noting when it started; -> whether it started.
+def _build() -> serve.Record:
+    """serve.build_model(), noting that a build has started.
 
-    Called with _lock held."""
-    global _built_at
-    started = serve.refresh(state, serve.build_model)
-    if started:
+    The one builder every start uses, the page's POST /refresh included. Runs
+    on the build's own thread, before the dump is read, so a message imported
+    from here on is marked unread again."""
+    global _built_at, _unread
+    with _lock:
         _built_at = _elapsed()
-    return started
+        _unread = False
+    return serve.build_model()
 
 
 def should_rebuild(written: int, metered: bool, choice: str,
@@ -204,9 +218,9 @@ def resume(written: int, metered: bool) -> tuple[int, str] | None:
         supervise._warn_state_unsaved = False
         _server, state, port, token = _running
         choice = supervise.read_settings()["wifi_refresh"]
-        if should_rebuild(int(written), bool(metered), choice,
+        if should_rebuild(max(int(written), int(_unread)), bool(metered), choice,
                           _built_at, _elapsed(), failed=state.stale):
-            _rebuild(state)
+            serve.refresh(state, _build)
         return port, token
 
 
@@ -227,7 +241,7 @@ def refresh() -> str:
         if _running is None:
             # Kotlin's menu is on the page, which the first open's server serves.
             return supervise.refresh_message(supervise.REFRESH_FAILED)
-        started = _rebuild(_running[1])
+        started = serve.refresh(_running[1], _build)
     return supervise.refresh_message(
         supervise.REFRESH_RUNNING if started else supervise.REFRESH_BUSY)
 
@@ -238,7 +252,7 @@ def fetch_older() -> str:
     outcome = supervise.fetch_older()
     with _lock:
         if outcome == supervise.FETCH_DONE and _running is not None:
-            _rebuild(_running[1])
+            serve.refresh(_running[1], _build)
     return supervise.FETCH_MESSAGE[outcome]
 
 

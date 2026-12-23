@@ -1203,7 +1203,8 @@ def android_import():
             if since != 1767936736697 - android_entry.DAY_MS:
                 print(f"  SINCE: since_ms() is {since}, not a day before the newest read")
                 bad += 1
-            android_entry._read_to = 0
+            # A clock set right after a message was read by a fast one.
+            android_entry._read_to = ahead
             since = android_entry.since_ms()
             if since != 1767936736696 - android_entry.DAY_MS:
                 print(f"  SINCE: a new process asks from {since}, not the dump's newest")

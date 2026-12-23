@@ -43,7 +43,10 @@ POOL_NAMES = {
 }
 
 
-# The one shape of typeface address render() puts in the stylesheet.
+# Where serve.py answers with stylesheet().
+STYLE_PATH = "/style.css"
+
+# The one shape of typeface address stylesheet() accepts.
 FONT_ADDRESS = re.compile(r"data:font/woff2;base64,[A-Za-z0-9+/]+=*")
 
 
@@ -1260,8 +1263,8 @@ def _wifi_refresh(model):
     )
     return (
         "<h3>Updating results</h3>"
-        '<p class="muted">On mobile data the app never downloads results by '
-        "itself: use Refresh results in the ⋮ menu.</p>"
+        '<p class="muted">On mobile data, switching back to the app downloads '
+        "nothing: use Refresh results in the ⋮ menu.</p>"
         '<div class="row"><label for="wifi_refresh">On Wi-Fi, download new '
         f'results</label> <select id="wifi_refresh">{opts}</select></div>'
     )
@@ -2085,6 +2088,23 @@ REFRESH_ACTIONS = (
 )
 
 
+def stylesheet(font):
+    """The page's whole stylesheet: the typeface, every colour theme, the rules.
+
+    The browser keeps this between loads (INV-143), so it may hold nothing of
+    a ticket: it takes no model. `font` is the typeface as a data: address, or
+    None, when the stack in BASE_CSS falls through to the system's own font.
+    """
+    # Only a woff2 data: address, whose characters cannot end the url() or
+    # the rule (LOTTO-0124).
+    face = (
+        '@font-face{font-family:"Atkinson Hyperlegible Next";font-weight:200 800;'
+        f'font-display:swap;src:url({font}) format("woff2")}}'
+        if isinstance(font, str) and FONT_ADDRESS.fullmatch(font) else ""
+    )
+    return face + CSS
+
+
 def render(model, token):
     """The model dict plus the run token -> one HTML string.
 
@@ -2095,24 +2115,15 @@ def render(model, token):
     built = model.get("built")
     building = bool(model.get("building"))
     # serve.py supplies the icon: this file reads no disk. It is a data: address
-    # rather than a route, so it needs no route of its own (LOTTO-0014).
+    # because it is a few hundred bytes, not worth a route (INV-87).
     icon = model.get("icon")
     logo = f'<img src="{_e(icon)}" alt="">' if icon else ""
-    # The same arrangement for the typeface (INV-96). Without it the stack in
-    # BASE_CSS falls through to the system's own font and nothing else changes.
-    # Only a woff2 data: address, whose characters cannot end the url() or
-    # the rule. HTML escaping is no guard inside <style>, which decodes no
-    # entities (LOTTO-0124).
-    font = model.get("font")
-    face = (
-        '@font-face{font-family:"Atkinson Hyperlegible Next";font-weight:200 800;'
-        f'font-display:swap;src:url({font}) format("woff2")}}'
-        if isinstance(font, str) and FONT_ADDRESS.fullmatch(font) else ""
-    )
     head = (
         f"<title>{TITLE}</title>"
         + (f'<link rel="icon" type="image/svg+xml" href="{_e(icon)}">' if icon else "")
-        + f"<style>{face}{CSS}</style>"
+        # Linked, not inline, so the browser can keep it (INV-143). serve.py
+        # names the address, which changes when the stylesheet does.
+        + f'<link rel="stylesheet" href="{_e(model.get("style") or STYLE_PATH)}">'
         f"<script>{THEME_BOOT}</script>"
     )
     if building and not built:

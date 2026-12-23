@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=160 -->
+<!-- ants-roadmap-id-high-water: LOTTO=161 -->
 
 # ROADMAP — LottoTracker
 
@@ -840,7 +840,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: optimize.
   Source: review-code-2026-11-28.
 
-- 📋 [LOTTO-0136] **Let the browser keep the page's font and theme styles between loads.**
+- ✅ [LOTTO-0136] **Let the browser keep the page's font and theme styles between loads.**
   Review: Codebase
   - page.py / serve.py::do_GET: the base64 font and all theme CSS are
     re-sent and re-decoded on every GET under no-store. INV-21, INV-87
@@ -849,6 +849,11 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Check: `curl -s http://127.0.0.1:4322/ | wc -c` before and after.
   Decided by the user 2026-12-05: the browser may keep the font and
   theme styles between loads. INV-21, INV-87 and INV-96 change with it.
+  Shipped 2026-12-23: serve.py answers GET /style.css, which the browser
+  keeps until its content changes; the page stays no-store. In Chrome a
+  second visit fetched only the page. Contract:
+  docs/specs/LOTTO-0002-local-web-page.md INV-143 and
+  docs/specs/LOTTO-0014-http-surface-and-security.md INV-21.
   **Layman:** Every time the page opens it re-sends its whole typeface and colour styles, and stopping that needs a design decision first.
   Kind: optimize.
   Source: review-code-2026-11-28.
@@ -1113,7 +1118,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: user-request-2026-11-28.
 
-- 📋 [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
+- 🚧 [LOTTO-0151] **Fix the Android app's permission, refresh-clock and shutdown bugs.**
   Review: Codebase
 
   - MainActivity.kt::onRequestPermissionsResult: any result with SMS
@@ -1134,6 +1139,9 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   read-through for the rest.
   Decided by the user 2026-12-05: fix these now; the release steps stay
   paused.
+  Built 2026-12-23; waits for the APK build to compile the Kotlin.
+  Contract: docs/specs/LOTTO-0106-android-app.md INV-129, INV-130,
+  INV-142.
   **Layman:** Several bugs in the paused phone app, to fix before it is ever released.
   Kind: fix.
   Source: review-code-2026-11-28.
@@ -1160,7 +1168,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Source: review-tests-2026-11-28, review-code-2026-11-28.
   Priority: 2 — every build hands the real data folder to a networked container, and the check meant to catch a leaked file misses a renamed one.
 
-- 📋 [LOTTO-0153] **Correct the Android spec and comments.**
+- ✅ [LOTTO-0153] **Correct the Android spec and comments.**
   Review: Document
 
   - LOTTO-0106 section 3 says the phone's re-buy notice names the game
@@ -1175,6 +1183,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Check: check-doc-facts on LOTTO-0106.
   Decided by the user 2026-12-05: fix these now; the release steps stay
   paused.
+  Shipped 2026-12-23 with LOTTO-0151's commit.
   **Layman:** The phone app's design notes and code comments say a few things that are not true.
   Kind: doc-fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
@@ -1253,6 +1262,19 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** The list of running jobs now shows how many steps of this project's check or build are finished.
   Kind: chore.
   Source: user-ruling-2026-12-23.
+
+- 📋 [LOTTO-0161] **Allowing SMS again while the phone app is checking must not run two checks at once.**
+  android_entry.start_server() replaces the running server without waiting
+  for its build. When a dump already exists and SMS was revoked and is
+  allowed again during that build, two builds run side by side: the first
+  can clear results.py's, history.py's and check.py's memos under the
+  second, and if it ends last it saves a model lacking the new tickets.
+  Check: a case where the replaced state's build is held open; the new
+  build must start after it ends, and the saved model must be the new one.
+  **Layman:** If you turn the phone app's SMS permission off and on again at the wrong moment, it could briefly show an older list of tickets.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 4 — a narrow window in an app that is not released.
 
 ## Core
 

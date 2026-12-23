@@ -4,6 +4,8 @@
 and by the collateral trigger; 78 verified findings fixed, 0 deferred. See §13.
 **Amended 2026-11-18** for LOTTO-0104: §1, §4.1, §4.4, INV-14, §11, §13.
 **Amended 2026-12-04** for LOTTO-0124: §4.1, §7, §11.
+**Amended 2026-12-23** for LOTTO-0136: §1, §3, §4.1, §4.3, §4.4, INV-21, §11,
+§13.
 **Amended 2026-12-07** for LOTTO-0147: §4.1, §4.3, §4.4, INV-14, §9.
 **Kind:** security.
 **Source:** ROADMAP LOTTO-0014 — split out of LOTTO-0002 on 2026-08-02, second
@@ -20,7 +22,7 @@ your lottery tickets off the page running on your own machine.*
 
 ## 1. Goal
 
-After this ships, `serve.py` answers exactly five routes and nothing else; a
+After this ships, `serve.py` answers exactly §4.1's routes and nothing else; a
 request whose `Host` header is not one this server serves gets a 421 with no
 body; a POST that changes anything must carry a secret only the real page was
 given; no caller-supplied **string** is ever echoed into a response header or a
@@ -69,18 +71,22 @@ at all and therefore what makes §4.3's token necessary. The tray-menu
 alternative would have left the HTTP surface read-only; the user chose the panel
 knowing that (LOTTO-0002 §3 records the same decision from the page's side).
 
+**Taken by the user 2026-12-05:** the browser may keep the typeface and theme
+styles between loads (LOTTO-0136). The page itself is still never stored.
+
 **Taken as part of the second split, 2026-08-02:** this document owns INV-12,
 INV-13, INV-14 and INV-21; §5 maps the rest.
 
 ## 4. Design
 
-### 4.1 The five routes, and the routing floor
+### 4.1 The routes, and the routing floor
 
-Five routes, and nothing else — every other path is 404.
+These routes, and nothing else — every other path is 404.
 
 | Method | Path | Returns | Changes state |
 |---|---|---|---|
 | GET | `/` | the page (HTML) | no |
+| GET | `/style.css` | the page's stylesheet, the same for everyone (LOTTO-0002 INV-143) | no |
 | GET | `/status` | `{"building": bool, "built": "<ISO>"\|null, "stale": bool, "requests": int, "found": {"new_wins": int, "new_cents": int}\|null}` | no |
 | POST | `/refresh` | 202 accepted, or 409 if one is already running | results only |
 | POST | `/settings` | 200 + the settings as now stored | writes or removes LOTTO-0002 §4.7's two files |
@@ -137,6 +143,7 @@ interpreter, which is not something a security boundary should volunteer.
 <!-- `requests` and `found` added by LOTTO-0019 §4.2. Both are counts, never
      ticket data: `/status` stays strictly a smaller disclosure than `GET /`. -->
 
+| `200` on `GET /style.css` | `Server`, `Date`, `Content-Type: text/css; charset=utf-8`, `Content-Length`, + the three below, but `Cache-Control: private, max-age=31536000, immutable` when the query is the current content's hash |
 | `200` on `GET /status`, `POST /settings`, `POST /accept` | `Server`, `Date`, `Content-Type: application/json`, `Content-Length`, + the three below |
 | `202` / `409` on `POST /refresh` | `Server`, `Date`, `Content-Length: 0`, + the three below |
 | `400` / `403` / `413` / `500`, and `409` on `POST /accept` | `Server`, `Date`, `Content-Length: 0`, + the three below |
@@ -147,7 +154,8 @@ interpreter, which is not something a security boundary should volunteer.
 
 "the three below" is `X-Frame-Options: DENY`,
 `Content-Security-Policy: frame-ancestors 'none'` and `Cache-Control: no-store`,
-which §4.4 puts on **every** response without exception. No response carries any
+which §4.4 puts on **every** response; the one exception is that row's
+`Cache-Control`. No response carries any
 header outside its row.
 
 **Checks run in a fixed order, and the first failure answers.** No later check
@@ -295,7 +303,7 @@ while every other case still passes.
 
 **On the phone the GETs need the token too** (LOTTO-0106 §4.4, INV-122).
 `make_server()` takes a keyword, `token_on_every_route`, default `False`. When
-`True`, `GET /` and `GET /status` answer only a request carrying the token in
+`True`, `GET /`, `GET /status` and `GET /style.css` answer only a request carrying the token in
 `X-Lotto-Token` or in a `lotto_token` cookie, and give anything else a `403`
 with no body. A POST still needs the header. Only
 `android_entry.start_server()` passes `True`; on the desktop the GETs stay open
@@ -363,8 +371,10 @@ here would be a second contract to disagree with.
 
 **Nothing about a ticket leaves in a URL, a title or a cache.** No ticket
 reference, number, amount or date appears in a URL or a query string, the
-`<title>` is the constant `Lotto Tracker`, and every response carries
-`Cache-Control: no-store`. Browsers sync history and titles to a vendor account
+`<title>` is the constant `Lotto Tracker`, and every response but the
+stylesheet carries `Cache-Control: no-store`. The stylesheet is built from
+constants and the typeface file, never from the model, so a kept copy says
+nothing of a ticket. Browsers sync history and titles to a vendor account
 and offer them to search suggestions; a URL is the one part of a local page that
 routinely escapes the machine. INV-21. This is the same rule
 `tools/verify_privacy.py` enforces for the repository, applied to the other
@@ -565,7 +575,9 @@ The gap between INV-14 and INV-21 is the split, not an omission:
 - **INV-20** — *moved to LOTTO-0013*
 
 - **INV-21** — No ticket data appears in any URL, fragment or page `<title>`,
-  and every response carries `Cache-Control: no-store`.
+  and every response carries `Cache-Control: no-store`, except `GET /style.css`
+  at its current address, which holds no ticket data (LOTTO-0002 INV-143, whose
+  case checks it).
   *Test:* `tools/verify_page.py`, case `nothing_in_the_url` — asserts `GET /`
   serves a byte-identical body with and without a query string appended, and
   that `GET /status` returns the same JSON key set and the same `stale` value
@@ -729,6 +741,7 @@ breakages, each stated precisely enough to actually go red:
 | INV-13 token on writes | `tools/verify_page.py::token_required` |
 | INV-14 no reflected data | `tools/verify_page.py::no_reflected_headers` |
 | INV-21 nothing in the URL | `tools/verify_page.py::nothing_in_the_url` |
+| INV-21's one kept response, the stylesheet | `tools/verify_page.py::style_is_kept` |
 | §4.2 `Origin` rule on POSTs, incl. absent-is-allowed | `tools/verify_page.py::token_required` |
 | §4.3 the tray's `LOTTO_TOKEN` channel | `tools/verify_page.py::token_required` — a child spawned with the variable accepts that token |
 | §4.1 404 / 405 routing floor | `tools/verify_page.py::nothing_in_the_url` |
@@ -779,3 +792,4 @@ Eighteen rows, six `nothing`.
 | 0-split | 2026-08-02 | — | — | — | — | — | **Provenance row — no reviewer was dispatched, and this is not a review loop.** Second cut of `docs/specs/LOTTO-0002-local-web-page.md`, taken by the user on 2026-08-02 after the first cut (LOTTO-0013, the tray) removed only 66 of 1,161 lines and left the page half at 1,095. The seam here is subject rather than invariant count: this document is the web-security boundary — the routes, the `Host` allowlist, the token and the response-header rules — and what remains in LOTTO-0002 is the lottery-data honesty rules. They need different expertise to review, which is the argument for the cut. Carried over unchanged in substance: the parent's §4.3 (now §4.1) and §4.4 (now §4.2–§4.4), and INV-12, INV-13, INV-14 and INV-21 with their test clauses. **The parent's three cold-eyes loops confer nothing on this document** — they were run against 1,161 lines that no longer exist, and this file starts at loop 1 on its own bytes. Their record is archived at `docs/specs/LOTTO-0002-pre-split-review-log.md`. Two edits were made rather than copied: INV-13's test clause said "four POSTs" while listing five, corrected here to five; and the parent's §4.4 carried three bare references to "§4.7", a section that now lives in another document, all three of which are qualified here. The last of them survived the first qualifying pass and was caught by a mechanical cross-reference sweep rather than by reading. |
 | 0104-impl | 2026-11-18 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0104 adds a fifth route, `POST /accept`, which writes the accepted-wins store. §1 and §4.1 count five routes; §4.1 gains its row, its body, its response headers and its own lock; §4.4 and INV-14 say it writes only values copied from the model. `host_allowlist`, `token_required` and `no_reflected_headers` now send it. |
 | 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.1, §4.4 and INV-14 name `wifi_refresh`, a string written only when it equals a key of `supervise.WIFI_REFRESH`; INV-14's test text drops a `settings.json` assertion `no_reflected_headers` never made; §9 records the accepted exposure of the desktop's open `GET /` (INV-123). |
+| 0136-impl | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0136 adds `GET /style.css`, the one response a browser may store. §4.1 gains its row and headers and stops counting the routes; §4.3's phone rule covers it; INV-21 names it as the exception. |

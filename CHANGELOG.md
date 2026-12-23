@@ -36,6 +36,13 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   free app installer, it installs and asks for SMS directly. The README's
   phone steps say how.
 
+### Changed
+
+- **The page loads with less to fetch each time** (LOTTO-0136)
+  Your browser now keeps the page's typeface and colour themes instead of
+  receiving them again on every load. The page itself, with your tickets on it,
+  is still never stored.
+
 ### Fixed
 
 - **The phone page no longer hides behind the title bar** (LOTTO-0159)
@@ -61,7 +68,8 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   data. Coming back to the app restarts paused re-buy warnings, as its message
   promises. The hourly, daily and weekly choices now count the time the phone
   sleeps. Coming back also reads only the newest messages instead of
-  everything since your last ticket.
+  everything since your last ticket. A ticket message that arrives while you
+  are on mobile data now shows on the next Wi-Fi return.
 - **The phone app's build no longer sees your real data** (LOTTO-0152)
   The app is built inside a container with internet access, which was given
   the whole project folder, real messages included. It now gets a copy of only

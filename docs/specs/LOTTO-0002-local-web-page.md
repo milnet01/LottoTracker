@@ -27,6 +27,7 @@ failing under its own breaks.
 INV-87, INV-89, INV-96, INV-115, §11, §13. Shipped in 1.0.0.
 **Amended 2026-12-04** for LOTTO-0122, LOTTO-0123 and LOTTO-0125: §4.1, INV-62,
 INV-135, §6, §7, §11.
+**Amended 2026-12-23** for LOTTO-0136: §4.1, INV-87, INV-96, INV-143, §7, §11.
 **Amended 2026-12-07** for LOTTO-0147: §4.7, §10.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
@@ -229,7 +230,7 @@ happen in `serve.py`'s builder, not in the renderer.
                                             # judged per GET; LOTTO-0034 INV-84.
                                             # Tells no empty state apart.
   "icon":     str | None,                    # the tab icon as a data: address (INV-87)
-  "font":     str | None,                    # the typeface as a data: address (INV-96)
+  "style":    str,                           # the stylesheet's address (INV-143)
   "built":    "2026-08-02T14:31:07" | None, # last SUCCESSFUL build (§4.2)
   "stale":    False,                        # last refresh attempt raised
   "error":    None | {"what": str, "pools": [str], "cause": str},
@@ -1480,16 +1481,16 @@ them unqualified.
   `#settings-msg` inside a hidden tab.
 
 - **INV-87** — Every page state names the tray's running icon as its tab icon, as
-  a `data:` address, so `serve.py` still answers only LOTTO-0014 §4.1's routes.
+  a `data:` address in the page: a few hundred bytes are not worth a route.
   `serve.py` reads the file; `page.py` still reads no disk. Added 2026-11-02
   (LOTTO-0087).
   *Test:* `tools/verify_page.py`, case `app_icon_in_page` — fetches the page before
   and after a build and compares the address with the file. Break `no_icon`.
-  *Breaks when:* the icon moves to a route of its own, or is passed only once a
-  model exists.
+  *Breaks when:* the icon is passed only once a model exists.
 
-- **INV-96** — The page carries its own typeface, Atkinson Hyperlegible Next, as a
-  `data:` address, so `serve.py` still answers only LOTTO-0014 §4.1's routes.
+- **INV-96** — The stylesheet carries the page's own typeface, Atkinson
+  Hyperlegible Next, as a `data:` address: in a file of its own the text would
+  draw once in the system's font and then change (INV-143 keeps both).
   `serve.py` reads the file; `page.py` still reads no disk. An unreadable file
   leaves the system's font and a working page. `fonts/OFL.txt` ships beside it.
   Added 2026-11-02 (LOTTO-0091).
@@ -1497,8 +1498,20 @@ them unqualified.
   **The look itself is not tested**; it was checked by eye in Firefox on
   2026-11-02, on invented tickets: Dark, Light, High contrast and Sepia, and at
   three window widths, though not every pairing.
-  *Breaks when:* the typeface moves to a route of its own or a remote address, or
-  the font stack loses its system fallback.
+  *Breaks when:* the typeface moves to a remote address, or the font stack loses
+  its system fallback.
+
+- **INV-143** — The browser may keep the stylesheet between loads, and nothing
+  else. The page links `/style.css?v=<hash of its content>` and carries no
+  styles itself; only that address is answered as storable, so changed styles
+  get a new address and a kept copy is never stale. `page.stylesheet()` takes no
+  model, so it can hold nothing of a ticket. Added 2026-12-23 (LOTTO-0136).
+  On the phone the port changes with each start of the app, so a kept copy
+  serves the loads of one run.
+  *Test:* `tools/verify_page.py`, case `style_is_kept`. Breaks
+  `style_not_kept` and `style_address_fixed`.
+  *Breaks when:* the page itself becomes storable, or the address stops following
+  the content.
 
 - **INV-97** — On a win, a number that matched is a filled ball and one that did not
   is a ring, in both the chosen and the drawn cell, by `check.py::match()`'s rule: a
@@ -1744,6 +1757,7 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `page_follows_window_width` | INV-86 |
 | `app_icon_in_page` | INV-87 |
 | `typeface_in_page` | INV-96 |
+| `style_is_kept` | INV-143 |
 | `matched_balls_marked` | INV-97 |
 | `period_bars_say_the_figures` | INV-98 |
 | `dates_read_as_words` | INV-100 |
@@ -1929,8 +1943,9 @@ LOTTO-0014 §8.)
 | INV-78 the disclaimer on every page state and in the README | `tools/verify_page.py::disclaimer_on_every_state` — red-tested by `--break disclaimer_with_data_only` |
 | INV-85 every ticket table opens latest first, with two ways to sort | `tools/verify_page.py::latest_first_and_sortable` — red-tested by `--break oldest_first` and `--break no_sort_dropdown`. **Nothing** runs a click |
 | INV-86 a centred column at 75% of the window, turning to cards when narrow | `tools/verify_page.py::page_follows_window_width` — red-tested by `--break capped_width` and `--break no_cards`. **Nothing** measures a table against a real window |
-| INV-87 the tab icon on every page state, with no fifth route | `tools/verify_page.py::app_icon_in_page` — red-tested by `--break no_icon` |
-| INV-96 the page's own typeface, with no fifth route and a system fallback | `tools/verify_page.py::typeface_in_page` — red-tested by `--break no_font`. **Nothing** judges the look |
+| INV-87 the tab icon on every page state, with no route for it | `tools/verify_page.py::app_icon_in_page` — red-tested by `--break no_icon` |
+| INV-96 the page's own typeface, with a system fallback | `tools/verify_page.py::typeface_in_page` — red-tested by `--break no_font`. **Nothing** judges the look |
+| INV-143 the stylesheet kept, the page never | `tools/verify_page.py::style_is_kept` — red-tested by `--break style_not_kept` and `--break style_address_fixed`. A browser using its copy was seen by hand in Chrome, 2026-12-23 |
 | INV-97 a win's balls say what matched, by the engine's rule | `tools/verify_page.py::matched_balls_marked` — red-tested by three breaks |
 | INV-98 a period's bars draw its figures, and a zero draws nothing | `tools/verify_page.py::period_bars_say_the_figures` — red-tested by `--break bars_ignore_zero`. **Nothing** judges the look |
 | INV-100 a table's dates read as words and sort on their ISO form | `tools/verify_page.py::dates_read_as_words` — red-tested by `--break iso_dates_shown` and `--break sort_reads_the_words` |
@@ -2075,6 +2090,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 |------|------|-------|------|------|-----|-----|---------|
 | 0007-z-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0007 (z): INV-86's column floor and card width move from `90rem` to `99rem`, measured, because the Accept and Undo buttons were cut off; §4.5's empty *Not yet paid* names the banner only when one is drawn (case `empty_wins_name_a_real_banner`). |
 | 0156-impl | 2026-12-22 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0156: the last good model and settled draws' prize tables are kept on disk (INV-137, INV-138), a failure is said in words (INV-139), and the poll survives a hung request (INV-140). INV-17 and INV-18 say how they meet the kept files. |
+| 0136-impl | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0136: the styles and typeface move from the page to `/style.css`, which the browser may keep, as the user decided on 2026-12-05. INV-143 added; INV-87 and INV-96 no longer rest on the page needing no route. |
 | 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.7 names the phone's third setting, `wifi_refresh`; §10 says the HTML is rendered per request, not held. |
 | 0133-fix | 2026-12-05 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0133, from review-code 2026-11-28: §4.2 names the memos LOTTO-0133 added, and `refresh()` clears every memo before the build and again after it. INV-17 covers all of them; breaks `feed_kept` and `memos_held_after` added. |
 | 0129-fix | 2026-12-04 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0129, from review-tests 2026-11-28: INV-16's test clause and §11 say `spend_over_checkable` holds the rendering half only, and the derivation is checked by nothing; INV-24's third child is probed while it lives, after a stand-in child that bound the port and exited passed the old probe. |

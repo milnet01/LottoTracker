@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import datetime
+import hashlib
 import json
 import os
 import secrets
@@ -66,12 +67,17 @@ SECURITY_HEADERS = (
     ("Content-Security-Policy", "frame-ancestors 'none'"),
     ("Cache-Control", "no-store"),
 )
-ALLOW = {"/": "GET", "/status": "GET", "/refresh": "POST", "/settings": "POST",
+# The stylesheet alone may be kept: it holds nothing of a ticket, and its address
+# changes with its content (LOTTO-0014 INV-21, LOTTO-0002 INV-143).
+KEPT_HEADERS = tuple(
+    (k, "private, max-age=31536000, immutable" if k == "Cache-Control" else v)
+    for k, v in SECURITY_HEADERS)
+ALLOW = {"/": "GET", page.STYLE_PATH: "GET", "/status": "GET", "/refresh": "POST", "/settings": "POST",
          "/accept": "POST"}
 
 
 def _data_address(mime: str, *path: str) -> str | None:
-    """A file as a data: address, so the page needs no route for it (INV-87, INV-96).
+    """A file as a data: address, so it needs no route of its own (INV-87, INV-96).
 
     None if the file is unreadable: a missing tab icon or typeface is no reason to
     refuse to show anyone their tickets.
@@ -1056,6 +1062,8 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
     state = State()
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    style = page.stylesheet(APP_FONT).encode()
+    style_query = "v=" + hashlib.sha256(style).hexdigest()[:16]
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -1079,7 +1087,8 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
 
         # -- helpers ---------------------------------------------------------
 
-        def _send(self, code: int, body: bytes = b"", ctype: str | None = None) -> None:
+        def _send(self, code: int, body: bytes = b"", ctype: str | None = None,
+                  headers: tuple[tuple[str, str], ...] = SECURITY_HEADERS) -> None:
             # Close the connection whenever this response did NOT consume the
             # request body. Under HTTP/1.1 keep-alive the unread bytes are
             # parsed as the NEXT request line and headers on the same socket,
@@ -1109,7 +1118,7 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
             if ctype:
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            for k, v in SECURITY_HEADERS:
+            for k, v in headers:
                 self.send_header(k, v)
             self.end_headers()
             if body and self.command != "HEAD":
@@ -1243,6 +1252,13 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
             if token_on_every_route and not self._get_token_ok():
                 self._send(403)
                 return
+            if path == page.STYLE_PATH:
+                # Kept only under this content's own address: a page left open
+                # from another version must not store this one under its name.
+                current = self.path.partition("?")[2] == style_query
+                self._send(200, style, "text/css; charset=utf-8",
+                           KEPT_HEADERS if current else SECURITY_HEADERS)
+                return
             model, building, built, stale, error, found, restored = state.get()
             requests = results.requests_made
             if path == "/status":
@@ -1281,7 +1297,7 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                         else sms_quiet_view(model or {}, clock.today()),
                         "running": running_view(model or {}, clock.today()),
                         "icon": APP_ICON,
-                        "font": APP_FONT,
+                        "style": f"{page.STYLE_PATH}?{style_query}",
                         # Which wording the page uses (LOTTO-0106 §4.5). Here, not in
                         # the model, so the states with no model carry it too.
                         "platform": "android" if paths.ANDROID else "desktop",

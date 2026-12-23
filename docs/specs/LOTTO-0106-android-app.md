@@ -210,7 +210,7 @@ it sets a cookie `lotto_token=<token>` for that origin through
 `CookieManager`. Another app cannot read the WebView's cookie store.
 
 `serve.make_server()` gains a keyword, `token_on_every_route`, default `False`.
-When `True`, `GET /` and `GET /status` accept the request only when the token
+When `True`, `GET /`, `GET /status` and `GET /style.css` accept the request only when the token
 arrives in the existing header **or** that cookie, compared with
 `secrets.compare_digest`; anything else gets `403` with no body. The POST
 routes still require the header, as LOTTO-0014 §4.3 says: the cookie alone
@@ -238,7 +238,9 @@ finishes loading, because a call made during a reload is lost. Whether to rebuil
 results, so on a metered network a return never rebuilds; the user refreshes
 from the ⋮ menu. On an unmetered one the page's *Updating results* choice
 decides: every return (the default), at most hourly, daily or weekly, or
-never. The interval is read from a clock that runs while the phone sleeps. A newly imported lottery SMS, or a last build that failed, also
+never. The interval is read from a clock that runs while the phone sleeps, and
+runs from the last build however it was started, the page's button included. A
+message imported when no rebuild may start is remembered for the next return. A newly imported lottery SMS, or a last build that failed, also
 rebuilds, unless the choice is never. The choice is `wifi_refresh` in `settings.json`, read by
 `supervise.read_settings()` and written by `serve.write_settings()`, which
 keeps the file's other key (INV-131). Allowing SMS in the app's
@@ -250,7 +252,7 @@ nothing.
 `WebView`; another app may be serving a page on another port. Any other link
 goes to the phone's browser, and a phone with no app for it says so.
 
-The rest of LOTTO-0014 holds as written: the `Host` check, the five routes, the
+The rest of LOTTO-0014 holds as written: the `Host` check, the routes, the
 security headers, the body cap.
 
 ### 4.5 Phone wording
@@ -320,8 +322,9 @@ command-line tools and Gradle. `versionName` is
 release is higher than the one before. A minor or patch of 100 or more would
 repeat a code, so the build refuses it.
 
-The container has network access, so the script hands it a copy of `android/`,
-`VERSION` and the listed Python sources, never the repository folder.
+The container has network access, so the script hands it a copy of the files git
+tracks under `android/`, `VERSION` and the listed Python sources, never the
+repository folder nor an untracked file.
 
 **The Python sources are an explicit list**, `android/python-sources.txt` — every project module
 `android_entry.py` reaches, directly or through another module, function-level
@@ -355,7 +358,8 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
 `INV-121`).
 
 - **INV-122** — On the phone, every route refuses a request carrying no token:
-  `GET /` and `GET /status` with neither the header nor the cookie get `403` and
+  `GET /`, `GET /status` and `GET /style.css` with neither the header nor the
+  cookie get `403` and
   a zero-length body, and no ticket field appears in any response to them.
   *Test:* `tools/verify_page.py::android_routes_need_token`, which starts
   `make_server(..., token_on_every_route=True)` on `fixture_model()` and requests
@@ -383,7 +387,7 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   module `android_entry.py` reaches, and no other.
   *Test:* `tools/verify_apk.py`, by hand, on the built APK — no arrow; it reads
   every member of the APK and of every archive inside it. Red under `--break`
-  `data_file`, `renamed_in_python` and `renamed_elsewhere`. The list:
+  `data_file`, `renamed_in_python`, `renamed_elsewhere` and `known_content`. The list:
   `tools/verify_paths.py::phone_sources`, red under
   `--break phone_import_unlisted`.
   *Breaks when:* the Gradle source set names the repository folder instead of
@@ -447,8 +451,8 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   *Breaks when:* `import_messages()` writes the dump itself, or filters with its
   own keyword list, or `since_ms()` reads the dump alone.
 
-- **INV-130** — Returning to the app never downloads results on a metered
-  network, nor with the choice `off`; on an unmetered one it rebuilds on a new
+- **INV-130** — Returning to the app while its server runs never downloads
+  results on a metered network, nor with the choice `off`; on an unmetered one it rebuilds on a new
   lottery SMS, after a build that failed, or once the stored choice's interval has passed since the last
   build, and on every return with `always`, the default.
   *Test:* `tools/verify_page.py::android_return_rule`, a table of
@@ -478,14 +482,18 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   desktop does.
 
 - **INV-142** — A return to the app clears the re-buy pause; an interval of the
-  Wi-Fi choice counts the time the phone slept; and `resume()`, `refresh()` and
-  `stop_server()` wait while another thread holds the running server.
+  Wi-Fi choice counts the time the phone slept; a lottery SMS imported on a
+  metered network is rebuilt for on the next unmetered return; and `resume()`,
+  `refresh()` and `stop_server()` act on the server running once no other thread
+  holds it.
   *Test:* `tools/verify_page.py::android_return_state`, which calls `resume()`
-  on a stand-in server with a clock that moved only in sleep, then each of the
-  three with the lock held; red under `--break` `return_keeps_pause`,
-  `clock_stops_asleep` and `server_unlocked`.
+  on a stand-in server with a clock that moved only in sleep, imports on a
+  metered network, then swaps the server under each of the three while it waits;
+  red under `--break` `return_keeps_pause`, `clock_stops_asleep`,
+  `import_forgotten` and `server_unlocked`.
   *Breaks when:* only `start_server()` clears the pause, the interval is read
-  from `time.monotonic()`, or `_running` is read outside the lock.
+  from `time.monotonic()`, `resume()` trusts its own import's count alone, or
+  `_running` is read outside the lock.
 
 LOTTO-0014's invariants and LOTTO-0034's INV-52 to INV-56 hold unchanged on the
 phone; this spec adds the boundary above and does not restate them.
