@@ -223,7 +223,7 @@ class Supervisor:
     def start(self) -> None         # spawn the child; no-op if already running;
                                     # RuntimeError after stop(final=True)
     def is_running(self) -> bool    # child is not None and child.poll() is None
-    def is_ready(self, timeout=10.0) -> bool   # child is ANSWERING on the port
+    def is_ready(self, timeout=10.0) -> bool   # OUR child is answering (INV-168)
     def stop(self, timeout=5.0, final=False) -> None  # terminate(), kill(), then
                                     # wait(); never raises. final: no later start()
     def post(self, path, timeout=300.0) -> str # POST carrying X-Lotto-Token
@@ -294,11 +294,10 @@ owns which status it catches and why.
 open, since LOTTO-0014 §4.3 guards POSTs only. It parses the JSON rather than
 returning text, because its callers branch on two of its keys; a malformed body
 or an unreachable server raises, and §4.6 says what `refresh()` does with that.
-It is the same route `is_ready()` already polls, for the same reason — it is the
-one cheap answer this server gives — but **`is_ready()` must not be refactored
-onto it**: readiness counts *any* HTTP status as an answer, including the 421
-and 500 that `status()` raises on, so the obvious dedup would make a server that
-answers 421 look like one that is not listening.
+It is the same route `is_ready()` polls, for the same reason — it is the
+one cheap answer this server gives. `is_ready()` reads its own child's answer
+through it, **but not the answer of a server it did not spawn**: that one is
+ready on *any* HTTP status, including the 421 and 500 that `status()` raises on.
 
 **Every request to the server ignores the session's proxy settings.** `urllib`
 obeys `http_proxy` even for a loopback address, which would hand the token to
@@ -307,10 +306,12 @@ the proxy and make its answer read as the server's (INV-154).
 **`is_running()` and `is_ready()` are different questions, and only the second
 is safe to open a browser on.** `Popen` returns before the child has bound
 anything, so `is_running()` is true during a window in which the port refuses
-connections. `is_ready()` issues a loopback `GET <url>/status` **every 100 ms**
-until it answers — **any** HTTP status counts as an answer, including a 421 or a
-500, because the question is whether something is listening — or until the
-timeout expires. **`/status`, not `/`, and the route matters:** `/` renders the
+connections, or in which another program already answers on it. `is_ready()`
+issues a loopback `GET <url>/status` **every 100 ms** until its child answers or
+the timeout expires. **Only an answer whose `run` is this run's id is the
+child's** (INV-168). A `Supervisor` that spawned nothing has no id to match, so
+there **any** HTTP status counts as an answer, including a 421 or a 500: the
+question is then only whether something is listening. **`/status`, not `/`, and the route matters:** `/` renders the
 whole page, so polling it would build up to a hundred full renders per start to
 answer a question about the socket. Each attempt carries its own one-second
 socket timeout, so 100 ms is the gap between attempts rather than a guaranteed
@@ -388,18 +389,21 @@ MIN_PORT, MAX_PORT = 1024, 65535
         if self.is_running():
             return
         token = secrets.token_urlsafe(32)        # per start(), not per process
+        run_id = secrets.token_urlsafe(16)
         child = Popen(
             child_command("serve"),              # LOTTO-0015 §4.2
             cwd=paths.DATA,                      # see below — not optional
             env={**os.environ,
                  "LOTTO_TOKEN": token,
+                 "LOTTO_RUN_ID": run_id,         # also per start(); INV-168
                  "LOTTO_PORT": str(self.port),   # both, and both this port
                  "PORT": str(self.port)})        # — see §4.5
-        self.token, self.child = token, child    # only once Popen returned
+        # all three, only once Popen returned
+        self.token, self.child, self.run_id = token, child, run_id
 ```
 
 **The token is kept only once the spawn has returned a child.** A spawn that
-raises leaves both `self.token` and `self.child` unset, so nothing sends a
+raises leaves `self.token`, `self.child` and `self.run_id` unset, so nothing sends a
 token to a port no child of this run holds.
 
 **The channel is the environment**, and this is the second gap in §2 closed.
@@ -988,7 +992,7 @@ reason.
 
 ## 5. Invariants
 
-This document holds INV-19, INV-20, INV-23, INV-25, INV-99, INV-102, INV-103, INV-153 and INV-154. LOTTO-0001 holds INV-1 to
+This document holds INV-19, INV-20, INV-23, INV-25, INV-99, INV-102, INV-103, INV-153, INV-154 and INV-168. LOTTO-0001 holds INV-1 to
 INV-6, INV-22 and INV-26, LOTTO-0009 INV-7 to INV-11, LOTTO-0014 INV-12 to INV-14 and
 INV-21, and LOTTO-0002 INV-15 to INV-18 and INV-24. CHANGELOG.md cites them
 unqualified, so the numbers do not move on a split.
@@ -1214,6 +1218,18 @@ unqualified, so the numbers do not move on a split.
   *Breaks when:* a request uses `urlopen()` or a default opener
   (`--break loopback_through_proxy`).
 
+- **INV-168** — `is_ready()` never takes another program's answer for its own
+  child's. `start()` puts a random id in the child's environment as
+  `LOTTO_RUN_ID`, `GET /status` answers it as `run`, and only a match counts.
+  The id is not the token and grants nothing. A `serve.py` started without the
+  variable, by a process manager or by hand, answers no `run` and is otherwise
+  the same.
+  *Test:* `tools/verify_page.py`, case `only_our_child_is_ready`; that a real
+  child's id comes back is `no_orphan_server`'s readiness wait.
+  *Breaks when:* any answer counts (`--break any_answer_is_ready`), so a start
+  on a port another program holds reports a running server and opens that
+  program's page while our child is still loading.
+
 ## 6. Failure modes
 
 - **No system tray on the desktop**, *on the tray path*. `QSystemTrayIcon.isSystemTrayAvailable()`
@@ -1346,6 +1362,7 @@ verification block — five commands — is what a contributor actually runs.
 | `quit_does_not_wait_for_fetch` | INV-153 |
 | `loopback_ignores_proxy` | INV-154 |
 | `broken_reply_is_not_the_end` | §4.6 case 2 |
+| `only_our_child_is_ready` | INV-168 |
 | `evening_check_when_due` | INV-102 |
 | `evening_check_reports_only_wins` | INV-103 |
 
@@ -1565,6 +1582,7 @@ without shipping a second `serve.py`.
 | INV-153 a quit not waiting for *Fetch older results* | `tools/verify_page.py::quit_does_not_wait_for_fetch` |
 | INV-154 no request through a proxy | `tools/verify_page.py::loopback_ignores_proxy` |
 | §4.6 case 2, and `is_ready()`, waiting past a broken reply | `tools/verify_page.py::broken_reply_is_not_the_end` |
+| INV-168 readiness is the child's own | `tools/verify_page.py::only_our_child_is_ready` |
 | INV-102 when the evening check is due | `tools/verify_page.py::evening_check_when_due` |
 | INV-103 what the evening check says | `tools/verify_page.py::evening_check_reports_only_wins` |
 | §4.8 the tray running the check on its poll, and showing what it is handed | **nothing** — `tray.py` needs a display. Code review only |

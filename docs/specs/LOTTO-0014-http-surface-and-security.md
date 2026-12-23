@@ -88,10 +88,15 @@ These routes, and nothing else — every other path is 404.
 |---|---|---|---|
 | GET | `/` | the page (HTML) | no |
 | GET | `/style.css` | the page's stylesheet, the same for everyone (LOTTO-0002 INV-143) | no |
-| GET | `/status` | `{"building": bool, "built": "<ISO>"\|null, "stale": bool, "requests": int, "found": {"new_wins": int, "new_cents": int}\|null}` | no |
+| GET | `/status` | `{"building": bool, "built": "<ISO>"\|null, "stale": bool, "requests": int, "found": {"new_wins": int, "new_cents": int}\|null}`, and `"run": str` where the server was started with `LOTTO_RUN_ID` | no |
 | POST | `/refresh` | 202 accepted, or 409 if one is already running | results only |
 | POST | `/settings` | 200 + the settings as now stored | writes or removes LOTTO-0002 §4.7's two files |
 | POST | `/accept` | 200 + `{"accepted": int}`, the entries now stored; 409 when the request names no win it may change | writes LOTTO-0104's accepted-wins store |
+
+**`run` is the id the supervisor gave this server at its start**, so it can tell
+its own child from another program on the port (LOTTO-0013 INV-168). It is
+random, it is not the token, and no route accepts it. A server started without
+`LOTTO_RUN_ID` leaves the key out.
 
 `POST /settings` takes `{"autostart": bool, "open_on_start": bool,
 "wifi_refresh": <choice>}` as JSON, where a choice is a key of

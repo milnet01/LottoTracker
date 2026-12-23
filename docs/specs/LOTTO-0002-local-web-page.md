@@ -397,6 +397,7 @@ requires both to be redirected for every case.
 | `PORT` | unset | `supervise.py` (LOTTO-0013 §4.2), an external process manager, or the user | `serve.py`, and `supervise.py` itself (LOTTO-0013 §4.5) | bind port, **winning over `LOTTO_PORT`** (INV-24) |
 | `LOTTO_PORT` | unset | `supervise.py` (LOTTO-0013), or the user on the standalone path | `serve.py`, and `supervise.py` itself (LOTTO-0013 §4.5) | bind port when `$PORT` is unset or empty |
 | `LOTTO_TOKEN` | minted per run | `supervise.py` (LOTTO-0013) | `serve.py` | §4.4's write token; standalone `serve.py` mints its own |
+| `LOTTO_RUN_ID` | unset | `supervise.py` (LOTTO-0013 INV-168) | `serve.py` | `GET /status` answers it as `run`; unset, the key is left out |
 | `LOTTO_NO_BUILD` | unset | the caller | `serve.py` | bind and serve, build nothing — for LOTTO-0013's INV-20 case, LOTTO-0014's INV-13 child and INV-24's three children only, never for users; see §6 |
 
 **The port is resolved once, before the bind** — `resolve_port(env=None)` in

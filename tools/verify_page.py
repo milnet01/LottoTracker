@@ -1582,6 +1582,59 @@ def broken_reply_is_not_the_end():
         srv.close()
 
 
+def only_our_child_is_ready():
+    """INV-168 — with a child of our own, only an answer carrying this run's id
+    is the child's. Another program on the port, or an older server, is not."""
+    temp_home()
+    from types import SimpleNamespace
+    from typing import Any
+
+    def answer(**extra):
+        return _raw_answer(json.dumps({"building": False, "stale": False, **extra}))
+    refused = b"HTTP/1.1 421 Misdirected\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    others = [answer(), answer(run="another-run"), answer(run=None), refused,
+              _raw_answer("[]"), _raw_answer("a page")]
+
+    def ready(answers, spawned=True, timeout=1.0):
+        srv, port, seen = _raw_server(answers)
+        sup = supervise.Supervisor(port=port)
+        if spawned:
+            loading: Any = SimpleNamespace(poll=lambda: None)  # alive, no answer yet
+            sup.child = loading
+            sup.run_id = "this-run"
+        if broken("any_answer_is_ready"):
+            sup.child = None
+        try:
+            return sup.is_ready(timeout=timeout), len(seen)
+        finally:
+            srv.close()
+
+    for other in others:
+        got, _n = ready([other], timeout=0.3)
+        need(got is False, f"another program's answer read as our child: {other!r}")
+    got, asked = ready([*others, answer(run="this-run")], timeout=5)
+    need(got is True and asked == len(others) + 1,
+         f"our child's own answer gave {got} after {asked} requests")
+    # A server this Supervisor did not spawn has no id to match: any answer.
+    for other in (answer(), refused):
+        need(ready([other], spawned=False)[0] is True,
+             "a server started by something else read as not ready")
+
+    # What /status tells: the id where one was given, never the token.
+    plain = {"building", "built", "stale", "requests", "found"}
+    for kw, want in (({}, plain), ({"run_id": "this-run"}, plain | {"run"})):
+        srv, _state, port, _t = serve_on(Stub(), token="the-write-token", **kw)
+        try:
+            _st, _h, body = req(port, "GET", "/status", host=f"127.0.0.1:{port}")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        got = json.loads(body)
+        need(set(got) == want and got.get("run") == kw.get("run_id"),
+             f"/status answers {sorted(got)} for a server given {kw}")
+        need(b"the-write-token" not in body, "/status carries the token")
+
+
 def bad_settings_fall_back():
     """LOTTO-0002 §4.7 — a value of the wrong kind in settings.json yields its
     default, and a relative $XDG_CONFIG_HOME is ignored."""
@@ -5672,6 +5725,7 @@ CASES = [
     ("arrival_refresh_waits_its_turn", "INV-150", arrival_refresh_waits_its_turn),
     ("loopback_ignores_proxy", "INV-154", loopback_ignores_proxy),
     ("broken_reply_is_not_the_end", "0168", broken_reply_is_not_the_end),
+    ("only_our_child_is_ready", "INV-168", only_our_child_is_ready),
     ("bad_settings_fall_back", "0168", bad_settings_fall_back),
     ("port_from_environment", "INV-24", port_from_environment),
     ("tray_headless_when_managed", "INV-25", tray_headless_when_managed),
@@ -5829,6 +5883,7 @@ BREAKS = {
     "quit_waits_for_fetch": "quit_does_not_wait_for_fetch",
     "loopback_through_proxy": "loopback_ignores_proxy",
     "broken_reply_escapes": "broken_reply_is_not_the_end",
+    "any_answer_is_ready": "only_our_child_is_ready",
     "settings_value_unchecked": "bad_settings_fall_back",
     "relative_config_home": "bad_settings_fall_back",
     "port_silent_fallback": "port_from_environment",

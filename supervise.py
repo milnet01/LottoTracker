@@ -883,6 +883,9 @@ class Supervisor:
         self.url = f"http://127.0.0.1:{self.port}"
         self.token = None
         self.child = None
+        # Names this run's child in its /status answer, so is_ready() cannot
+        # take another program on the port for it (INV-168). Not a secret.
+        self.run_id = None
         # For every request to our own server. urlopen() would obey the
         # session's http_proxy and send the token off the machine (INV-154).
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -917,6 +920,7 @@ class Supervisor:
         # a new token, so a tab left open across the restart is told to reload
         # rather than staying silently authorised.
         token = secrets.token_urlsafe(32)
+        run_id = secrets.token_urlsafe(16)
         try:
             child = subprocess.Popen(
                 child_command("serve"),
@@ -929,6 +933,7 @@ class Supervisor:
                 env={
                     **os.environ,
                     "LOTTO_TOKEN": token,
+                    "LOTTO_RUN_ID": run_id,
                     # BOTH port variables, both set to the port this object
                     # already decided on. serve.py::resolve_port() reads $PORT
                     # first, and a $PORT inherited from the session would send the
@@ -945,10 +950,10 @@ class Supervisor:
             # holds the port - and refresh() polled its full 300-second
             # deadline, holding the tray's one-job flag, over a build that was
             # never started.
-            self.token, self.child = None, None
+            self.token, self.child, self.run_id = None, None, None
             raise
-        # Both, and only once the spawn has actually returned a child.
-        self.token, self.child = token, child
+        # All three, and only once the spawn has actually returned a child.
+        self.token, self.child, self.run_id = token, child, run_id
 
     def is_running(self):
         return self.child is not None and self.child.poll() is None
@@ -957,9 +962,12 @@ class Supervisor:
         """True once the child is ANSWERING, not merely alive.
 
         Popen returns before the child has bound anything, so is_running() is
-        true during a window in which the port refuses connections. Any HTTP
-        status counts as an answer, including a 421: the question is whether
-        something is listening.
+        true during a window in which the port refuses connections, or in
+        which another program is answering on it: our child finds the port
+        taken only once it has loaded. So only an answer carrying this run's id
+        counts (INV-168). A Supervisor that spawned nothing has no id to match,
+        and any HTTP status counts, including a 421: the question is then
+        whether something is listening.
         """
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -972,12 +980,18 @@ class Supervisor:
             if self.child is not None and not self.is_running():
                 return False
             try:
-                self._opener.open(self.url + "/status", timeout=1)
-                return True
+                if self.child is None:
+                    self._opener.open(self.url + "/status", timeout=1).close()
+                    return True
+                answer = self.status(timeout=1)
+                if isinstance(answer, dict) and answer.get("run") == self.run_id:
+                    return True
             except urllib.error.HTTPError:
-                return True
-            except NO_ANSWER:
-                time.sleep(0.1)
+                if self.child is None:
+                    return True
+            except (*NO_ANSWER, ValueError):
+                pass
+            time.sleep(0.1)
         return False
 
     def stop(self, timeout=5.0, final=False):
@@ -1025,10 +1039,10 @@ class Supervisor:
     def status(self, timeout=5.0):
         """GET /status, parsed. No token - it is a GET (LOTTO-0014 §4.1).
 
-        is_ready() deliberately does NOT use this, and must not be refactored
-        onto it: readiness counts ANY HTTP status as an answer, including the
-        421 and 500 this raises on, so the obvious dedup would make a server
-        that answers 421 look like one that is not listening (§4.1).
+        is_ready() uses this for our own child only. For a server this did not
+        spawn it counts ANY HTTP status as an answer, including the 421 and 500
+        this raises on, so using it there would make a server that answers 421
+        look like one that is not listening (§4.1).
         """
         with self._opener.open(self.url + "/status", timeout=timeout) as res:
             return json.loads(res.read().decode())

@@ -1141,6 +1141,7 @@ _settings_lock = threading.Lock()
 def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                 token_on_every_route: bool = False,
                 battery_saver: Callable[[], bool] = lambda: False,
+                run_id: str | None = None,
                 ) -> tuple[ThreadingHTTPServer, State]:
     """Build the server. The seam is the BUILDER, not the model: handing this a
     finished model would leave POST /refresh nothing to invoke.
@@ -1153,7 +1154,11 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
     header: the cookie alone never satisfies one.
 
     `battery_saver` answers whether the phone's Battery Saver is on (INV-139).
-    It is asked only for a page showing a failed connection."""
+    It is asked only for a page showing a failed connection.
+
+    `run_id` is what GET /status answers as `run`, so the supervisor that
+    started this server can tell it from another on the port (LOTTO-0013
+    INV-168). Not a secret, and never the token. None leaves the key out."""
     state = State()
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
@@ -1372,6 +1377,7 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                         # the last one); `found` is the last COMPLETED build.
                         "requests": requests,
                         "found": found,
+                        **({"run": run_id} if run_id else {}),
                     }
                 ).encode()
                 self._send(200, body, "application/json")
@@ -1557,7 +1563,8 @@ def main() -> None:
     token = os.environ.get("LOTTO_TOKEN") or secrets.token_urlsafe(32)
     no_build = bool(os.environ.get("LOTTO_NO_BUILD"))
     try:
-        server, state = make_server(build_model, token, port)
+        server, state = make_server(build_model, token, port,
+                                    run_id=os.environ.get("LOTTO_RUN_ID"))
     except OSError as exc:
         raise SystemExit(f"cannot bind 127.0.0.1:{port} — {exc}")
     refresh_autostart()
