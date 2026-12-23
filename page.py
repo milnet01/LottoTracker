@@ -1530,8 +1530,9 @@ td.stack .muted{display:block}
 .ball{display:inline-block;position:relative;min-width:2rem;height:2rem;line-height:2rem;
  margin:.08rem .06rem;border-radius:50%;background:#4a5568;color:#fff;text-align:center;
  font-variant-numeric:tabular-nums;font-size:1.1rem;font-weight:700}
+/* The shine is drawn over the number, so it ends above the digits (INV-62). */
 .ball:after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;
- background:radial-gradient(circle at 34% 24%,rgba(255,255,255,.34),rgba(255,255,255,0) 48%);
+ background:radial-gradient(circle at 34% 8%,rgba(255,255,255,.34),rgba(255,255,255,0) 18%);
  box-shadow:inset -1px -3px 5px rgba(0,0,0,.35)}
 .ball.special{background:#6a1b9a;color:#fff}
 .runname{background:#4a5568}
@@ -1665,7 +1666,7 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
  font-weight:800;font-size:1rem;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
  transform:rotate(-5deg)}
 .stamp.wait{color:var(--warn)}
-.stamp.paid{color:var(--on)}
+.stamp.paid{color:var(--fg);border-color:var(--on)}
 .stamp.dim{color:var(--dim)}
 .stamp.acc{color:var(--fg)}
 #accepted td.stampcell .muted{display:block;margin-top:.5rem}
@@ -1717,7 +1718,7 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
  /* A set of numbers takes two columns, so six balls stay on one line. */
  #wins td.nums,#paid td.nums,#accepted td.nums{grid-column:span 2}
  #paid tr[data-game]:after{content:"Paid";content:"Paid"/"";position:absolute;top:1rem;right:1.2rem;
-  padding:.1rem .65rem;border:3px double var(--on);border-radius:.4rem;color:var(--on);
+  padding:.1rem .65rem;border:3px double var(--on);border-radius:.4rem;color:var(--fg);
   font-weight:800;letter-spacing:.06em;text-transform:uppercase;transform:rotate(-5deg)}
  .tabs{order:3;flex-basis:100%}
  .baractions{margin-left:auto}
@@ -1730,6 +1731,8 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
 /* Room for more than one column: a card lays its fields out across, not one long list. */
 @media(min-width:36rem) and (max-width:99rem){
  .cards tr{display:grid;grid-template-columns:repeat(auto-fill,minmax(17rem,1fr));gap:0 1rem}
+ /* The amount is printed white on the stub, so a near deadline must not tint it. */
+ #wins td.money{background:none}
 }
 @media(max-width:36rem){
  .burn{padding:.9rem 1.2rem;gap:.25rem}
@@ -1741,6 +1744,7 @@ th[aria-sort=ascending] .sorthead:after{content:" \\25B2"}
  #wins td.money,#paid td.money,#accepted td.money{grid-column:auto;grid-row:auto;color:inherit;
   font-size:1.5rem;padding:.6rem 1.1rem 0}
  #wins td.money:before,#paid td.money:before,#accepted td.money:before{color:var(--dim)}
+ #wins td.money .muted,#accepted td.money .muted{color:inherit}
  .cards td.stampcell{position:static;max-width:none;padding:.6rem 1.1rem 1rem;text-align:left}
  .cards tr:has(> td.stampcell),#paid tr[data-game]{padding-right:0}
  #wins td.nums,#paid td.nums,#accepted td.nums{grid-column:auto}

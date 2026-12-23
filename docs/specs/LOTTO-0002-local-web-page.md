@@ -29,6 +29,7 @@ INV-87, INV-89, INV-96, INV-115, §11, §13. Shipped in 1.0.0.
 INV-135, §6, §7, §11.
 **Amended 2026-12-23** for LOTTO-0136: §4.1, INV-87, INV-96, INV-143, §7, §11.
 **Amended 2026-12-23** for LOTTO-0162: §4.1, §4.7, INV-145, §7, §11.
+**Amended 2026-12-23** for LOTTO-0163: INV-62, §11.
 **Amended 2026-12-07** for LOTTO-0147: §4.7, §10.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
@@ -1135,15 +1136,23 @@ them unqualified.
   rather than a preference someone has to set, and the contrast floors are what
   stop a palette being adopted for its looks and leaving text unreadable. Body,
   secondary, accent and warning text each clear 4.5:1 against every surface
-  the stylesheet draws them on: the page, a panel and both notice tints; a ball clears 4.5:1 against its number; `--bad` is a border
-  colour and takes the 3:1 non-text floor.
+  the stylesheet draws them on: the page, a panel and both notice tints, and so
+  does any other role the stylesheet writes text in. A win's amount and the note
+  beside it clear it on every row of *Not yet paid*, at each layout's width. A
+  ball clears 4.5:1 against its number, its shine included where the digits are;
+  `--bad` and `--on` draw borders and fills and take the 3:1 non-text floor.
   *Test:* `tools/verify_page.py`, case `theme_is_dark_and_readable`.
   Red-tested by `--break theme_default_light` (a light `:root`),
   `--break ball_without_colour` (the disc keeps its background and the number
   inherits the theme foreground) , `--break theme_unreadable_palette` (one
-  theme's secondary text set to its own background) and
+  theme's secondary text set to its own background),
   `--break faint_text_on_panel` (Gruvbox's secondary text as it was before
-  LOTTO-0123: readable on the page, 4.17:1 on a panel). **Writing the case found a
+  LOTTO-0123: readable on the page, 4.17:1 on a panel),
+  `--break paid_stamp_faint` (the *Paid* stamp's word in `--on`),
+  `--break amount_on_tint` (the white amount on a near deadline's tint),
+  `--break note_white_on_card` (the note beside it white on a phone's card) and
+  `--break shine_over_digits`. The contrast is calculated from the stylesheet;
+  **nothing** measures a drawn page. **Writing the case found a
   defect in the case rather than in the code**, the third time this flag has
   done that: the option scrape was unscoped and collected the game, pool and
   period filters as well as the themes — so it failed wrongly *and* would have
@@ -1950,7 +1959,7 @@ LOTTO-0014 §8.)
 | §6 a dump with no ticket shows only a notice naming why | `tools/verify_page.py::empty_dump_names_why`, the one `verify_page.py` case that calls `build_model()`, over an empty throwaway dump — red-tested by `--break no_tickets_notice_dropped` |
 | INV-24 the port comes from `$PORT`, then `$LOTTO_PORT`, then 4322, and a bad non-empty value exits | `tools/verify_page.py::port_from_environment` — which also covers `supervise.py`'s matching precedence and its opposite policy on a bad value (LOTTO-0013 §4.5) |
 | INV-24's `$LOTTO_PORT` and bare-4322 legs reaching the **bind** | **nothing** — both are asserted at `resolve_port()` level only; the three children cover the `$PORT` leg, the rejected leg and the supervised one. A `main()` that resolved correctly and then bound `DEFAULT_PORT` on the `$LOTTO_PORT` path alone would pass |
-| INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour`, `--break theme_unreadable_palette` and `--break faint_text_on_panel` |
+| INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour`, `--break theme_unreadable_palette`, `--break faint_text_on_panel`, `--break paid_stamp_faint`, `--break amount_on_tint`, `--break note_white_on_card` and `--break shine_over_digits`. Calculated, not measured on a drawn page |
 | INV-63 the theme reaches no URL and writes one browser key | `tools/verify_page.py::theme_is_dark_and_readable` — the same case; it counts the theme key's `setItem(` and re-checks INV-21's forbidden calls against the pure render |
 | INV-68 an oversized board named as the reason, on the entry and in the banner | `tools/verify_boards.py::odd_board_is_named` — red-tested by `--break odd_board_unnamed`, `--break odd_board_not_in_banner` and `--break pool_before_board`; the too-old wording by `tools/verify_boards.py::early_reason_reads_as_a_date`, red-tested by `--break reason_iso_date` |
 | INV-70 a deadline only on an unexpired win the bank has not paid, its payment state in words | `tools/verify_page.py::deadline_only_when_unpaid` — red-tested by `--break deadline_on_paid_win`. It renders a hand-authored model, so a wrong mapping is LOTTO-0001 INV-69's to catch, not this case's |
@@ -2102,6 +2111,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0163-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0163: INV-62 also covers a win's amount on a tinted row, the ball's shine and any role text is written in, all calculated in `theme_is_dark_and_readable`. |
 | 0162-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0162: INV-145 added, so the switches are read at each load; §4.7 hands the autostart entry's program and its escaping to LOTTO-0015 §4.4. |
 | 0007-z-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0007 (z): INV-86's column floor and card width move from `90rem` to `99rem`, measured, because the Accept and Undo buttons were cut off; §4.5's empty *Not yet paid* names the banner only when one is drawn (case `empty_wins_name_a_real_banner`). |
 | 0156-impl | 2026-12-22 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0156: the last good model and settled draws' prize tables are kept on disk (INV-137, INV-138), a failure is said in words (INV-139), and the poll survives a hung request (INV-140). INV-17 and INV-18 say how they meet the kept files. |

@@ -2918,6 +2918,114 @@ def _contrast(a, b):
     return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
+def _css_rules(width):
+    """(selector, declarations) for every BASE_CSS rule in force in a window
+    `width` rem wide, in stylesheet order."""
+    css = re.sub(r"/\*.*?\*/", "", page.BASE_CSS, flags=re.S)
+    css = re.sub(r"@keyframes [^{]*\{(?:[^{}]*\{[^{}]*\})*\}", "", css)
+    out = []
+    for media, body, sel, decl in re.findall(
+            r"@media([^{]*)\{((?:[^{}]*\{[^{}]*\})*)\s*\}|([^{}]+)\{([^{}]*)\}", css):
+        if media:
+            lows = [float(n) for n in re.findall(r"min-width:([\d.]+)rem", media)]
+            highs = [float(n) for n in re.findall(r"max-width:([\d.]+)rem", media)]
+            if not lows + highs or width < max(lows, default=0) or width > min(highs, default=1e9):
+                continue
+        for s, d in re.findall(r"([^{}]+)\{([^{}]*)\}", body) if media else [(sel, decl)]:
+            decls = dict(p.split(":", 1) for p in d.replace("\n", "").split(";") if ":" in p)
+            out += [(one.strip(), {k.strip(): v for k, v in decls.items()})
+                    for one in s.split(",")]
+    return out
+
+
+def _css_value(rules, chain, prop):
+    """What the cascade gives the last element of `chain` for `prop`, or None.
+    `chain` lists the element and its ancestors, each as the simple selectors it
+    answers to. A selector with a pseudo-class or a combinator other than a space
+    is passed over."""
+    best = None
+    for order, (selector, decls) in enumerate(rules):
+        if prop not in decls or ":" in selector or ">" in selector:
+            continue
+        parts = [re.findall(r"[#.]?[\w-]+|\[[^\]]*\]", p) for p in selector.split()]
+        todo = list(parts)
+        for i, element in enumerate(reversed(chain)):
+            if todo and set(todo[-1]) <= element:
+                todo.pop()
+            elif i == 0:
+                break
+        if todo:
+            continue
+        flat = [s for p in parts for s in p]
+        weight = (sum(s[0] == "#" for s in flat), sum(s[0] in ".[" for s in flat),
+                  sum(s[0] not in "#.[" for s in flat), order)
+        if best is None or weight > best[0]:
+            best = (weight, decls[prop])
+    return best and best[1]
+
+
+def _amounts_readable():
+    """INV-62 - a win's amount and the note beside it, on every row of Not yet
+    paid, in every theme, at a desktop, tablet and phone width."""
+    games = dict(re.findall(r'\[data-game="(\w+)"\]\{--g:(#[0-9a-f]{6})', page.BASE_CSS))
+    need(len(games) == 3, f"found the colours of {sorted(games)}, not of three games")
+    for width in (120, 80, 30):
+        rules = _css_rules(width)
+        for urgency in ("", ".soon", ".today"):
+            row = [{"div", ".tablewrap", ".cards"}, {"table", "#wins"}, {"tbody"},
+                   {"tr", "[data-game]", urgency}]
+            cell = row + [{"td", ".money"}]
+            behind = _css_value(rules, cell, "background")
+            on_stub = _css_value(rules, cell, "grid-column") == "1"
+            if behind in (None, "none"):
+                behind = "stub" if on_stub else _css_value(rules, row, "background")
+            text = _css_value(rules, cell, "color")
+            note = _css_value(rules, cell + [{"span", ".muted"}], "color")
+            for tid, _label, colours in page.THEMES:
+                for game, stub in games.items():
+                    def shade(value, inherited, colours=colours, stub=stub):
+                        if value in (None, "inherit"):
+                            return inherited
+                        if value == "stub":
+                            return stub
+                        role = re.fullmatch(r"var\(--([\w-]+)\)", value)
+                        return colours[role.group(1)] if role else value.replace("#fff", "#ffffff")
+                    surface = shade(behind, colours["bg"])
+                    amount = shade(text, colours["fg"])
+                    for what, ink in (("amount", amount), ("note", shade(note, amount))):
+                        got = _contrast(surface, ink)
+                        need(got >= 4.5,
+                             f"theme {tid!r}, {width}rem wide: the {what} on a "
+                             f"{urgency or 'plain'} {game} row is {ink} on {surface}, "
+                             f"{got:.2f}:1, below 4.5:1")
+
+
+def _ball_shine_clears_digits():
+    """INV-62 - white digits stay readable where the ball's shine is drawn over
+    them. The digits of a two-figure number fill the middle of the ball: .15 to
+    .85 across and .28 to .72 down, a little more than the glyphs cover."""
+    found = re.search(
+        r"\.ball:after\{[^}]*radial-gradient\(circle at (\d+)% (\d+)%,"
+        r"rgba\(255,255,255,(\.\d+)\),rgba\(255,255,255,0\) (\d+)%\)", page.BASE_CSS)
+    if found is None:
+        raise Fail("the ball's shine is not the gradient this case knows how to read")
+    cx, cy, alpha, stop = (float(g) for g in found.groups())
+    cx, cy = cx / 100, cy / 100
+    # A CSS circle with no size reaches the farthest corner.
+    reach = stop / 100 * max(((cx - x) ** 2 + (cy - y) ** 2) ** .5
+                             for x in (0, 1) for y in (0, 1))
+    points = [(x / 100, y / 100) for x in range(15, 86) for y in range(28, 73)]
+    worst = max(alpha * max(0, 1 - ((cx - x) ** 2 + (cy - y) ** 2) ** .5 / reach)
+                for x, y in points)
+    discs = {"#4a5568", *re.findall(r"--gs?:(#[0-9a-f]{6})", page.BASE_CSS)}
+    for disc in sorted(discs):
+        lit = "#" + "".join(
+            f"{round(c + (255 - c) * worst):02x}" for c in bytes.fromhex(disc[1:]))
+        got = _contrast(lit, "#ffffff")
+        need(got >= 4.5, f"the shine lifts a {disc} ball to {lit} under its white "
+             f"number, {got:.2f}:1, below 4.5:1")
+
+
 def theme_is_dark_and_readable():
     """INV-62/INV-63 - the page paints dark before any script, and every theme
     it offers is readable.
@@ -2947,6 +3055,20 @@ def theme_is_dark_and_readable():
             page.BASE_CSS = page.BASE_CSS.replace(
                 "background:#4a5568;color:#fff;", "background:#4a5568;", 1)
             page.CSS = page._themes_css() + page.BASE_CSS
+        if broken("paid_stamp_faint"):
+            page.BASE_CSS = page.BASE_CSS.replace(
+                "var(--on);border-radius:.4rem;color:var(--fg)",
+                "var(--on);border-radius:.4rem;color:var(--on)")
+        if broken("amount_on_tint"):
+            page.BASE_CSS = page.BASE_CSS.replace(
+                "#wins td.money{background:none}", "")
+        if broken("note_white_on_card"):
+            page.BASE_CSS = page.BASE_CSS.replace(
+                "#wins td.money .muted,#accepted td.money .muted{color:inherit}", "")
+        if broken("shine_over_digits"):
+            page.BASE_CSS = page.BASE_CSS.replace(
+                "circle at 34% 8%,rgba(255,255,255,.34),rgba(255,255,255,0) 18%",
+                "circle at 34% 24%,rgba(255,255,255,.34),rgba(255,255,255,0) 48%")
         if broken("faint_text_on_panel"):
             # Gruvbox's dim before LOTTO-0123: 4.5:1 on the page, 4.17:1 on a panel.
             page.THEMES = [
@@ -2979,16 +3101,25 @@ def theme_is_dark_and_readable():
              ":root does not carry the default theme's background — the first "
              "paint would use whatever the browser chooses")
 
-        # 3. Text stays readable in every theme. `bad` is a border colour and
-        #    takes the non-text floor. The four text colours are read as words
+        # 3. Text stays readable in every theme. `bad` and `on` draw borders and
+        #    fills and take the non-text floor. The text colours are read as words
         #    on every surface the stylesheet puts them on - the page, a panel
         #    (cards, hovered rows, the Overview) and both notice tints - not on
         #    the page alone, which passed six themes with faint text (LOTTO-0123).
+        #    They are the roles the stylesheet writes text in, read from it, so
+        #    a rule that starts writing in `on` has to clear the text floor.
+        written = set(re.findall(r"(?<![\w-])color:var\(--([\w-]+)\)", page.BASE_CSS))
+        need({"fg", "dim", "accent", "warn"} <= written, f"text is written only in {written}")
         for tid, _label, colours in page.THEMES:
             got = _contrast(colours["bg"], colours["bad"])
             need(got >= 3.0, f"theme {tid!r}: --bad {colours['bad']} on "
                  f"{colours['bg']} is {got:.2f}:1, below 3:1")
-            for role in ("fg", "dim", "accent", "warn"):
+            for surface in ("bg", "panel"):
+                got = _contrast(colours[surface], colours["on"])
+                need(got >= 3.0, f"theme {tid!r}: --on {colours['on']} on "
+                     f"--{surface} is {got:.2f}:1, below 3:1")
+            # `bg` as text sits on `accent`, the pair `accent` on `bg` tests.
+            for role in sorted(written - {"bg"}):
                 for surface in ("bg", "panel", "warn-bg", "bad-bg"):
                     got = _contrast(colours[surface], colours[role])
                     need(got >= 4.5,
@@ -3009,6 +3140,9 @@ def theme_is_dark_and_readable():
             need(got >= 4.5,
                  f"a ball background {bg} is {got:.2f}:1 against its white "
                  "number, below 4.5:1")
+
+        _ball_shine_clears_digits()
+        _amounts_readable()
 
         # 5. The control offers exactly the themes that exist, and the stored
         #    choice is applied before the body — not after, which is the flash
@@ -5072,6 +5206,10 @@ BREAKS = {
     "fetch_message_counts": "fetch_older_reports_outcome",
     "deadline_frozen_at_build": "deadline_judged_when_served",
     "faint_text_on_panel": "theme_is_dark_and_readable",
+    "paid_stamp_faint": "theme_is_dark_and_readable",
+    "amount_on_tint": "theme_is_dark_and_readable",
+    "note_white_on_card": "theme_is_dark_and_readable",
+    "shine_over_digits": "theme_is_dark_and_readable",
     "stdlib_error_bare": "stdlib_errors_carry_headers",
     "settings_frozen_at_build": "settings_read_when_served",
     "lenient_content_length": "request_framing_strict",
