@@ -398,6 +398,8 @@ page rather than this module.
  "division": str,           # a winLevelName - but always the API's, see below
  "matched": str,            # site_label() grammar - "3 + Bonus", never "MATCH 3"
  "amount": float,           # RANDS, not cents (§4.3)
+ "estimate": bool,          # True for a Daily Lotto feed figure standing in
+                            # for a page that cannot say yet (INV-90)
  "source": "api" | "archive",
  "expired": bool, "expires": "YYYY-MM-DD"}
 ```
@@ -1089,7 +1091,10 @@ in the project, not the next free number in this file.
 - **The network is unreachable, or the endpoint times out.** The most likely
   runtime failure and the one the bullet above does *not* cover: `urlopen`
   raises `URLError` / `socket.timeout` before any response `code` exists to
-  check (`results.py` at 20 s, `backfill.py` at 30 s). Nothing catches it, so
+  check (`results.py` at 20 s, `backfill.py` at 30 s). `results.py` tries again
+  first (LOTTO-0019 INV-27), and a Daily Lotto page that cannot be fetched
+  leaves the feed's figure, marked as an estimate (INV-90). Nothing catches any
+  other failure, so
   the run aborts with a traceback and reports nothing — which is the correct
   side to fail on, since the alternative is a partial win list that reads as
   complete.

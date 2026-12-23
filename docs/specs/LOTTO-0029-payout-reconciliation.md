@@ -215,7 +215,7 @@ in the union of *paid* and *computed*, where:
   this is one identifier at the call site — and the bank's payouts are
   lifetime, so a prize paid in 2025 is still money it paid.
 
-The record has five fields:
+The record's fields:
 
 ```python
 {
@@ -225,6 +225,8 @@ The record has five fields:
     "category":    str,               # one of the seven, by the order below
     "first_win":   str | None,        # "YYYY-MM-DD" of the earliest winning
                                       # line, None where there is no win
+    "reason":      str | None,        # a REASON_NOTE key on `low` and `high`,
+                                      # None on every other category (INV-80)
 }
 ```
 
