@@ -58,6 +58,12 @@ SCRIPT_BREAKS = {
     "uncommitted_code_gated": ("local-CI.sh", 'if [ -n "$UNCOMMITTED" ]; then', "if false; then"),
     "untracked_code_unseen": ("local-CI.sh", "-- '*.py' '*.sh')", "-- '*.none')"),
     "renamed_code_unseen": ("local-CI.sh", "--no-renames ", ""),
+    "apk_takes_unlisted_by_git": ("tools/stage_sources.sh", 'need_tracked "$', ': "$'),
+    "last_source_line_dropped": ("tools/stage_sources.sh", ' || [ -n "$source" ]', ""),
+    "appimage_takes_untracked": ("tools/stage_sources.sh", "    copy_tracked ':(glob)*.py' icons fonts",
+                                 "    cp -r --parents -t \"$STAGE\" ./*.py icons fonts\n    copy_tracked"),
+    "appimage_mounts_the_folder": ("tools/build_appimage.sh", '-v "$PWD/$STAGE:/src"', '-v "$PWD:/src"'),
+    "appimage_has_network": ("tools/build_appimage.sh", "--network=none ", ""),
     "master_runs_share_a_group": (".github/workflows/ci.yml", "&& github.sha ||", "&& 'latest' ||"),
 }
 
@@ -397,6 +403,56 @@ def every_master_commit_keeps_its_run():
     return "the default branch's group names the commit"
 
 
+def builds_see_tracked_files_only():
+    """tools/stage_sources.sh copies files git tracks and nothing else, and each
+    build script mounts that copy, never the folder with the SMS dump in it."""
+    tracked = ["android/app/Main.kt", "android/python-sources.txt", "VERSION", "serve.py",
+               "page.py", "icons/a.svg", "fonts/a.woff2", "packaging/app.spec"]
+    private = ["lotto_sms_raw.txt", "android/private.txt", "fonts/private.txt"]
+
+    def stage(tmp, kind):
+        done = subprocess.run(["bash", "tools/stage_sources.sh", kind], cwd=tmp,
+                              capture_output=True, text=True, env=_clean_env())
+        if done.returncode:
+            return done.returncode, []
+        top = os.path.join(tmp, done.stdout.strip())
+        return 0, sorted(os.path.relpath(os.path.join(folder, name), top)
+                         for folder, _, names in os.walk(top) for name in names)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        need(git(tmp, "init", "-q").returncode == 0, "git init failed")
+        install(tmp, "tools/stage_sources.sh")
+        for name in tracked + private:
+            os.makedirs(os.path.dirname(os.path.join(tmp, name)), exist_ok=True)
+            write(tmp, name, "x\n")
+        # No newline after the last line, which a plain read loop drops.
+        write(tmp, "android/python-sources.txt", "# a comment\n\nserve.py\nicons/a.svg")
+        git(tmp, "add", *tracked)
+        android, appimage = stage(tmp, "android"), stage(tmp, "appimage")
+        write(tmp, "new.py", "x\n")
+        app_new, _ = stage(tmp, "appimage")
+        write(tmp, "android/python-sources.txt", "serve.py\nnew.py\n")
+        apk_new, _ = stage(tmp, "android")
+    need(android == (0, sorted(["android/app/Main.kt", "android/python-sources.txt", "VERSION",
+                                "serve.py", "icons/a.svg"])),
+         f"the phone build was handed {android}")
+    need(appimage == (0, sorted(["serve.py", "page.py", "icons/a.svg", "fonts/a.woff2",
+                                 "packaging/app.spec"])),
+         f"the AppImage build was handed {appimage}")
+    need(apk_new == 1, "a listed file git does not track did not stop the phone build")
+    need(app_new == 1, "an untracked module did not stop the AppImage build")
+
+    for name, kind in (("build_apk.sh", "android"), ("build_appimage.sh", "appimage")):
+        text = script_text(os.path.join("tools", name))
+        need(f"STAGE=$(tools/stage_sources.sh {kind})" in text, f"{name} does not stage its sources")
+        runs = re.findall(r"^podman run (?:.*\\\n)*.*", text, re.M)
+        need(len(runs) == 1, f"{name} holds {len(runs)} podman runs, not one")
+        mounts = re.findall(r'-v "([^"]*):/src"', runs[0])
+        need(mounts == ["$PWD/$STAGE"] and '"$PWD:' not in runs[0], f"{name} mounts {mounts} as /src")
+        need(name == "build_apk.sh" or "--network=none" in runs[0], f"{name} gives the build a network")
+    return "untracked files left out or refused; both builds mount the copy"
+
+
 def message_with_reference_refused():
     """A commit MESSAGE carrying a reference is refused by commit-msg."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -619,6 +675,7 @@ CASES = [
     ("uncommitted_code_refused", "LOTTO-0174", uncommitted_code_refused),
     ("renamed_code_is_not_docs", "LOTTO-0174", renamed_code_is_not_docs),
     ("every_master_commit_keeps_its_run", "LOTTO-0174", every_master_commit_keeps_its_run),
+    ("builds_see_tracked_files_only", "LOTTO-0174", builds_see_tracked_files_only),
     ("message_with_reference_refused", "LOTTO-0109", message_with_reference_refused),
     ("every_message_line_is_read", "LOTTO-0174", every_message_line_is_read),
     ("names_and_tags_are_read", "LOTTO-0174", names_and_tags_are_read),
@@ -637,6 +694,11 @@ BREAKS = {
     "untracked_code_unseen": "uncommitted_code_refused",
     "renamed_code_unseen": "renamed_code_is_not_docs",
     "master_runs_share_a_group": "every_master_commit_keeps_its_run",
+    "apk_takes_unlisted_by_git": "builds_see_tracked_files_only",
+    "last_source_line_dropped": "builds_see_tracked_files_only",
+    "appimage_takes_untracked": "builds_see_tracked_files_only",
+    "appimage_mounts_the_folder": "builds_see_tracked_files_only",
+    "appimage_has_network": "builds_see_tracked_files_only",
     "comment_lines_skipped": "every_message_line_is_read",
     "scissors_always_cut": "every_message_line_is_read",
     "diff_read_as_message": "every_message_line_is_read",

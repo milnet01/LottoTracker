@@ -6,8 +6,9 @@
 # Gradle runs inside packaging/Containerfile.android, which pins the JDK, the
 # Android SDK and Gradle. Needs podman.
 #
-# The container has network access, so it is handed a copy of the files the
-# build needs and never this folder, which holds the real SMS dump and archive.
+# The container has network access, so it is handed the copy
+# tools/stage_sources.sh makes and never this folder, which holds the real SMS
+# dump and archive.
 #
 # The signing key lives OUTSIDE the repository: LOTTO_KEYSTORE_DIR (default
 # ~/.config/LottoTracker-signing) holds release.jks and the file `password`.
@@ -36,20 +37,7 @@ tasks() {  # tasks <total> once, then tasks +1 after each step
 }
 tasks 2   # the build image, Gradle
 
-# The copy: android/'s files that git tracks, VERSION, and the Python that
-# android/python-sources.txt lists. An untracked file may be private, so a new
-# one needs a git add first. Made afresh, so nothing removed from the list
-# lingers.
-STAGE=build/android-src
-rm -rf "$STAGE"
-mkdir -p "$STAGE"
-git ls-files -z android |
-    xargs -0 cp --parents -t "$STAGE"
-cp VERSION "$STAGE/"
-while IFS= read -r source; do
-    case $source in '' | '#'*) continue ;; esac
-    cp --parents -t "$STAGE" "$source"
-done < android/python-sources.txt
+STAGE=$(tools/stage_sources.sh android)
 
 # Rootless podman maps the container's root to the user, so build/ stays
 # theirs. label=disable for the reason tools/build_appimage.sh gives.

@@ -107,7 +107,8 @@ python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # pasted real line is found with words after
                                   # it. LOTTO-0174: every board line, file name,
                                   # tag and message line is read, and code pushed
-                                  # from a changed folder is refused;
+                                  # from a changed folder is refused. The build
+                                  # containers are handed tracked files alone;
                                   # --break/--list like verify_page
 python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its data
                                   # in the user's data folder and its icons in the

@@ -293,7 +293,11 @@ New files:
   and runs `appimagetool`. The recipe leaves out fontconfig, freetype and
   harfbuzz, as the AppImage project's exclude list does, so the host's own are
   used. Output: `dist/LottoTracker-<VERSION>-x86_64.AppImage`, the
-  version read from `VERSION`.
+  version read from `VERSION`. The container has no network, and sees only the
+  copy `tools/stage_sources.sh` makes of the files git tracks: the root's
+  Python, `icons/`, `fonts/` and `packaging/`. It never sees the repository
+  folder, which holds the real messages. An untracked `.py` at the root stops
+  the build, because PyInstaller would only warn that it is missing.
 
 `appimagetool` is not installed and no openSUSE package carries it
 (`zypper search appimagetool appimagekit` found nothing, 2026-11-11). The build
@@ -533,6 +537,7 @@ The new verifiers are added to `.claude/rules/verifiers.md`, and
 | INV-113 | Partial: `tools/verify_appimage.py`, hand-run and before a release; **nothing** runs it on push |
 | INV-114 | Partial: `tools/verify_appimage.py`, as INV-113 |
 | The tray menu item is disabled while a fetch runs, and refreshes after | **nothing** — needs a `QSystemTrayIcon`, the gap LOTTO-0013 §11 records for every tray rule |
+| The build container sees tracked files alone, and no network (§4.7) | `tools/verify_hooks.py::builds_see_tracked_files_only`, which reads the `podman run` lines as text. **Nothing** runs the build on push |
 | `appimagetool` and its runtime match their pinned hashes | `tools/build_appimage.sh` refuses to run on a mismatch |
 
 ## 11. Cross-doc impact

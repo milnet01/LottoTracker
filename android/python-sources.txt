@@ -8,7 +8,7 @@
 #
 # One path per line, from the repository root. No globs: a stray private file in
 # fonts/ would match one. Read by
-# android/app/build.gradle.kts, tools/build_apk.sh and tools/verify_apk.py.
+# android/app/build.gradle.kts, tools/stage_sources.sh and tools/verify_apk.py.
 android_entry.py
 backfill.py
 check.py

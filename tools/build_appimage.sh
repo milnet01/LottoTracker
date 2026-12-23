@@ -5,7 +5,9 @@
 #
 # PyInstaller runs inside an Ubuntu 22.04 container (packaging/Containerfile,
 # LOTTO-0102): the bundle carries that system's Python and libraries, so it
-# runs on systems at least as new as that one. Needs podman.
+# runs on systems at least as new as that one. Needs podman. The container gets
+# no network, and the copy tools/stage_sources.sh makes, never this folder,
+# which holds the real SMS dump and archive.
 #
 # appimagetool and its runtime are not packaged for openSUSE, so they are
 # downloaded into build/tools/ and checked against the SHA-256 below BEFORE
@@ -67,14 +69,17 @@ tasks +1
 IMAGE=localhost/lottotracker-build:22.04
 podman build -q -t "$IMAGE" -f packaging/Containerfile packaging >/dev/null
 tasks +1
-podman run --rm --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
+STAGE=$(tools/stage_sources.sh appimage)
+podman run --rm --network=none --security-opt label=disable \
+    -v "$PWD/$STAGE:/src" -w /src "$IMAGE" \
     python3 -m PyInstaller --noconfirm --clean \
     --distpath build/pyinstaller --workpath build/work packaging/LottoTracker.spec
 tasks +1
 
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/lib"
-cp -a build/pyinstaller/lottotracker "$APPDIR/usr/lib/lottotracker"
+cp -a "$STAGE/build/pyinstaller/lottotracker" "$APPDIR/usr/lib/lottotracker"
+rm -rf "$STAGE"
 install -m 755 packaging/AppRun "$APPDIR/AppRun"
 cp packaging/lottotracker.desktop "$APPDIR/lottotracker.desktop"
 cp icons/tray-running.svg "$APPDIR/lottotracker.svg"

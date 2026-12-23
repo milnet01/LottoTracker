@@ -322,9 +322,10 @@ command-line tools and Gradle. `versionName` is
 release is higher than the one before. A minor or patch of 100 or more would
 repeat a code, so the build refuses it.
 
-The container has network access, so the script hands it a copy of the files git
-tracks under `android/`, `VERSION` and the listed Python sources, never the
-repository folder nor an untracked file.
+The container has network access, so the script hands it the copy
+`tools/stage_sources.sh` makes of the files git tracks under `android/`,
+`VERSION` and the listed Python sources, never the repository folder nor an
+untracked file. A listed file git does not track stops the build.
 
 **The Python sources are an explicit list**, `android/python-sources.txt` — every project module
 `android_entry.py` reaches, directly or through another module, function-level
@@ -619,7 +620,7 @@ locked phone: it shows only the fixed sentence.
 | INV-122 | `tools/verify_page.py::android_routes_need_token` |
 | INV-123 | `tools/verify_page.py::desktop_get_needs_no_token` |
 | INV-124 | `tools/verify_apk.py`, by hand before a release; the file list by `tools/verify_paths.py::phone_sources` |
-| The build container sees no data file (§4.8) | **nothing** — a reviewer reading `tools/build_apk.sh` |
+| The build container sees no data file (§4.8) | `tools/verify_hooks.py::builds_see_tracked_files_only`, which reads the `podman run` line as text |
 | INV-125 | `tools/verify_apk.py`, by hand before a release |
 | INV-126 | `tools/verify_expiry.py::phone_wording` |
 | INV-127 | `tools/verify_page.py::android_page_wording` |
