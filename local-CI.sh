@@ -75,11 +75,15 @@ done
 #
 # The verifiers test the CHECKED-OUT tree, so a push whose tip ($GATE_TIPS) is
 # not HEAD is refused rather than passed on the strength of other code. A
-# documentation-only push is exempt: its one check reads the commits.
+# documentation-only push is exempt: its one check reads the commits. For the
+# same reason a code push from a tree that is not what HEAD holds is refused
+# (LOTTO-0174): a tracked file with an uncommitted change, or an untracked .py
+# or .sh the pushed code may need. A hand run and --force gate such a tree.
 PRIVACY_LABEL="verify_privacy.py"   # run() withholds this check's output on CI
 SPECS=()
 SCOPE=full
 TIP_OK=1
+UNCOMMITTED=""
 if [ "$CI_ONLY" -eq 0 ]; then
     ranges="${GATE_RANGES:-}"
     if [ -z "$ranges" ] && upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null); then
@@ -87,13 +91,15 @@ if [ "$CI_ONLY" -eq 0 ]; then
     fi
     changed=""
     unknown=0
+    # --no-renames: a rename lists its new name only, so a .py renamed to .md
+    # would read as documentation only (LOTTO-0174).
     for range in $ranges; do
         case "$range" in
             *..*) spec="$range" ;;
             *)    spec="$range --not --remotes" ;;
         esac
         # shellcheck disable=SC2086  # spec is several rev-list words
-        if files=$(git log --name-only --format= --diff-merges=first-parent $spec 2>/dev/null); then
+        if files=$(git log --name-only --no-renames --format= --diff-merges=first-parent $spec 2>/dev/null); then
             SPECS+=("$spec")
             changed="$changed"$'\n'"$files"
         else
@@ -113,6 +119,11 @@ if [ "$CI_ONLY" -eq 0 ]; then
         # An annotated tag has a sha of its own: compare the commit it names.
         [ "$(git rev-parse -q --verify "$tip^{commit}")" = "$head" ] || TIP_OK=0
     done
+    if [ -n "${GATE_TIPS:-}" ] && [ "$SCOPE" != docs ] && [ "$FORCE" -eq 0 ]; then
+        UNCOMMITTED=$(git --no-optional-locks status --porcelain --untracked-files=no \
+                      && git ls-files --others --exclude-standard -- '*.py' '*.sh') \
+            || UNCOMMITTED="git could not list the working tree"
+    fi
 fi
 PRIVACY_ARGS=()
 for spec in "${SPECS[@]}"; do
@@ -124,6 +135,7 @@ if [ "$SCOPE_ONLY" -eq 1 ]; then
     echo "scope: $SCOPE"
     for spec in "${SPECS[@]}"; do echo "commits: $spec"; done
     [ "$TIP_OK" -eq 1 ] && echo "tip: ok" || echo "tip: refuse (not HEAD)"
+    [ -z "$UNCOMMITTED" ] && echo "tree: ok" || echo "tree: refuse (uncommitted)"
     exit 0
 fi
 
@@ -161,6 +173,14 @@ if [ "$TIP_OK" -eq 0 ]; then
     echo "local-CI: REFUSED - a ref being pushed is not HEAD ($GATE_TIPS vs $head)."
     echo "          The verifiers test the checked-out tree, so they would pass"
     echo "          or fail other code. Check out the branch and push from it."
+    exit 1
+fi
+
+if [ -n "$UNCOMMITTED" ]; then
+    echo "local-CI: REFUSED - this folder holds changes the push does not carry:"
+    head -20 <<< "$UNCOMMITTED" | sed 's/^/       | /'
+    echo "          The verifiers test the checked-out tree, so they would pass"
+    echo "          or fail other code. Commit these files or move them away."
     exit 1
 fi
 

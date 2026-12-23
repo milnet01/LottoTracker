@@ -42,13 +42,46 @@ def need(cond, msg):
 
 
 def _clean_env():
-    """The environment minus git's own variables.
+    """The environment minus git's own variables and the push gate's.
 
     local-CI.sh runs this from inside a hook, and a hook may export GIT_DIR or
     GIT_INDEX_FILE. Inherited, they point every git call below at THIS clone
-    rather than at the scratch repository.
+    rather than at the scratch repository. The gate's own GATE_* describe this
+    clone's push in the same way.
     """
-    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GATE_"))}
+
+
+# A break of a shell script or of ci.yml: the file, and the text replaced in the
+# scratch copy. The files in this clone are never changed.
+SCRIPT_BREAKS = {
+    "uncommitted_code_gated": ("local-CI.sh", 'if [ -n "$UNCOMMITTED" ]; then', "if false; then"),
+    "untracked_code_unseen": ("local-CI.sh", "-- '*.py' '*.sh')", "-- '*.none')"),
+    "renamed_code_unseen": ("local-CI.sh", "--no-renames ", ""),
+    "master_runs_share_a_group": (".github/workflows/ci.yml", "&& github.sha ||", "&& 'latest' ||"),
+}
+
+
+def script_text(rel):
+    """This clone's copy of a script, with the active case's break applied."""
+    with open(os.path.join(REPO, rel), encoding="utf-8") as fh:
+        text = fh.read()
+    broken_file, old, new = SCRIPT_BREAKS.get(BROKEN or "", ("", "", ""))
+    if rel == broken_file and ACTIVE_CASE == BREAKS[BROKEN or ""]:
+        if text.count(old) != 1:
+            # Not an AssertionError: a break that never took effect proves nothing.
+            raise RuntimeError(f"BREAK ANCHOR GONE: {rel} holds {old!r} {text.count(old)} times")
+        text = text.replace(old, new)
+    return text
+
+
+def install(tmp, rel):
+    """Put a script of this clone in the scratch repository, at the same path."""
+    dest = os.path.join(tmp, rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w", encoding="utf-8") as fh:
+        fh.write(script_text(rel))
+    shutil.copymode(os.path.join(REPO, rel), dest)
 
 
 @contextlib.contextmanager
@@ -85,9 +118,7 @@ def scratch_repo(tmp):
     os.makedirs(os.path.join(tmp, "tools"))
     shutil.copy2(os.path.join(HERE, "verify_privacy.py"),
                  os.path.join(tmp, "tools", "verify_privacy.py"))
-    os.makedirs(os.path.join(tmp, ".githooks"))
-    shutil.copy2(os.path.join(REPO, ".githooks", "pre-commit"),
-                 os.path.join(tmp, ".githooks", "pre-commit"))
+    install(tmp, os.path.join(".githooks", "pre-commit"))
     git(tmp, "config", "core.hooksPath", ".githooks")
 
 
@@ -145,9 +176,9 @@ def hook_refuses_commit():
 
 
 # --- the push gate (LOTTO-0109, LOTTO-0110) ---------------------------------
-# These copy local-CI.sh and .githooks/pre-push into the scratch repository and
-# ask local-CI.sh --scope what the gate would do. --scope stops before any
-# verifier runs, so no case here runs ruff or a verifier against scratch.
+# These copy local-CI.sh and .githooks/pre-push into the scratch repository.
+# Most ask local-CI.sh --scope what the gate would do, which stops before any
+# verifier runs; run_gate() runs it for real, with the other tools stubbed.
 
 ZERO = "0" * 40
 UNKNOWN = "1" * 40      # a remote sha this clone has never seen
@@ -157,9 +188,8 @@ def gate_repo(tmp):
     """A repository with the gate's scripts, one commit, and a remote-tracking
     ref at that commit, so `--not --remotes` has something to stop at."""
     scratch_repo(tmp)
-    shutil.copy2(os.path.join(REPO, "local-CI.sh"), os.path.join(tmp, "local-CI.sh"))
-    shutil.copy2(os.path.join(REPO, ".githooks", "pre-push"),
-                 os.path.join(tmp, ".githooks", "pre-push"))
+    install(tmp, "local-CI.sh")
+    install(tmp, os.path.join(".githooks", "pre-push"))
     write(tmp, "README.md", "readme\n")
     git(tmp, "add", "-A")
     need(git(tmp, "commit", "-q", "-m", "base").returncode == 0, "base commit failed")
@@ -174,6 +204,22 @@ def commit(tmp, name, text, msg="change", hooks=True):
     done = git(tmp, "commit", "-q", "-m", msg, *([] if hooks else ["--no-verify"]))
     need(done.returncode == 0, f"commit failed: {(done.stdout + done.stderr)[-200:]}")
     return git(tmp, "rev-parse", "HEAD").stdout.strip()
+
+
+def run_gate(tmp, *args, **variables):
+    """Run the scratch local-CI.sh for real. The linters and the job queue are
+    stubs, and the verifiers the scratch repository lacks simply fail."""
+    stubs = os.path.join(tmp, ".git", "stubs")
+    os.makedirs(stubs, exist_ok=True)
+    for tool in ("ruff", "yamllint", "typos", "pyright", "mypy", "quiet-machine"):
+        with open(os.path.join(stubs, tool), "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(stubs, tool), 0o755)
+    env = _clean_env()
+    env.update(variables, PATH=stubs + os.pathsep + env["PATH"],
+               XDG_CACHE_HOME=os.path.join(tmp, ".git", "cache"))
+    return subprocess.run(["bash", "local-CI.sh", *args], cwd=tmp,
+                          capture_output=True, text=True, env=env)
 
 
 def scope(tmp, ranges, tips=None):
@@ -294,6 +340,61 @@ def tip_not_head_refused():
     need("refuse" not in tagged, f"an annotated tag on HEAD was refused: {tagged.strip()!r}")
     need("refuse" in old_tag, f"an annotated tag off HEAD was gated: {old_tag.strip()!r}")
     return "tip or tag not at HEAD refused; tip or tag at HEAD gated"
+
+
+def uncommitted_code_refused():
+    """A code push from a folder that is not what HEAD holds is refused: the
+    verifiers would test the uncommitted code. A documentation-only push, a
+    hand run and --force are not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        docs = commit(tmp, "notes.md", "notes\n")
+        tip = commit(tmp, "code.py", "x = 1\n")
+        push = {"GATE_RANGES": f"{base}..{tip}", "GATE_TIPS": tip}
+        write(tmp, "scratch.txt", "not source\n")
+        clean = scope(tmp, push["GATE_RANGES"], tip)
+        write(tmp, "helper.py", "y = 2\n")
+        untracked = scope(tmp, push["GATE_RANGES"], tip)
+        os.remove(os.path.join(tmp, "helper.py"))
+        write(tmp, "code.py", "x = 2\n")
+        real = run_gate(tmp, **push)
+        by_hand = scope(tmp, push["GATE_RANGES"])
+        forced = run_gate(tmp, "--force", "--scope", **push).stdout
+        git(tmp, "checkout", "-q", "-B", "docs", docs)
+        write(tmp, "README.md", "dirty\n")
+        docs_push = scope(tmp, f"{base}..{docs}", docs)
+    need("tree: ok" in clean, f"a tree with only a stray text file was refused: {clean.strip()!r}")
+    need("tree: refuse" in untracked, f"an untracked .py was not seen: {untracked.strip()!r}")
+    need(real.returncode == 1 and "REFUSED" in real.stdout and "code.py" in real.stdout,
+         f"code was gated with an uncommitted change beside it: {real.stdout.strip()[-200:]!r}")
+    for what, said in (("hand run", by_hand), ("--force run", forced), ("docs push", docs_push)):
+        need("tree: ok" in said, f"a {what} was refused: {said.strip()!r}")
+    return "changed and untracked code refused; docs, hand and --force runs not"
+
+
+def renamed_code_is_not_docs():
+    """A .py renamed to .md removes code, so the push is not documentation only."""
+    with tempfile.TemporaryDirectory() as tmp:
+        gate_repo(tmp)
+        base = commit(tmp, "code.py", "x = 1\n")
+        git(tmp, "mv", "code.py", "code.md")
+        need(git(tmp, "commit", "-q", "-m", "rename").returncode == 0, "commit failed")
+        out = scope(tmp, f"{base}..HEAD")
+    need("scope: full" in out, f"a renamed .py read as docs only: {out.strip()!r}")
+    return "code.py renamed to code.md -> full gate"
+
+
+def every_master_commit_keeps_its_run():
+    """GitHub drops a waiting run when a newer one joins its group, so on the
+    default branch the group must hold the commit. Read as text: no YAML
+    parser is in the standard library."""
+    text = script_text(os.path.join(".github", "workflows", "ci.yml"))
+    group = re.search(r"^  group: (.*)$", text, re.M)
+    need(group is not None, "ci.yml has no concurrency group")
+    assert group is not None
+    need("github.event.repository.default_branch) && github.sha ||" in group.group(1),
+         f"runs on the default branch share one group: {group.group(1)!r}")
+    return "the default branch's group names the commit"
 
 
 def message_with_reference_refused():
@@ -515,6 +616,9 @@ CASES = [
     ("deletion_only_runs_scan_only", "LOTTO-0110", deletion_only_runs_scan_only),
     ("pushed_commits_are_read", "LOTTO-0109", pushed_commits_are_read),
     ("tip_not_head_refused", "LOTTO-0109", tip_not_head_refused),
+    ("uncommitted_code_refused", "LOTTO-0174", uncommitted_code_refused),
+    ("renamed_code_is_not_docs", "LOTTO-0174", renamed_code_is_not_docs),
+    ("every_master_commit_keeps_its_run", "LOTTO-0174", every_master_commit_keeps_its_run),
     ("message_with_reference_refused", "LOTTO-0109", message_with_reference_refused),
     ("every_message_line_is_read", "LOTTO-0174", every_message_line_is_read),
     ("names_and_tags_are_read", "LOTTO-0174", names_and_tags_are_read),
@@ -529,6 +633,10 @@ CASES = [
 BREAKS = {
     "staged_reads_working_copy": "staged_copy_is_read",
     "hook_skips_check": "hook_refuses_commit",
+    "uncommitted_code_gated": "uncommitted_code_refused",
+    "untracked_code_unseen": "uncommitted_code_refused",
+    "renamed_code_unseen": "renamed_code_is_not_docs",
+    "master_runs_share_a_group": "every_master_commit_keeps_its_run",
     "comment_lines_skipped": "every_message_line_is_read",
     "scissors_always_cut": "every_message_line_is_read",
     "diff_read_as_message": "every_message_line_is_read",
@@ -591,7 +699,8 @@ def _apply_break(name):
         verify_privacy.IDENTIFYING = (board, amount, *rest)
     elif name == "reference_needs_a_space":
         verify_privacy.REFERENCE = re.compile(r"\bVAS[0-9]{6,}", re.I)
-    # hook_skips_check is applied inside its case, to the scratch repo's copy.
+    # hook_skips_check is applied inside its case, and SCRIPT_BREAKS by
+    # script_text(), both to the scratch repository's copy.
 
 
 def main(argv):

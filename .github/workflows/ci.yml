@@ -30,11 +30,14 @@ permissions:
 
 # A newer push to the same pull request cancels the run it supersedes
 # (local-gate.md § 9). Never on master: a cancelled run there would hide which
-# commit broke, and the local gate covers each commit anyway. The event is in
-# the key so a push and a pull request never cancel each other.
+# commit broke, and the local gate covers each commit anyway. The commit is in
+# master's key because GitHub keeps only the newest waiting run of a group,
+# whatever cancel-in-progress says. The event is in the key so a push and a
+# pull request never cancel each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  # One GitHub expression; splitting it would change what it evaluates.
+  # Each is one GitHub expression; splitting it would change what it evaluates.
+  # yamllint disable-line rule:line-length
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.sha || 'latest' }}
   # yamllint disable-line rule:line-length
   cancel-in-progress: ${{ github.ref != format('refs/heads/{0}', github.event.repository.default_branch) }}
 
