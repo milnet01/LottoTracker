@@ -219,6 +219,7 @@ happen in `serve.py`'s builder, not in the renderer.
   "won":    {"compared_cents", "lifetime_cents"},  # no unexpired total (§4.6)
             # compared_cents: wins on scorable entries of RESOLVED tickets only
   "settings": {"autostart": bool, "open_on_start": bool},
+  "unread_purchases": int,                  # LOTTO-0001 INV-155; running_view() adds it to "unknown"
   "newest_sms": "2026-08-15" | None,        # newest record; LOTTO-0034 INV-82
 }
 
@@ -1367,9 +1368,11 @@ them unqualified.
 
 - **INV-68** — An entry of a ticket with an oversized board (LOTTO-0001 INV-67)
   carries a `reason` naming the oversized board, and the uncheckable banner
-  names that reason with its own count. The banner's explanation holds for all
+  names that reason with its own count. A Lotto board too big to expand gets the
+  same reason and wording. The banner's explanation holds for all
   three reasons. Added 2026-10-15 (LOTTO-0007 (d)).
-  *Test:* `tools/verify_boards.py`, case `odd_board_is_named` — calls
+  *Test:* `tools/verify_boards.py`, case `huge_multiplay_is_not_expanded` for a
+  Lotto board's reason; case `odd_board_is_named` — calls
   `serve.entry_reason()` on a fixture ticket whose `oversized` is set, twice:
   with `rows` non-empty and starting before the ticket does, so only the
   oversized branch can produce a reason; and with `rows == []`, where the
@@ -1455,7 +1458,8 @@ them unqualified.
   is shown. *Buy soon* uses the tray's `WARN_AT`, and is not said of a ticket whose
   game has a later-ending ticket. A game whose newest ticket ended within
   `serve.RAN_OUT_DAYS` with none running says *buy now*. A ticket the calendar cannot
-  place is counted and said. No calendar answer, or such a ticket with none running
+  place is counted and said, and so is a purchase message the parser refused
+  (LOTTO-0001 INV-155). No calendar answer, or such a ticket with none running
   and none just ended, reads as *not known*, never as nothing to buy. The newest year's figures are `periods` verbatim, and no scored
   year shows no figure. The Overview shows no ticket reference. Added 2026-11-02
   (LOTTO-0090).
@@ -1813,6 +1817,7 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `tabs_never_hide_a_warning` | INV-89 |
 | `sections_fold` | INV-115 |
 | `buy_again_on_overview` | INV-93 |
+| `refused_purchase_on_overview` | LOTTO-0001 INV-155 |
 | `paid_wins_shown` | INV-94 |
 | `bank_record_shown` | INV-104 |
 | `games_by_their_names` | INV-95 |

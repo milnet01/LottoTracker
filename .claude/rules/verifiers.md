@@ -62,7 +62,9 @@ python3 tools/verify_expiry.py    # INV-49..INV-56, INV-61, INV-64: the re-buy
                                   # notice names a desktop thing. LOTTO-0119: two
                                   # trays warn once, and a game in one table only
                                   # reads as unknown. LOTTO-0127: a message
-                                  # claiming too many draws is not a ticket;
+                                  # claiming too many draws is not a ticket.
+                                  # INV-155: nor is one starting far in the
+                                  # future, and the tray says so;
                                   # --break/--list like verify_page
 python3 tools/verify_watch.py     # INV-32..INV-39: the cable-free SMS path writes
                                   # what adb would, never twice, and its child is
@@ -86,7 +88,9 @@ python3 tools/verify_senders.py   # INV-72..INV-75: a lottery SMS from a sender
 python3 tools/verify_boards.py    # INV-67, INV-68, INV-7's oversized half: a
                                   # board too big for one line of its game is
                                   # reported not checkable and named, never
-                                  # scored, and never counted unresolved;
+                                  # scored, and never counted unresolved; a
+                                  # huge Lotto board is never expanded.
+                                  # INV-155: over-long numbers never raise;
                                   # --break/--list like verify_page
 python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # commit carrying a reference, reading the

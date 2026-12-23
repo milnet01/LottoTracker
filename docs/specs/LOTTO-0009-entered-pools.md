@@ -607,7 +607,7 @@ INV-6). So `verify_pools.py`:
   every entry of a ticket with an oversized board (LOTTO-0001 INV-67) as
   unscorable, judged from the board lengths in `Ticket.boards` — a PowerBall
   board's length counting its separately stored PowerBall — and its own
-  copy of the two line sizes, never from `Ticket.oversized` — the route
+  copy of the line sizes, never from `Ticket.oversized` — the route
   LOTTO-0001 §4.4 sets for `tools/verify_coverage.py`. Without it, an
   oversized Daily Lotto Plus ticket reads as partly uncheckable here and
   wholly in the report, and INV-11 fails on a correct report.
@@ -663,7 +663,7 @@ and each produced the stated result.
 
 - Displaying any of this — LOTTO-0002.
 - The rest of the LOTTO-0007 tail. Item (d) is settled by LOTTO-0001 INV-67,
-  which reports an oversized non-Lotto board not checkable; scoring such a
+  which reports an oversized board not checkable; scoring such a
   board as several lines stays out of scope, since its price per line is
   unknown.
 - Widening results coverage backwards — LOTTO-0006, shipped 2026-08-31. It

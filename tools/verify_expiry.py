@@ -32,8 +32,9 @@ not reference-shaped at all.
 Every case that calls expiry_notices() passes a temporary state_path -
 expired_tickets_are_silent, notice_is_said_once, notice_names_nothing_else,
 state_file_is_pruned, unknown_game_is_loud, unsaved_state_pauses_warnings,
-malformed_ticket_is_named, tickets_load_from_any_directory, two_trays_warn_once,
-tables_share_games and lock_refused_still_warns. The isolation is that injected
+malformed_ticket_is_named, implausible_start_is_refused,
+tickets_load_from_any_directory, two_trays_warn_once, tables_share_games and
+lock_refused_still_warns. The isolation is that injected
 argument, never $XDG_CONFIG_HOME: _tmp_state() returns a path under
 tempfile.mkdtemp() and nothing here touches the environment.
 
@@ -493,8 +494,8 @@ WARN_STATE_TEXT = (
     "save which tickets it has already warned you about. Check that your "
     "settings folder can be written to.")
 MALFORMED_TEXT = (
-    "A ticket in your records lists no draws, so the app cannot say when it "
-    "runs out. Its text message may be damaged.")
+    "A ticket message in your records could not be read properly, so the app "
+    "cannot say when that ticket runs out. The message may be damaged.")
 
 
 def _unwritable_state():
@@ -578,6 +579,51 @@ def huge_draw_count_is_refused():
     took = time.monotonic() - began
     assert huge is None, f"3,000,000 draws parsed to {huge!r} and took {took:.1f} s"
     return f"cap {tickets.MAX_DRAWS} parses; 3,000,000 draws refused in {took:.3f} s"
+
+
+def implausible_start_is_refused():
+    """LOTTO-0001 INV-155: a ticket starting centuries ahead is not a ticket
+    whose draws can be counted, and it is said rather than lost.
+
+    Its draws run past the last date Python has. The OverflowError stopped the
+    tray at every start, because the message stays in the dump.
+    """
+    import tickets
+
+    bought = datetime.datetime(2026, 8, 1, 12)
+
+    def message(day):
+        return (f"Played R99.00 Powerball for 1 draw(s)\n"
+                f"Date {day:%d/%m/%Y} to {day:%d/%m/%Y}\n"
+                f"A: 99 99 99 99 99 99\nRef: {SENTINEL}\n")
+
+    # Written out, not read from tickets.MAX_START_AHEAD, which is under test.
+    year = bought + datetime.timedelta(days=365)
+    assert tickets.parse(message(year), bought) is not None, "a start a year ahead was refused"
+    far = message(datetime.datetime(9999, 12, 31))
+    assert tickets.parse(far, bought) is None, "a start in 9999 parsed as a ticket"
+    assert tickets.parse(far) is None, "a start in 9999 parsed with no receipt date"
+
+    folder = tempfile.mkdtemp()
+    _TEMP_DIRS.append(folder)
+    real, supervise.DUMP = supervise.DUMP, os.path.join(folder, "dump.txt")
+    try:
+        with open(supervise.DUMP, "w", encoding="utf-8") as fh:
+            fh.write(f"Row: 0 address=STDBANK, "
+                     f"date={int(bought.timestamp() * 1000)}, body={far}\n")
+        said = supervise.expiry_notices(TODAY, None, _tmp_state())
+    finally:
+        supervise.DUMP = real
+    assert said == [supervise.MALFORMED_TICKET_NOTICE], f"a refused purchase gave {said!r}"
+
+    # A phone clock far ahead dates the SMS late too, and the ticket parses.
+    late = ticket(start=datetime.datetime(9999, 12, 31))
+    try:
+        said = supervise.expiry_notices(TODAY, [late], _tmp_state())
+    except OverflowError as exc:
+        raise AssertionError("a start in 9999 raised out of expiry_notices()") from exc
+    assert said == [supervise.MALFORMED_TICKET_NOTICE], f"a 9999 ticket gave {said!r}"
+    return "9999 refused and said; a year ahead parses; a 9999 ticket never raises"
 
 
 def tickets_load_from_any_directory():
@@ -851,6 +897,7 @@ CASES = [
     ("unsaved_state_pauses_warnings", "INV-65", unsaved_state_pauses_warnings),
     ("malformed_ticket_is_named", "INV-66", malformed_ticket_is_named),
     ("huge_draw_count_is_refused", "0127", huge_draw_count_is_refused),
+    ("implausible_start_is_refused", "INV-155", implausible_start_is_refused),
     ("tickets_load_from_any_directory", "INV-81", tickets_load_from_any_directory),
     ("sms_quiet_rule", "INV-82", sms_quiet_rule),
     ("sms_quiet_notice_is_fixed", "INV-83", sms_quiet_notice_is_fixed),
@@ -877,6 +924,9 @@ BREAKS = {
     "pause_forgotten": "unsaved_state_pauses_warnings",
     "malformed_reads_as_unknown_game": "malformed_ticket_is_named",
     "unbounded_draws": "huge_draw_count_is_refused",
+    "unbounded_start": "implausible_start_is_refused",
+    "refused_purchase_unsaid": "implausible_start_is_refused",
+    "far_draws_read_as_new_game": "implausible_start_is_refused",
     "relative_dump": "tickets_load_from_any_directory",
     "quiet_a_day_late": "sms_quiet_rule",
     "quiet_counts_future_records": "sms_quiet_rule",
@@ -1020,6 +1070,21 @@ def _apply_break(name):
         # The behaviour before LOTTO-0127: no cap on the parsed draw count.
         import tickets
         tickets.MAX_DRAWS = 10**9
+    elif name == "unbounded_start":
+        import tickets
+        tickets.MAX_START_AHEAD = datetime.timedelta.max
+    elif name == "refused_purchase_unsaid":
+        supervise.unread_purchases = lambda recs: 0
+    elif name == "far_draws_read_as_new_game":
+        # The overflow put in with the unknown games' errors.
+        real = expiry.draws_left
+
+        def as_value_error(g, s, n, t):
+            try:
+                return real(g, s, n, t)
+            except OverflowError as exc:
+                raise ValueError(str(exc)) from exc
+        expiry.draws_left = as_value_error
     elif name == "relative_dump":
         # The defect LOTTO-0086 fixed: the path resolves against the working folder.
         supervise.DUMP = "lotto_sms_raw.txt"

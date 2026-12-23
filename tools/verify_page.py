@@ -4054,6 +4054,58 @@ def buy_again_on_overview():
         srv.shutdown()
 
 
+def refused_purchase_on_overview():
+    """LOTTO-0001 INV-155 — a purchase message the parser refused is counted on
+    the Overview, and a ticket dated past the calendar never raises.
+
+    build_model() runs over an invented dump with a seeded draw record and no
+    scoring, so it reads no real data and asks no site.
+    """
+    import datetime
+
+    import check
+    import history
+    import tickets
+
+    home = temp_home()
+    ms = int(datetime.datetime(2026, 8, 1, 12).timestamp() * 1000)
+    body = ("Played R99.00 Lotto for 1 draw(s)\nDate {0} to {0}\n"
+            "A: 99 99 99 99 99 99\nRef:" + SENTINEL + ".")
+    dump = os.path.join(home, "lotto_sms_raw.txt")
+    with open(dump, "w", encoding="utf-8") as fh:
+        for n, day in enumerate(("01/01/1970", "31/12/9999")):
+            fh.write(f"Row: {n} address=x, date={ms}, body={body.format(day)}\n")
+    if broken("refused_purchase_dropped"):
+        tickets.unread_purchases = lambda recs: 0
+    if broken("far_start_escapes"):
+        serve.CANNOT_PLACE = (KeyError, TypeError, ValueError)
+    row = {"date": "1970-01-01", "main": [1, 2, 3, 4, 5, 6], "special": 7,
+           "issue": None, "source": "stub"}
+    real = (serve.DUMP, serve._load_archive, check.check, check.division_gaps,
+            dict(history._cache))
+    try:
+        serve.DUMP = dump
+        serve._load_archive = lambda: None
+        check.check = check.division_gaps = lambda tk: []
+        history._cache.update({("lotto", pf): [row] for pf in (0, 1, 2)})
+        model = serve.build_model()
+    finally:
+        serve.DUMP, serve._load_archive, check.check, check.division_gaps = real[:4]
+        history._cache.clear()
+        history._cache.update(real[4])
+    need(len(model["tickets"]) == 1, "the ordinary ticket beside the refused one was lost")
+    view = serve.running_view(model, datetime.date(2026, 8, 2))
+    said = overview_html(fixture_model(running=view))
+    need("1 ticket could not be placed" in said, "a refused purchase is not said on the page")
+
+    far = {"ref": SENTINEL, "game": "daily", "start": "9999-12-31", "ndraws": 10}
+    try:
+        view = running_for([far], datetime.date(2026, 8, 2))
+    except OverflowError as exc:
+        raise Fail("a ticket starting in 9999 raised out of running_view()") from exc
+    need(view["unknown"] == 1, "a ticket starting in 9999 is not counted")
+
+
 def paid_wins_shown():
     """INV-94 — a paid win shows its numbers, and no deadline."""
     temp_home()
@@ -5655,6 +5707,7 @@ CASES = [
     ("sections_fold", "INV-115", sections_fold),
     ("estimate_is_said", "INV-90", estimate_is_said),
     ("buy_again_on_overview", "INV-93", buy_again_on_overview),
+    ("refused_purchase_on_overview", "INV-155", refused_purchase_on_overview),
     ("paid_wins_shown", "INV-94", paid_wins_shown),
     ("accepting_moves_a_win", "INV-116", accepting_moves_a_win),
     ("accept_route_guards", "INV-118", accept_route_guards),
@@ -5841,6 +5894,8 @@ BREAKS = {
     "stale_page_declined": "refresh_button_answers",
     "lost_server_declined": "refresh_button_answers",
     "unplaced_reads_as_none": "buy_again_on_overview",
+    "refused_purchase_dropped": "refused_purchase_on_overview",
+    "far_start_escapes": "refused_purchase_on_overview",
     "fold_count_missing": "sections_fold",
     "model_not_kept": "last_model_survives_restart",
     "restored_reads_as_new": "last_model_survives_restart",

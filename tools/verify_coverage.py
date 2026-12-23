@@ -37,8 +37,9 @@ DUMP = os.path.join(os.path.dirname(__file__), "..", "lotto_sms_raw.txt")
 
 # This file's OWN copy of one line's size, the PowerBall counted (LOTTO-0001
 # §4.4): tickets.LINE_SIZE is under test, so reading it would agree with a
-# regression in it. Lotto is absent: over six numbers is Multiplay.
-OWN_LINE_SIZE = {"powerball": 6, "daily": 5}
+# regression in it. parse() expands a Multiplay board into six-number lines, so
+# a stored Lotto board over six is one it left whole as too big to expand.
+OWN_LINE_SIZE = {"lotto": 6, "powerball": 6, "daily": 5}
 
 
 def main():

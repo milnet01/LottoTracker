@@ -33,7 +33,8 @@ import webbrowser
 import expiry
 import paths
 from tickets import load as load_tickets
-from tickets import newest_record_date
+from tickets import newest_record_date, unread_purchases
+from tickets import records as read_records
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # From paths.py, never the working folder: a tray started at login does not
@@ -307,11 +308,12 @@ UNKNOWN_GAME_NOTICE = (
     "A ticket names a lottery game this app does not recognise, so it cannot "
     "say when that ticket runs out. The draw calendar needs updating."
 )
-# LOTTO-0007 (q), INV-66: a ticket with ndraws < 1 is damaged, not a new game,
-# so it must not send the user to update the draw calendar.
+# LOTTO-0007 (q), INV-66: a ticket with ndraws < 1, or a purchase message the
+# parser refused (LOTTO-0001 INV-155), is damaged, not a new game, so it must
+# not send the user to update the draw calendar.
 MALFORMED_TICKET_NOTICE = (
-    "A ticket in your records lists no draws, so the app cannot say when it "
-    "runs out. Its text message may be damaged."
+    "A ticket message in your records could not be read properly, so the app "
+    "cannot say when that ticket runs out. The message may be damaged."
 )
 # LOTTO-0007 (p), INV-65: the warned-list could not be saved.
 WARN_STATE_NOTICE = (
@@ -608,6 +610,7 @@ def expiry_notices(today, tickets=None, state_path=None):
     directly, while a missed notice is a cost the spec already accepts. Do not
     harmonise the two.
     """
+    unread = 0
     if tickets is None:
         # tickets.load() opens the dump directly and RAISES on a missing one,
         # so the catch is here rather than left to the caller: this runs inside
@@ -616,12 +619,14 @@ def expiry_notices(today, tickets=None, state_path=None):
             tickets = load_tickets(DUMP)
         except (OSError, ValueError):
             tickets = []
+        with contextlib.suppress(OSError, ValueError):
+            unread = unread_purchases(read_records(DUMP))
     path = state_path or expiry_state_path()
     with _warn_lock(path):
-        return _expiry_notices(today, tickets, path)
+        return _expiry_notices(today, tickets, path, unread)
 
 
-def _expiry_notices(today, tickets, path):
+def _expiry_notices(today, tickets, path, unread):
     # Pruned on every write, keyed on the ticket's own final draw rather than
     # on the write date, so the file cannot grow without bound (INV-55).
     cutoff = (today - datetime.timedelta(days=PRUNE_DAYS)).isoformat()
@@ -637,7 +642,9 @@ def _expiry_notices(today, tickets, path):
     # Paused by an earlier failed write: select nothing for a re-buy notice
     # and attempt no write, until a restart clears the flag (s4.5).
     paused = _warn_state_unsaved
-    notices, unknown, malformed = [], False, False
+    # A purchase message the parser refused is in no ticket list, so it is
+    # said here or nowhere (LOTTO-0001 INV-155).
+    notices, unknown, malformed = [], False, unread > 0
     for t in tickets:
         if _malformed(t):
             malformed = True
@@ -647,6 +654,10 @@ def _expiry_notices(today, tickets, path):
             # A game in DRAW_DAYS but not DISPLAY_NAME is the same defect from
             # the other table, and raised in the tray's timer (LOTTO-0119).
             name = expiry.DISPLAY_NAME[t.game]
+        except OverflowError:
+            # Its draws run past the last date Python has: damage, not a new game.
+            malformed = True
+            continue
         except (KeyError, ValueError):
             # LOTTO-0031's failure class: a rebrand makes every new ticket
             # unknown at once. Loud, but ONCE per call however many tickets

@@ -441,7 +441,7 @@ def period_buckets(
     per-draw cents}. Both are injected so tools/verify_periods.py can drive the
     rules over synthetic tickets with no results file (INV-57..INV-60) --
     tools/verify_page.py cannot: no case there calls build_model() for an
-    assertion, since its model is the hand-authored fixture_model().
+    assertion about money, since its model is the hand-authored fixture_model().
 
     Money belongs to the period of the DRAW, never of the purchase (§3.1),
     over INV-16's population: the scorable entries of RESOLVED tickets, BOTH
@@ -758,6 +758,9 @@ def build_model() -> Record:
         # LOTTO-0105 (c): divisions whose wins check() cannot see (INV-31,
         # INV-121). Empty is the normal answer, and renders nothing.
         "division_gaps": check.division_gaps(all_tickets),
+        # LOTTO-0001 INV-155: purchases the parser refused, which are in no list
+        # above. running_view() says them with the tickets it cannot place.
+        "unread_purchases": tickets.unread_purchases(recs),
         # LOTTO-0083. The date, not a verdict: sms_quiet_view() judges it each
         # time the page is shown, because a quiet phone triggers no rebuild.
         "newest_sms": _iso(tickets.newest_record_date(today, DUMP, recs)),
@@ -822,6 +825,11 @@ def sms_quiet_view(model: Record, today: datetime.date) -> Record | None:
     return {"newest": newest, "days": (today - day).days if day else None}
 
 
+# What the calendar raises for a ticket it cannot place: an unknown game, a
+# damaged field, or draws running past the last date Python has.
+CANNOT_PLACE = (KeyError, TypeError, ValueError, OverflowError)
+
+
 def running_view(model: Record, today: datetime.date) -> Record | None:
     """What the Overview says about buying again, or None (LOTTO-0002 INV-93).
 
@@ -831,19 +839,21 @@ def running_view(model: Record, today: datetime.date) -> Record | None:
     (ADR-0008). It is not `draws_remaining`, which counts results fetched so far.
 
     A ticket whose game or draw count the calendar cannot place is counted, never
-    dropped: leaving it out would read as "nothing is running" (INV-56).
+    dropped: leaving it out would read as "nothing is running" (INV-56). So is a
+    purchase message the parser refused (LOTTO-0001 INV-155).
     """
     if "tickets" not in model:
         return None
     rows: list[tuple[datetime.date, str, int, int]] = []
-    unknown = 0
+    # A model saved by an earlier version has no such key.
+    unknown = model.get("unread_purchases", 0)
     latest: dict[str, datetime.date] = {}
     for t in model["tickets"]:
         try:
             start = datetime.date.fromisoformat(t["start"])
             final = expiry.final_draw_date(t["game"], start, t["ndraws"])
             left = expiry.draws_left(t["game"], start, t["ndraws"], today)
-        except (KeyError, TypeError, ValueError):
+        except CANNOT_PLACE:
             unknown += 1
             continue
         held = latest.get(t["game"])

@@ -5,10 +5,11 @@
     python3 tools/verify_boards.py --list
     python3 tools/verify_boards.py --break oversized_misfiled   # RED-TEST: must FAIL
 
-Locks LOTTO-0001 INV-67 (parse, gate, report), LOTTO-0002 INV-68 (the entry's
+Locks LOTTO-0001 INV-67 (parse, gate, report) and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
 reason and the banner) and LOTTO-0009 INV-7's oversized half (price_counts()).
 One line holds six numbers on PowerBall, the PowerBall counted, and five on
-Daily Lotto; a Lotto board over six is Multiplay and is never oversized.
+Daily Lotto; a Lotto board over six is Multiplay, and is oversized only past
+tickets.MAX_MULTIPLAY numbers, where expanding it would fill the memory.
 
 CI lane: it reads neither the dump nor the archive. Its fixtures are
 synthetic, carry only the sentinel reference, and its draw record is a seeded
@@ -89,6 +90,56 @@ def oversized_not_scored():
     return "7-number PowerBall and 6-number Daily unscorable; 6-number PowerBall and Multiplay scorable"
 
 
+def huge_multiplay_is_not_expanded():
+    """A Lotto board past the Multiplay limit adds no lines and is not checkable.
+
+    Never a bigger board here than one over the limit: with the limit broken it
+    is really expanded, and 55 numbers would take the machine's memory.
+    """
+    def numbers(n):
+        return " ".join(f"{i:02d}" for i in range(1, n + 1))
+    # Written out, not read from tickets.MAX_MULTIPLAY, which is under test.
+    over = _parse("35.00", "Lotto", numbers(21))
+    assert len(over.boards) == 1, f"21 numbers became {len(over.boards)} boards"
+    assert over.oversized == ["A"], f"21 numbers: oversized {over.oversized}"
+    assert not history.scorable(over, 0), "a 21-number Lotto ticket is scorable"
+    assert verify_pools.oversized(over), "verify_pools' own copy calls it one line"
+    reason = serve.entry_reason(over, [{"date": "1969-01-01"}])
+    assert reason == REASON, f"entry_reason {reason!r}, want {REASON!r}"
+    full = _parse("35.00", "Lotto", numbers(20))
+    assert len(full.boards) == 38760 and full.oversized == [], \
+        f"20 numbers: {len(full.boards)} boards, oversized {full.oversized}"
+    assert not verify_pools.oversized(full), "verify_pools' own copy refuses 20 numbers"
+    return "21 numbers: one board, not checkable; 20 numbers: 38,760 lines"
+
+
+def overlong_numbers_are_refused():
+    """INV-155: an amount or a ball too long to be one is refused and counted,
+    never raised out of the parsers, which would lose every other ticket."""
+    def answer(fn, *args):
+        try:
+            return fn(*args)
+        except Exception as exc:  # noqa: BLE001 - raising is what is under test
+            raise AssertionError(f"{fn.__name__}() raised {type(exc).__name__}") from exc
+
+    good = _sms("5.00", "Powerball", PB_SIX[2])
+    bad = {"320-digit amount": _sms("9" * 320, "Powerball", PB_SIX[2]),
+           "4,400-digit ball": _sms("5.00", "Powerball", "1" * 4400 + " 02 03 04 05 06"),
+           "3-digit ball": _sms("5.00", "Powerball", "123 02 03 04 05 06")}
+    for what, body in bad.items():
+        got = answer(tickets.parse, body, BOUGHT)
+        assert got is None, f"{what}: parsed as a ticket"
+    counted = tickets.unread_purchases(
+        [("x", BOUGHT, b) for b in (good, "not a purchase", *bad.values())])
+    assert counted == len(bad), f"{counted} refused purchases counted, want {len(bad)}"
+    paid = "winnings of R{} for ticket ref: " + SENTINEL
+    assert answer(tickets.parse_payout, paid.format("9" * 320)) is None, \
+        "a 320-digit payout parsed"
+    top = answer(tickets.parse_payout, paid.format("999,999,999.99"))
+    assert top is not None and top.cents == 99999999999, "R999,999,999.99 was not read"
+    return "over-long amount and balls refused and counted; R999,999,999.99 read"
+
+
 def odd_board_counted_first():
     over = [_parse(*PB_SEVEN), _parse(*DAILY_SIX)]
     lines, counts = check.uncheckable_report(over)
@@ -135,6 +186,8 @@ def early_reason_reads_as_a_date():
 
 CASES = [
     ("oversized_not_scored", "INV-67", oversized_not_scored),
+    ("huge_multiplay_is_not_expanded", "INV-67", huge_multiplay_is_not_expanded),
+    ("overlong_numbers_are_refused", "INV-155", overlong_numbers_are_refused),
     ("odd_board_counted_first", "INV-67", odd_board_counted_first),
     ("oversized_not_unresolved", "INV-7", oversized_not_unresolved),
     ("odd_board_is_named", "INV-68", odd_board_is_named),
@@ -145,6 +198,10 @@ ACTIVE_CASE = None  # set by main(); a break fires only in its own case
 
 BREAKS = {
     "oversized_scored_as_line": "oversized_not_scored",
+    "multiplay_limit_raised": "huge_multiplay_is_not_expanded",
+    "unbounded_amount": "overlong_numbers_are_refused",
+    "unbounded_ball": "overlong_numbers_are_refused",
+    "refused_not_counted": "overlong_numbers_are_refused",
     "oversized_misfiled": "odd_board_counted_first",
     "oversized_counted_unresolved": "oversized_not_unresolved",
     "odd_board_unnamed": "odd_board_is_named",
@@ -168,6 +225,14 @@ def _apply_break(name):
                 t.oversized = []
             return t
         tickets.parse = scoped(real, broken_parse)
+    elif name == "multiplay_limit_raised":
+        tickets.MAX_MULTIPLAY = 21           # one more, never unbounded
+    elif name == "unbounded_amount":
+        tickets.MAX_AMOUNT_CHARS = 10**6
+    elif name == "unbounded_ball":
+        tickets.MAX_BALL_DIGITS = 10**6
+    elif name == "refused_not_counted":
+        tickets.unread_purchases = lambda recs: 0
     elif name == "oversized_misfiled":
         real = check.uncheckable_report
 

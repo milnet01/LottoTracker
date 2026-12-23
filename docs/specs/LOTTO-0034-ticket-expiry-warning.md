@@ -112,8 +112,8 @@ Items 1 to 4 were preference rather than deduction, taken with the user on
    the failure silently would repeat notices, against item 2; letting it
    propagate killed the tray. §4.5 holds the contract.
 
-6. **A ticket that runs for fewer than one draw gets its own notice**, naming
-   nothing from the ticket. It is a malformed ticket, not an unknown game, so
+6. **A ticket that runs for fewer than one draw, or a purchase message that
+   cannot be read, gets its own notice**, naming nothing from the ticket. It is a malformed ticket, not an unknown game, so
    it must not say the draw calendar needs updating. §4.7 holds the wording.
 
 7. **Fourteen days without any lottery SMS is said out loud (LOTTO-0083).** The
@@ -192,7 +192,10 @@ absent from `DRAW_DAYS`, or one listed with no draw days.
 from an unknown sender is still read (LOTTO-0062). So `tickets.parse()`
 returns `None` for a message claiming more than `tickets.MAX_DRAWS` draws,
 far above any real ticket (LOTTO-0127). Unbounded, three million draws froze the
-walk for seconds and then raised `OverflowError`, which no catch here expects.
+walk for seconds and then raised `OverflowError`. A start date too far after
+the SMS is refused at parse too (LOTTO-0001 INV-155). An SMS the phone itself
+dated centuries ahead still parses, so both callers also catch
+`OverflowError`; `expiry_notices()` reads it as a malformed ticket.
 
 The table is hardcoded because no feed publishes a draw schedule. That is the
 same position `tickets.py::TIER_PRICES` is in, and it carries the same risk —
@@ -550,10 +553,13 @@ cannot score is LOTTO-0031's failure exactly. INV-53 and INV-56 both say so.
 unrecognised-game one** (§3.6). `expiry_notices()` tests `t.ndraws < 1` before
 calling the calendar, skips that ticket, and appends at most one such notice
 per call. It names nothing from any ticket, is not recorded, and recurs, for
-the reasons the unrecognised-game notice gives above. Of the form:
+the reasons the unrecognised-game notice gives above. The same one notice covers
+a purchase message `tickets.parse()` refused, which `expiry_notices()` counts
+with `tickets.unread_purchases()` when it loads the dump itself, and a ticket
+whose draws run past the last date Python has. Of the form:
 
-> A ticket in your records lists no draws, so the app cannot say when it
-> runs out. Its text message may be damaged.
+> A ticket message in your records could not be read properly, so the app
+> cannot say when that ticket runs out. The message may be damaged.
 
 **`WARN_STATE_NOTICE` is the paused notice** (§4.5). It also names nothing
 from any ticket. Of the form:
@@ -704,11 +710,13 @@ notice and of `SMS_QUIET_NOTICE`, because both name desktop things
   flag is never set, so each later call fails again and repeats the notice
   (`--break pause_forgotten`).
 
-- **INV-66** — A ticket with `ndraws < 1` yields exactly one
-  `MALFORMED_TICKET_NOTICE` per call, however many such tickets there are, and
-  never `UNKNOWN_GAME_NOTICE`. It is not recorded, so it recurs. The notice
+- **INV-66** — A ticket with `ndraws < 1`, a ticket whose draws run past the
+  last date Python has, and a purchase message the parser refused (LOTTO-0001
+  INV-155) together yield exactly one `MALFORMED_TICKET_NOTICE` per call, however
+  many there are, and never `UNKNOWN_GAME_NOTICE`. It is not recorded, so it recurs. The notice
   contains no field of the ticket.
-  *Test:* `tools/verify_expiry.py`, case `malformed_ticket_is_named`.
+  *Test:* `tools/verify_expiry.py`, cases `malformed_ticket_is_named` and
+  `implausible_start_is_refused`.
   *Breaks when:* the `ndraws` test is dropped and the calendar's `ValueError`
   is left to the shared catch (`--break malformed_reads_as_unknown_game`). That
   is a wrong diagnosis, the class LOTTO-0031 is cited against.
@@ -853,6 +861,7 @@ for `verify_page.py`.
 | `clock_is_sast_anywhere` | INV-64 |
 | `unsaved_state_pauses_warnings` | INV-65 |
 | `malformed_ticket_is_named` | INV-66 |
+| `implausible_start_is_refused` | INV-66, LOTTO-0001 INV-155 |
 | `tickets_load_from_any_directory` | INV-81 |
 | `sms_quiet_rule` | INV-82 |
 | `sms_quiet_notice_is_fixed` | INV-83 |
@@ -882,6 +891,7 @@ this one does not get a weak mode.
 `expired_tickets_are_silent`, `notice_is_said_once`,
 `notice_names_nothing_else`, `state_file_is_pruned`, `unknown_game_is_loud`,
 `unsaved_state_pauses_warnings`, `malformed_ticket_is_named`,
+`implausible_start_is_refused`,
 `tickets_load_from_any_directory`, `two_trays_warn_once`,
 `tables_share_games` and `lock_refused_still_warns`. **The isolation is the injected argument §4.7 provides,
 not an environment variable**: `_tmp_state()` returns a path under
@@ -963,7 +973,7 @@ would silently destroy the feature it exists to check, before every push.
 | INV-61 | `tools/verify_expiry.py::draws_left_today_boundary` |
 | INV-64 | `tools/verify_expiry.py::clock_is_sast_anywhere` |
 | INV-65 | `tools/verify_expiry.py::unsaved_state_pauses_warnings` |
-| INV-66 | `tools/verify_expiry.py::malformed_ticket_is_named` |
+| INV-66 | `tools/verify_expiry.py::malformed_ticket_is_named` and `::implausible_start_is_refused` |
 | INV-81 | `tools/verify_expiry.py::tickets_load_from_any_directory` |
 | INV-151 | `tools/verify_page.py::tray_scores_an_arrival` |
 | INV-82 | `tools/verify_expiry.py::sms_quiet_rule` |

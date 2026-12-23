@@ -13,7 +13,10 @@ below is that bullet, moved verbatim.
 ## Decision
 
 **A Lotto board with >6 numbers is Multiplay** and expands to one line per
-6-number combination, each winning independently (INV-2). **On PowerBall
+6-number combination, each winning independently (INV-2), up to
+`tickets.MAX_MULTIPLAY` numbers. Above that it is oversized too and is never
+expanded, because the lines grow so fast that one text message could fill the
+machine's memory. **On PowerBall
 and Daily Lotto a board bigger than one line — six numbers counting the
 PowerBall, five on Daily — is oversized, not Multiplay** (INV-67,
 `tickets.LINE_SIZE`): its price per line is unknown, so every entry of the

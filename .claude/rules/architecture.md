@@ -124,9 +124,9 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
 - **`serve.py::period_buckets()`** owns the per-period figures (LOTTO-0036).
   It is a **pure function taking its two data sources as arguments**, which is
   the only reason INV-57 to INV-60 are checkable at all: **no case in
-  `tools/verify_page.py` invokes `build_model()` for an assertion** but
-  `empty_dump_names_why`, over a dump with no ticket, which returns before
-  any result is read. The others' model
+  `tools/verify_page.py` invokes `build_model()` for an assertion about
+  money**. `empty_dump_names_why` and `refused_purchase_on_overview` run it
+  over an invented dump, the second with scoring stubbed out. The others' model
   is `fixture_model()`, a hand-authored dict, and `render_pure()` installs an
   `all_draws` double that *raises*. The cases that spawn `serve.py` set
   `LOTTO_NO_BUILD` and drive `/status` or `/settings`, never `/refresh` —
@@ -243,8 +243,9 @@ Each is one rule; its full reasoning is the linked record in
 - **The PowerBall is the final number on a board line in both eras**, marked
   with `-` only in the new format (INV-1).
   [ADR-0003](../../docs/decisions/ADR-0003-powerball-is-last.md)
-- **A Lotto board with >6 numbers is Multiplay; a PowerBall or Daily Lotto
-  board bigger than one line is oversized, not Multiplay** — every entry of
+- **A Lotto board with >6 numbers is Multiplay, up to `tickets.MAX_MULTIPLAY`;
+  above that, or on PowerBall or Daily Lotto bigger than one line, a board is
+  oversized and never expanded** — every entry of
   that ticket is uncheckable, and `verify_coverage.py` and `verify_pools.py`
   keep their own copy of the line sizes on purpose (INV-2, INV-67).
   [ADR-0004](../../docs/decisions/ADR-0004-multiplay-and-oversized.md)

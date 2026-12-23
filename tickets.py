@@ -30,7 +30,7 @@ other turns money spent into money won.
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from itertools import combinations
 from typing import Iterable, List, Optional, Tuple
 
@@ -85,12 +85,31 @@ def era(bought: datetime) -> str:
 # thread, and a sender we do not know is still read (LOTTO-0062).
 MAX_DRAWS = 100
 
+# How long after its SMS arrived a ticket may start (LOTTO-0001 INV-155). A
+# ticket starts within days of being bought. A start centuries ahead runs
+# expiry.draw_dates() past the last date Python has, and one a few years ahead
+# reads as a running ticket, which hides that the next one is due.
+MAX_START_AHEAD = timedelta(days=366)
+
+# The longest amount read, its commas dropped: "999999999.99" is 12. No prize
+# or price is near it. Unbounded, 320 digits read as infinity, which round()
+# raises on.
+MAX_AMOUNT_CHARS = 12
+
+# No game draws a ball above 99. Unbounded, int() raises on 4,301 digits.
+MAX_BALL_DIGITS = 2
+
 # How many numbers one line of a game holds, the PowerBall counted. A board
 # holding more cannot be one line, and its price per line is unknown, so the
 # whole ticket is reported not checkable rather than scored (LOTTO-0001
 # INV-67, LOTTO-0007 (d)). Lotto is absent on purpose: a Lotto board over six
-# numbers is Multiplay and expands into lines (INV-2).
+# numbers is Multiplay and expands into lines (INV-2), up to MAX_MULTIPLAY.
 LINE_SIZE = {"powerball": 6, "daily": 5}
+
+# The most numbers a Lotto board may hold and still be expanded (INV-67).
+# Twenty make 38,760 lines, R193,800 a draw, which is above any real ticket.
+# Unbounded, 55 numbers make 29 million lines, about 6.5 GB, on every load.
+MAX_MULTIPLAY = 20
 
 # What each tier ADDS to the board price, in whole cents, cheapest tier first,
 # per (game, era). A ticket's price per board per draw is the running sum of
@@ -164,31 +183,94 @@ class Ticket:
         return f"<{self.ref} {self.game} x{self.ndraws} from {self.start.date()}>"
 
 
+def _purchase_head(body: str) -> re.Match[str] | None:
+    """The first line's match where it is a purchase of a game in GAME_MAP.
+
+    Old format ends "... for 1 draw(s)"; new format ends at the game name.
+    All three groups are named and read by name: Python numbers named groups
+    alongside unnamed ones, so a positional read here breaks silently the
+    moment another capture is added ahead of it - and a parse() that returns
+    None for every message costs all 558 tickets with no error.
+    """
+    head = re.search(
+        r"Played R(?P<cost>[\d,.]+) (?P<name>[A-Za-z0-9 ]+?)"
+        r"(?: for (?P<ndraws>\d+) draw\(?s?\)?)?\s*$",
+        body.split("\n")[0].strip(),
+    )
+    return head if head and head["name"].strip().lower() in GAME_MAP else None
+
+
+def _rands(text: str) -> float:
+    """"1,234.50" as a number. Raises ValueError on one that is not an amount."""
+    digits = text.replace(",", "")
+    if len(digits) > MAX_AMOUNT_CHARS:
+        raise ValueError("an amount too long to be one")
+    return float(digits)
+
+
+def _ball(text: str) -> int:
+    """One number of a board line. Raises ValueError on one too long to be one."""
+    if len(text.lstrip("-")) > MAX_BALL_DIGITS:
+        raise ValueError("a number too long to be a ball")
+    return int(text)
+
+
+def _boards(game: str, body: str) -> tuple[list[Board], list[str]]:
+    """-> (paid lines, labels of oversized boards). Raises ValueError as _ball().
+
+    Board lines read "A: 08 14 27 33 41 -07". A Multiplay ticket also lists its
+    derived 6-number combinations on their own lines; what excludes those is
+    the absent "X: " label, NOT their indentation - the line is stripped
+    first. They are re-derived from the board below instead.
+
+    Each number is separated from the next rather than `(?:-?\\d+\\s*)+`, whose
+    `\\s*` matches empty: that form partitions a digit run every way there is
+    before failing, so one crafted SMS hangs every later run for good - the
+    record stays in the dump. Measured 2026-09-02: 1.2s at 24 digits, and the
+    strict form rejects no board line in the dump.
+    """
+    boards: list[Board] = []
+    oversized: list[str] = []
+    for line in body.split("\n"):
+        if bm := re.match(r"^([A-Z]): (-?\d+(?:\s+-?\d+)*)\s*$", line.strip()):
+            label, nums = bm.group(1), bm.group(2).split()
+            # Counted before the split below, so a PowerBall board's size
+            # includes its PowerBall - mains plus special, as INV-67 defines.
+            too_big = len(nums) > LINE_SIZE.get(game, MAX_MULTIPLAY)
+            if too_big:
+                oversized.append(label)
+            if game == "powerball":
+                # New format marks the PowerBall with "-"; old format doesn't,
+                # but it is always the final number either way.
+                boards.append(
+                    (label, [_ball(n) for n in nums[:-1]], _ball(nums[-1].lstrip("-")))
+                )
+            elif game == "lotto" and len(nums) > 6 and not too_big:
+                # Multiplay: more than 6 picks, played as every 6-number combination of
+                # them, each a separate paid line that wins independently.
+                picks = [_ball(n) for n in nums]
+                for i, combo in enumerate(combinations(picks, 6), 1):
+                    boards.append((f"{label}{i}", list(combo), None))
+            else:
+                boards.append((label, [_ball(n) for n in nums], None))
+    return boards, oversized
+
+
 def parse(body: str, bought: datetime | None = None) -> Ticket | None:
     """Return a Ticket, or None if this SMS is not a ticket purchase.
+
+    None also answers a purchase whose date, draw count, amount or numbers
+    cannot be read; unread_purchases() counts those, so none is lost in silence.
 
     `bought` is when the ticket was paid for, which selects the price era. It
     falls back to the first draw date for callers holding a message without its
     dump row - but the two differ by 1-4 days on most tickets, so load() passes
     the real thing rather than relying on the fallback.
     """
-    # Old format ends "... for 1 draw(s)"; new format ends at the game name.
-    # All three groups are named and read by name: Python numbers named groups
-    # alongside unnamed ones, so a positional read here breaks silently the
-    # moment another capture is added ahead of it - and a parse() that returns
-    # None for every message costs all 558 tickets with no error.
-    head = re.search(
-        r"Played R(?P<cost>[\d,.]+) (?P<name>[A-Za-z0-9 ]+?)"
-        r"(?: for (?P<ndraws>\d+) draw\(?s?\)?)?\s*$",
-        body.split("\n")[0].strip(),
-    )
+    head = _purchase_head(body)
     if not head:
         return None
-
-    name = head["name"].strip().lower()
-    if name not in GAME_MAP:
-        return None
-    game, plus_flag, pool_id = GAME_MAP[name]
+    game, plus_flag, pool_id = GAME_MAP[head["name"].strip().lower()]
 
     # The regexes settle the SHAPE, never the values: `(\w{3})` admits
     # "Xyz", `(\d{2})/(\d{2})` admits 32/13, and `[\d,.]+` admits "1.2.3".
@@ -200,7 +282,8 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
     # messages arrive, so an ordinary VAS message or a bank wording change is
     # enough to trigger it. Same shape parse_payout() already uses.
     try:
-        cost = float(head["cost"].replace(",", ""))
+        cost = _rands(head["cost"])
+        boards, oversized = _boards(game, body)
 
         if m := re.search(r"Date (\d{2})/(\d{2})/(\d{4})", body):  # old format
             start = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
@@ -215,42 +298,10 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
             return None
     except ValueError:
         return None
-    if ndraws > MAX_DRAWS:
+    # Subtracted, not added to: a skewed phone clock can date the SMS itself so
+    # late that adding a year to it raises.
+    if ndraws > MAX_DRAWS or start - (bought or clock.now()) > MAX_START_AHEAD:
         return None
-
-    # Board lines "A: 08 14 27 33 41 -07". A Multiplay ticket also lists its
-    # derived 6-number combinations on their own lines; what excludes those is
-    # the absent "X: " label, NOT their indentation - the line is stripped
-    # first. They are re-derived from the board below instead.
-    #
-    # Each number is separated from the next rather than `(?:-?\d+\s*)+`, whose
-    # `\s*` matches empty: that form partitions a digit run every way there is
-    # before failing, so one crafted SMS hangs every later run for good - the
-    # record stays in the dump. Measured 2026-09-02: 1.2s at 24 digits, and the
-    # strict form rejects no board line in the dump.
-    boards: list[Board] = []
-    oversized: list[str] = []
-    for line in body.split("\n"):
-        if bm := re.match(r"^([A-Z]): (-?\d+(?:\s+-?\d+)*)\s*$", line.strip()):
-            label, nums = bm.group(1), bm.group(2).split()
-            # Counted before the split below, so a PowerBall board's size
-            # includes its PowerBall - mains plus special, as INV-67 defines.
-            if len(nums) > LINE_SIZE.get(game, len(nums)):
-                oversized.append(label)
-            if game == "powerball":
-                # New format marks the PowerBall with "-"; old format doesn't,
-                # but it is always the final number either way.
-                boards.append(
-                    (label, [int(n) for n in nums[:-1]], int(nums[-1].lstrip("-")))
-                )
-            elif game == "lotto" and len(nums) > 6:
-                # Multiplay: more than 6 picks, played as every 6-number combination of
-                # them, each a separate paid line that wins independently.
-                picks = [int(n) for n in nums]
-                for i, combo in enumerate(combinations(picks, 6), 1):
-                    boards.append((f"{label}{i}", list(combo), None))
-            else:
-                boards.append((label, [int(n) for n in nums], None))
 
     bought = start if bought is None else bought
     # Multiplay is already expanded above, so one board here is one paid line -
@@ -306,7 +357,7 @@ def parse_payout(body: str, received: datetime | None = None) -> Payout | None:
     if not m:
         return None
     try:
-        cents = round(float(m.group(1).replace(",", "")) * 100)
+        cents = round(_rands(m.group(1)) * 100)
     except ValueError:
         # A body matching the shape whose amount will not parse is a corrupt
         # record, not a prize of R0.00. Dropping it routes it to INV-47's
@@ -456,6 +507,16 @@ def load(path: str = "lotto_sms_raw.txt", recs: list[Record] | None = None) -> l
             t.sender_known = sender_known(address, bought)
             out.append(t)
     return out
+
+
+def unread_purchases(recs: list[Record]) -> int:
+    """How many records are a purchase of a known game that parse() refused.
+
+    Such a ticket is in no list, so without this count it would vanish
+    (LOTTO-0001 INV-155). The page and the tray's notice both say it.
+    """
+    return sum(1 for _address, bought, body in recs
+               if _purchase_head(body) and parse(body, bought) is None)
 
 
 def newest_record_date(today: date, path: str = "lotto_sms_raw.txt",
