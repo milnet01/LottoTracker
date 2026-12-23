@@ -54,7 +54,10 @@ def spellings_collapse():
     assert got == {"STDBANK"}, f"three spellings did not collapse: {sorted(got)!r}"
     digits = tickets.normalise_sender("+" + LEGACY)
     assert digits == LEGACY, f"'+' not removed: {digits!r}"
-    return "three spellings -> STDBANK; '+' removed"
+    # An accented letter is a letter: another name, not a fourth spelling.
+    accented = tickets.normalise_sender("StdBank" + chr(0xC9))
+    assert accented == "STDBANK" + chr(0xC9), f"a letter was dropped: {accented!r}"
+    return "three spellings -> STDBANK; '+' removed; an accented letter kept"
 
 
 def accept_rule_is_exact():
@@ -68,6 +71,8 @@ def accept_rule_is_exact():
         ("fifteen digits", LEGACY[:-1], BEFORE, False),
         ("other prefix", "1" + LEGACY[1:], BEFORE, False),
         ("prefix plus a letter", LEGACY[:-1] + "X", BEFORE, False),
+        ("a digit of another script", LEGACY[:-1] + chr(0x660), BEFORE, False),
+        ("known name plus an accent", "STDBANK" + chr(0xC9), BEFORE, False),
     ]
     wrong = [label for label, addr, when, want in cases
              if tickets.sender_known(addr, when) is not want]
@@ -165,6 +170,7 @@ ACTIVE_CASE = None  # set by main(); a break fires only in its own case
 
 BREAKS = {
     "normalise_case_only": "spellings_collapse",
+    "accent_dropped": "spellings_collapse",
     "legacy_any_date": "accept_rule_is_exact",
     "prefix_only": "accept_rule_is_exact",
     "drop_unknown": "unknown_is_kept",
@@ -182,6 +188,10 @@ def _apply_break(name):
     if name == "normalise_case_only":
         tickets.normalise_sender = scoped(tickets.normalise_sender,
                                           lambda a: str(a).upper())
+    elif name == "accent_dropped":
+        tickets.normalise_sender = scoped(
+            tickets.normalise_sender,
+            lambda a: "".join(c for c in str(a).upper() if c.isascii() and c.isalnum()))
     elif name in ("legacy_any_date", "prefix_only"):
         def broken(address, received):
             n = tickets.normalise_sender(address)

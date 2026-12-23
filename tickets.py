@@ -438,9 +438,10 @@ def normalise_sender(address: object) -> str:
     """Uppercase, every non-alphanumeric character removed (INV-72).
 
     The current sender reaches the dump in three spellings that differ only by
-    a trailing space or newline; all three must read as one name.
+    a trailing space or newline; all three must read as one name. A letter or
+    digit of any script is kept, so another name never reads as the bank's.
     """
-    return re.sub(r"[^A-Z0-9]", "", str(address).upper())
+    return "".join(c for c in str(address).upper() if c.isalnum())
 
 
 def sender_known(address: object, received: datetime) -> bool:
@@ -454,7 +455,7 @@ def sender_known(address: object, received: datetime) -> bool:
     n = normalise_sender(address)
     if n in KNOWN_SENDERS:
         return True
-    return (len(n) == LEGACY_DIGITS and n.isdigit()
+    return (len(n) == LEGACY_DIGITS and n.isascii() and n.isdigit()
             and n.startswith(LEGACY_PREFIX) and received < LEGACY_UNTIL)
 
 

@@ -13,7 +13,9 @@ statement used to make for free:
   INV-37  what the tray says about an arrival names an action the user can take
   INV-38  two watchers appending at once lose nothing and collide never
   INV-39  a KDE Connect restart is noticed rather than survived by half
-  INV-133 only the chosen device writes; a signal-path write error is caught
+  INV-88  a conversation list still empty is waited for, by both readers
+  INV-133 the device holding messages is chosen, and only it writes; a
+          signal-path write error is caught
   INV-134 history is asked a few threads per tick, replies written per tick
   INV-160 a catch-up cut short is finished by the next one
   INV-161 an adb import carries over every record the phone did not send
@@ -757,7 +759,7 @@ def other_device_is_dropped():
     """LOTTO-0120: a signal from a second paired device never reaches the dump.
 
     The match rule has no object path, so it hears every device; the watcher
-    reads only the first (connect()), and only its messages belong here.
+    reads only the one connect() chose, and only its messages belong here.
     """
     phone = FakePhone()
     ours = ("Played R99.00 Lotto for 1 draw(s)\nRef:VAS00000000000")
@@ -789,6 +791,132 @@ def other_device_is_dropped():
         bad += 1
     if ours not in bodies:
         print("  DEVICE: the paired phone's own message was not written")
+        bad += 1
+    return bad
+
+
+def _with_find_lotto_sms(devices, use):
+    """Import find_lotto_sms on a stand-in dbus, call `use(module, asked)`.
+
+    `devices` maps each reachable id, in the daemon's order, to its
+    conversation list: a list, a callable giving one, or None for a device
+    with no conversations interface. `asked` collects every other method
+    called. The module binds dbus at import, so it is imported afresh here
+    and forgotten after.
+    """
+    import types
+
+    class FakeDBusException(Exception):
+        def get_dbus_name(self):
+            return "org.freedesktop.DBus.Error.UnknownObject"
+
+    asked = []
+
+    def interface(obj, _name):
+        def conversations():
+            held = devices[obj]
+            if held is None:
+                raise FakeDBusException("no such interface")
+            return held() if callable(held) else held
+        return types.SimpleNamespace(
+            device=obj, activeConversations=conversations,
+            devices=lambda *_a: list(devices),
+            requestAllConversationThreads=lambda: None,
+            requestConversation=lambda *a: asked.append(a))
+
+    bus = types.SimpleNamespace(
+        get_object=lambda _name, path: path.rsplit("/", 1)[1])
+    fake: dict = {"dbus": types.SimpleNamespace(
+        DBusException=FakeDBusException, SessionBus=lambda: bus,
+        Interface=interface)}
+    saved = {k: sys.modules.pop(k, None) for k in ("dbus", "find_lotto_sms")}
+    sys.modules.update(fake)
+    try:
+        import find_lotto_sms
+        return use(find_lotto_sms, asked)
+    finally:
+        for k, v in saved.items():
+            sys.modules.pop(k, None)
+            if v is not None:
+                sys.modules[k] = v
+
+
+def device_with_messages_is_chosen():
+    """INV-133: of several reachable devices, the one holding messages is watched.
+
+    A tablet listed first answers with an empty list, or has no conversations
+    interface at all; the phone comes after it. With nothing listed anywhere,
+    a device that answers is still better than one that cannot.
+    LOTTO_BREAK=first_device_only takes whichever is listed first.
+    """
+    one = [conv_msg("hello", 1700000000001, 7)]
+    bad = 0
+    for name, devices, want in (
+            ("an empty tablet first", {"tablet": [], "phone": one}, "phone"),
+            ("a PC first", {"pc": None, "phone": one}, "phone"),
+            ("nothing listed yet", {"pc": None, "phone": []}, "phone"),
+            ("no device answers", {"pc": None, "tv": None}, "pc"),
+            ("one device, not ready", {"phone": None}, "phone")):
+        def chosen(module, _asked):
+            if os.environ.get("LOTTO_BREAK") == "first_device_only":
+                every = module.device_ids
+                module.device_ids = lambda bus: every(bus)[:1]
+            return module.conversations_iface().device
+        got = _with_find_lotto_sms(devices, chosen)
+        if got != want:
+            print(f"  CHOICE {name}: chose {got}, not {want}")
+            bad += 1
+    return bad
+
+
+def inspection_reads_a_whole_list():
+    """INV-88: find_lotto_sms.py never reads an empty list as the phone's answer.
+
+    The list stays empty for longer than the quiet spell, then fills: its one
+    lottery message must be printed. A list that never fills is said to be
+    unread, not to hold no lottery message. It asks for no history, whose
+    answers it could not receive. LOTTO_BREAK=empty_list_settles counts an
+    unchanged empty list as finished.
+    """
+    import contextlib
+    import io
+    import types
+
+    def inspect(fills_at):
+        now = [0.0]
+        message = conv_msg(BODIES[0], 1700000000001, 7)
+
+        def listed():
+            return [message] if now[0] >= fills_at else []
+
+        def use(module, asked):
+            def sleep(s):
+                now[0] += s
+            module.time = types.SimpleNamespace(monotonic=lambda: now[0],
+                                                sleep=sleep)
+            if os.environ.get("LOTTO_BREAK") == "empty_list_settles":
+                module.settled_conversations = lambda conv: []
+            out = io.StringIO()
+            died = None
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                try:
+                    module.main()
+                except RuntimeError as exc:
+                    died = str(exc)
+            return out.getvalue(), died, asked
+        return _with_find_lotto_sms({"phone": listed}, use)
+
+    bad = 0
+    out, died, asked = inspect(fills_at=20)
+    if died or BODIES[0].splitlines()[0] not in out:
+        print("  INSPECT: a list that filled after 20 s was read as empty")
+        bad += 1
+    if asked:
+        print(f"  INSPECT: asked for history {len(asked)} time(s)")
+        bad += 1
+    out, died, _asked = inspect(fills_at=10**9)
+    if not died or "No lottery-looking" in out:
+        print("  INSPECT: an unread list was reported as holding no lottery SMS")
         bad += 1
     return bad
 
@@ -1812,6 +1940,7 @@ CASES = (
     ("not_ready_at_start_is_waited_for", not_ready_at_start_is_waited_for),
     ("retry_waits_a_minute_after_gone", retry_waits_a_minute_after_gone),
     ("other_device_is_dropped", other_device_is_dropped),
+    ("device_with_messages_is_chosen", device_with_messages_is_chosen),
     ("torn_tail_is_not_swallowed", torn_tail_is_not_swallowed),
     ("failed_append_is_undone", failed_append_is_undone),
     ("signal_write_failure_is_caught", signal_write_failure_is_caught),
@@ -1824,6 +1953,7 @@ CASES = (
     ("run_state_is_complete", run_state_is_complete),
     ("notice_names_a_live_action", notice_names_a_live_action),
     ("empty_list_is_not_finished", empty_list_is_not_finished),
+    ("inspection_reads_a_whole_list", inspection_reads_a_whole_list),
     ("android_import", android_import),
     ("adb_import_keeps_the_dump", adb_import_keeps_the_dump),
     ("adb_import_carries_records_over", adb_import_carries_records_over),

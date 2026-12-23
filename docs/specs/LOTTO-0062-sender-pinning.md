@@ -184,15 +184,17 @@ notification carries no ticket data.
 
 - **INV-72** — `tickets.normalise_sender()` uppercases and removes every
   non-alphanumeric character, so `"StdBank "`, `"STDBANK\n"` and `"stdbank"`
-  all return `"STDBANK"`, and `"+27839…"` returns the digits alone.
-  *Test:* `tools/verify_senders.py`, case `spellings_collapse`; break
-  `normalise_case_only`, which uppercases without stripping.
+  all return `"STDBANK"`, and `"+27839…"` returns the digits alone. A letter
+  or digit of any script is kept, so an accented letter makes another name.
+  *Test:* `tools/verify_senders.py`, case `spellings_collapse`; breaks
+  `normalise_case_only`, which uppercases without stripping, and
+  `accent_dropped`, which keeps ASCII alone.
   *Breaks when:* the normalisation keeps a trailing space or newline, which
   splits the current sender into the three spellings the dump holds and flags
   two of them.
 
 - **INV-73** — `tickets.sender_known()` returns `True` for exactly two shapes:
-  a normalised address in `KNOWN_SENDERS`, and `LEGACY_DIGITS` digits starting
+  a normalised address in `KNOWN_SENDERS`, and `LEGACY_DIGITS` ASCII digits starting
   `LEGACY_PREFIX` received before `LEGACY_UNTIL`. The fixtures are passed
   already normalised — digits with no `+` — so the case reads the rule and not
   the normalisation INV-72 owns. Each isolates one condition: the known name (`True`); another name (`False`); an empty
@@ -200,7 +202,8 @@ notification carries no ticket data.
   2025-03-01 (`False`); a fifteen-digit number with the prefix before the
   cutoff (`False`); a sixteen-digit number with another prefix before the
   cutoff (`False`); a sixteen-character address starting `27839` and holding a
-  letter, before the cutoff (`False`).
+  letter, before the cutoff (`False`); the same with a digit of another script
+  (`False`); and the known name with an accented letter added (`False`).
   *Test:* `tools/verify_senders.py`, case `accept_rule_is_exact`; breaks
   `legacy_any_date` (drops the date condition) and `prefix_only` (drops the
   length condition).

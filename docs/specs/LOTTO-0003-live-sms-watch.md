@@ -375,7 +375,10 @@ nothing was waiting, starts one at once.
 **Only the chosen device's signals are kept.** The match rule carries no
 object path, so it hears every paired device. `handle()` drops a signal whose
 path is not the device `connect()` chose, whose catch-up is the only one that
-runs (LOTTO-0120).
+runs (LOTTO-0120). With several devices reachable, it chooses the first whose
+conversation list holds a message, else the first that answers, else the
+first. The choice is made once per connection, so a tablet that answers while
+every list is still empty stays chosen until the next one.
 
 **A write that fails on the signal path is caught.** dbus-python drops an
 exception a handler raises, with no notice. `handle()` prints its type only
@@ -478,19 +481,24 @@ object sets every field when it is made (LOTTO-0137).
 - **INV-88** — A conversation list still empty has not finished filling. The
   catch-up waits for it until `CATCHUP_CAP`, and `--once` that reaches the cap
   with an empty list exits non-zero rather than reporting nothing to collect.
+  `find_lotto_sms.py` waits the same way up to its own `SETTLE_CAP`, then exits
+  non-zero saying nothing was checked.
   Added 2026-11-02 (LOTTO-0088).
   *Test:* `tools/verify_watch.py::empty_list_is_not_finished` covers
-  `discovery_settled()`. **The non-zero exit needs a live daemon and no case
-  runs it.**
+  `discovery_settled()`. **`--once`'s non-zero exit needs a live daemon and no
+  case runs it.** `::inspection_reads_a_whole_list` covers
+  `find_lotto_sms.py` (red under `LOTTO_BREAK=empty_list_settles`).
   *Breaks when:* "unchanged for `QUIET` seconds" is read as finished at a count
   of zero, which is what `--once` did on 2026-11-02: "0 threads ... 0 written",
   exit 0, on a phone with thousands of conversations.
-- **INV-133** — Only the device `connect()` chose writes to the dump; a signal
-  from another device's path is dropped. A write failure on the signal path
+- **INV-133** — `connect()` chooses, of several reachable devices, the first
+  whose conversation list holds a message (§4.8). Only that device writes to
+  the dump; a signal from another device's path is dropped. A write failure on the signal path
   never escapes the handler, is reported by type only, and re-runs the
   catch-up (LOTTO-0120). A catch-up that fails is tried again no sooner than
   `RETRY_EVERY` later, and `--once` gives up after `CATCHUP_CAP`.
-  *Test:* `tools/verify_watch.py::other_device_is_dropped`,
+  *Test:* `tools/verify_watch.py::device_with_messages_is_chosen` (red under
+  `LOTTO_BREAK=first_device_only`), `::other_device_is_dropped`,
   `::signal_write_failure_is_caught`, `::failing_disk_is_retried_slowly` (red
   under `LOTTO_BREAK=failure_not_spaced`).
 - **INV-134** — A catch-up sends at most `PULL_PER_TICK` history requests per
@@ -684,8 +692,8 @@ which is idempotent — that is the safe direction of the two.
 | INV-150 | `tools/verify_page.py::arrival_refresh_waits_its_turn`, `::tray_scores_an_arrival` |
 | INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump`, `::adb_import_keeps_the_dump` (the adb import takes the same lock) |
 | INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start), `::retry_waits_a_minute_after_gone` — see below |
-| INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; the non-zero exit is unchecked |
-| INV-133 | `tools/verify_watch.py::other_device_is_dropped`, `::signal_write_failure_is_caught`, `::failing_disk_is_retried_slowly` |
+| INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; `--once`'s non-zero exit is unchecked; `::inspection_reads_a_whole_list` |
+| INV-133 | `tools/verify_watch.py::device_with_messages_is_chosen`, `::other_device_is_dropped`, `::signal_write_failure_is_caught`, `::failing_disk_is_retried_slowly` |
 | INV-134 | `tools/verify_watch.py::history_requests_are_paced`, `::history_replies_read_the_dump_once` |
 | INV-160 | `tools/verify_watch.py::interrupted_catch_up_is_finished`, `::stop_signal_writes_what_is_held`. **Nothing** checks that the phone answered every request before the date is saved |
 

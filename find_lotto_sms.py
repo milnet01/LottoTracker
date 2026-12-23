@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Find lottery-related SMS threads via KDE Connect, without dumping the inbox.
 
-activeConversations() returns only the newest message per thread, so this
-filters those down to lottery senders first and pulls full history for the
-matching threads only. Everything else is never read.
+activeConversations() returns only the newest message per thread. This prints
+the ones that look like lottery messages, and nothing older: watch_sms.py is
+what collects a thread's history.
 
 ConversationMessage struct order comes from KDE Connect's own definition:
   0 event, 1 body, 2 addresses, 3 date(ms), 4 type, 5 read,
@@ -102,10 +102,29 @@ def conversations_iface():
         raise RuntimeError(
             "No KDE Connect device found — is the phone paired and awake?"
         )
-    obj = bus.get_object(
-        "org.kde.kdeconnect", f"/modules/kdeconnect/devices/{ids[0]}"
-    )
-    return dbus.Interface(obj, "org.kde.kdeconnect.device.conversations")
+    ifaces = [
+        dbus.Interface(
+            bus.get_object("org.kde.kdeconnect",
+                           f"/modules/kdeconnect/devices/{device}"),
+            "org.kde.kdeconnect.device.conversations",
+        )
+        for device in ids
+    ]
+    if len(ifaces) == 1:
+        return ifaces[0]
+    # A tablet or another PC can be reachable too, and listed first: take the
+    # first device that holds a message. A daemon just started holds none yet,
+    # so failing that the first that answers, then the first (INV-133).
+    answers = []
+    for iface in ifaces:
+        try:
+            held = iface.activeConversations()
+        except dbus.DBusException:
+            continue  # no conversations interface: not a phone, or not ready
+        if held:
+            return iface
+        answers.append(iface)
+    return (answers or ifaces)[0]
 
 
 def matches(msg):
@@ -114,18 +133,24 @@ def matches(msg):
 
 
 def settled_conversations(conv):
-    """activeConversations() once the list has stopped growing."""
+    """activeConversations() once the list has stopped growing.
+
+    An empty list has not started to fill, so it is waited for up to
+    SETTLE_CAP (INV-88).
+    """
     count, still, started = -1, 0, time.monotonic()
     while time.monotonic() - started < SETTLE_CAP:
         got = conv.activeConversations()
         still = still + 1 if len(got) == count else 0
         count = len(got)
-        if still >= QUIET_POLLS:
+        if count > 0 and still >= QUIET_POLLS:
             return got
         time.sleep(POLL_EVERY)
-    print(f"the conversation list was still growing after {SETTLE_CAP:.0f}s;"
-          " showing what has arrived so far.", file=sys.stderr)
-    return conv.activeConversations()
+    got = conv.activeConversations()
+    if got:
+        print(f"the conversation list was still growing after {SETTLE_CAP:.0f}s;"
+              " showing what has arrived so far.", file=sys.stderr)
+    return got
 
 
 def show(msg):
@@ -144,6 +169,11 @@ def main():
     conv = conversations_iface()
     conv.requestAllConversationThreads()
     threads = settled_conversations(conv)
+    if not threads:
+        raise RuntimeError(
+            f"The phone listed no conversations in {SETTLE_CAP:.0f}s, so nothing"
+            " could be checked. Unlock it and try again."
+        )
     print(f"{len(threads)} threads on the phone.")
 
     hits = [m for m in threads if matches(m)]
@@ -154,15 +184,9 @@ def main():
             print("  " + terminal_safe(", ".join(str(a[0]) for a in m[ADDRS])))
         return
 
-    print(f"{len(hits)} lottery-looking thread(s). Pulling their history:")
+    print(f"{len(hits)} lottery-looking thread(s), the newest message of each:")
     for m in hits:
-        conv.requestConversation(int(m[THREAD]), 0, 200)
-
-    seen = set()
-    for m in settled_conversations(conv):
-        if matches(m) and (key := (int(m[THREAD]), int(m[DATE]))) not in seen:
-            seen.add(key)
-            show(m)
+        show(m)
 
 
 if __name__ == "__main__":
