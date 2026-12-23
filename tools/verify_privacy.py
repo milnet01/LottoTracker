@@ -59,13 +59,18 @@ SENTINEL = "VAS00000000000"
 REFERENCE = re.compile(r"\bVAS[0-9]{6,}", re.I)
 
 # Shapes that carry ticket identity: played board lines, and purchase headers
-# with their amount and game.
+# with their amount and game. The last four carry the bank's side (LOTTO-0154):
+# a payout, an account number, a balance, and the dump's own record header.
 IDENTIFYING = (
     re.compile(r"A: (?:\d\d[ -]?)+"),
     re.compile(r"B: (?:\d\d[ -]?)+"),
     re.compile(r"Played R[\d.]+ [A-Za-z0-9 ]+"),
     re.compile(r"Date \d{2}/\d{2}/\d{4}"),
     re.compile(r"Date \d{2} [A-Z][a-z]{2} \d{4}"),
+    re.compile(r"winnings of R[\d.,]*\d"),
+    re.compile(r"Acc\. ?\d{3,}"),
+    re.compile(r"Acl bal R-?[\d.,]*\d"),
+    re.compile(r"\bdate=\d{12,13}"),
 )
 
 

@@ -299,7 +299,9 @@ def message_with_reference_refused():
 
 SYNTH_DUMP = ("Played R99.00 Lotto for 1 draw(s)\nDate 01/01/1970 to 01/01/1970\n"
               "A: 99 99 99 99 99 99\nB: 99 99 99 99 99 99\n"
-              "Played R99.00 Powerball\nDate 01 Jan 1970\n")
+              "Played R99.00 Powerball\nDate 01 Jan 1970\n"
+              "Row: 0 address=x, date=000000000000, body=The winnings of R99.00\n"
+              "R99.00 paid from Acc. 0000 to x. Acl bal R99.00\n")
 
 
 def pasted_line_with_extra_words_found():
@@ -320,6 +322,32 @@ def pasted_line_with_extra_words_found():
          f"a dump header with a word after it was not found: {out.strip()!r}")
     need("clean.md" not in out, f"a clean file was reported: {out.strip()!r}")
     return "header plus ' today' found; clean file not reported"
+
+
+def bank_line_without_reference_found():
+    """A payout, account number, balance or dump header is found with its
+    reference scrubbed: none of them is a board, a price or a draw date."""
+    leaks = {
+        "payout.md": "The winnings of R99.00 for ticket ref: (scrubbed)\n",
+        "account.md": "paid from Acc. 0000 to (scrubbed)\n",
+        "balance.md": "Acl bal R99.00\n",
+        "header.md": "address=x, date=000000000000, body=(scrubbed)\n",
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        need(git(tmp, "init", "-q").returncode == 0, "git init failed")
+        write(tmp, "dump.txt", SYNTH_DUMP)
+        write(tmp, "clean.md", "winnings of R98.00, Acc. 1111, Acl bal R98.00\n")
+        for name, text in leaks.items():
+            write(tmp, name, text)
+        git(tmp, "add", "clean.md", *leaks)
+        buf = io.StringIO()
+        with privacy_in(tmp, "dump.txt"), contextlib.redirect_stdout(buf):
+            verify_privacy.main([])
+    out = buf.getvalue()
+    missed = [name for name in leaks if f"LEAK {name}" not in out]
+    need(not missed, f"bank text from the dump was not found in {missed}")
+    need("clean.md" not in out, f"values the dump does not hold were reported: {out.strip()!r}")
+    return "payout, account, balance and dump header each found"
 
 
 def privacy_label_is_one_constant():
@@ -344,6 +372,7 @@ CASES = [
     ("tip_not_head_refused", "LOTTO-0109", tip_not_head_refused),
     ("message_with_reference_refused", "LOTTO-0109", message_with_reference_refused),
     ("pasted_line_with_extra_words_found", "LOTTO-0131", pasted_line_with_extra_words_found),
+    ("bank_line_without_reference_found", "LOTTO-0154", bank_line_without_reference_found),
     ("privacy_label_is_one_constant", "LOTTO-0131", privacy_label_is_one_constant),
 ]
 

@@ -80,7 +80,7 @@ BODIES = [
     "Your lotto transaction was unsuccessful.",
     "R100.00 to VAS00000000000 LOTTO from Acc. 1234",
     # Included: names no game anywhere, which is what LOTTO-0030 was about.
-    "The winnings of R50.00 for ticket ref: VAS00000000000 will be paid in "
+    "The winnings of R99.00 for ticket ref: VAS00000000000 will be paid in "
     "your account within 24 hours.",
     # Excluded: prepaid electricity, which shares the VAS reference format.
     "R100.00 purchased for VAS00000000000. U: 52.3kWh. Token: 0000",
@@ -1284,7 +1284,7 @@ def cr_cannot_forge_a_record():
 
     bad = 0
     real, forged = 1767936736696, 1767936799999
-    payout = ("The winnings of R50.00 for ticket ref: VAS00000000000 will be "
+    payout = ("The winnings of R99.00 for ticket ref: VAS00000000000 will be "
               "paid in your account within 24 hours.")
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "dump.txt")

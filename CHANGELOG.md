@@ -42,6 +42,10 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   On newer Android the top of the page, with the Refresh results button, sat
   under the title bar, and its last lines under the navigation buttons. The
   page now fits between them.
+- **The privacy check also catches the bank's side of a message** (LOTTO-0154)
+  A payout, an account number, a balance or a saved message's header copied
+  into a file or a commit message now stops the commit, even with the ticket
+  reference removed. Before, only the reference gave such a message away.
 
 ## [1.2.0] - 2026-12-23
 

@@ -46,7 +46,7 @@ AT_CUTOFF = datetime(2025, 3, 1)
 PURCHASE = ("Standard Bank: Played R99.00 Lotto Plus 2 for 3 draw(s)\n"
             "Date 01/01/1970 to 01/01/1970\nA: 99 99 99 99 99 99\n"
             f"Ref:{SENTINEL}.")
-PAYOUT = f"You received winnings of R50.00 for ticket ref: {SENTINEL}"
+PAYOUT = f"You received winnings of R99.00 for ticket ref: {SENTINEL}"
 
 
 def spellings_collapse():

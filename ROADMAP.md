@@ -1176,7 +1176,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: doc-fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
 
-- 🚧 [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
+- ✅ [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
   Found 2026-11-28 by running the new per-commit privacy scan over all
   history: python3 tools/verify_privacy.py --require-content --commits HEAD
   reports matches in five commits from 2026-08-01 to 2026-08-19, every one
@@ -1196,6 +1196,14 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   reports 0 leaks. Commit hashes quoted in the documents were moved to
   their new values. Still open: GitHub's read-only refs/pull/1/head keeps
   the old history, and only GitHub Support can remove it.
+  Closed 2026-12-23 by the user, accepting what is left: GitHub still
+  serves pull request 1's old commits by number, and Support is not needed.
+  A scan of the backup found board or purchase details of four messages in
+  them, and no real reference, account number or balance.
+  To stop new leaks, verify_privacy.py now also matches payouts, account
+  numbers, balances and the dump's record header, which passed before when
+  the reference was scrubbed. Red then green:
+  verify_hooks::bank_line_without_reference_found.
   **Layman:** Old versions of a few files on GitHub still hold copies of real lottery messages, even though today's files are clean.
   Kind: security.
   Source: LOTTO-0109-history-scan-2026-11-28.
