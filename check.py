@@ -17,7 +17,15 @@ from datetime import datetime, timedelta
 import clock
 import paths
 from backfill import payouts
-from history import ARCHIVE_ONLY, POOL_NAMES, all_draws, covered, feed_rows, scorable
+from history import (
+    ARCHIVE_ONLY,
+    FEED_FROM,
+    POOL_NAMES,
+    all_draws,
+    covered,
+    feed_rows,
+    scorable,
+)
 from results import divisions
 from tickets import load, load_payouts, terminal_safe
 
@@ -188,7 +196,8 @@ def plain_two_pays(game, plus_flag, draw, hits, special):
     """
     if game != "lotto" or hits != 2 or special:
         return False
-    if draw["issue"] is not None or draw["date"] < PLAIN_TWO_FROM:
+    # Not by the source: an archive draw can fill a gap in the feed's own era.
+    if not PLAIN_TWO_FROM <= draw["date"] < FEED_FROM:
         return False
     table = payouts(game, plus_flag, draw["date"])
     if not table:
@@ -229,7 +238,10 @@ def retired_divisions(game, plus_flag=0, pool_id=100):
     """
     key = (game, plus_flag, pool_id)
     if key not in _retired:
-        old = [d for d in all_draws(game, plus_flag) if d["source"] == "archive"]
+        # Before the handover only: a later archive draw, filling a gap in the
+        # feed, samples the era that follows the one asked about.
+        old = [d for d in all_draws(game, plus_flag)
+               if d["source"] == "archive" and d["date"] < FEED_FROM]
         if not old:
             _retired[key] = []
             return _retired[key]

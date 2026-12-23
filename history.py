@@ -87,6 +87,24 @@ def in_feed_era(row):
 _feed: dict = {}
 
 
+def _draw_number(row):
+    """The feed row's draw number, or None where it is not one. It becomes part
+    of a cache file name, so nothing but digits may pass."""
+    issue = str(row.get("wagerIssue"))
+    return row["wagerIssue"] if issue.isascii() and issue.isdigit() else None
+
+
+def _ahead_of_feed(by_date, listed):
+    """The archive's feed-era draws newer than every drawn row the feed lists.
+
+    Their prizes may not be published yet, so they are still to come until the
+    feed has them (LOTTO-0001 INV-167). An older one fills a feed gap and stays.
+    """
+    newest = max(listed, default="")
+    return [d for d, draw in by_date.items()
+            if draw["source"] == "archive" and d >= FEED_FROM and d > newest]
+
+
 # The fields of a feed record anything here reads. The memo keeps these alone:
 # whole records held about 1.4 MB through a build (measured 2026-12-05).
 FEED_KEYS = ("drawTime", "wagerIssue", "winNumList", "winPoolName")
@@ -163,7 +181,8 @@ def all_draws(game, plus_flag):
     today = clock.today()
     skipped = set()
     newer = today  # the date of the feed row before this one: newest first
-    for r in feed_rows(game):
+    # A pool the archive owns takes nothing from the feed (ADR-0014).
+    for r in feed_rows(game) if key not in ARCHIVE_ONLY else ():
         if r["winPoolName"].upper() != want.upper():
             continue
         date = feed_date(r)
@@ -201,16 +220,26 @@ def all_draws(game, plus_flag):
                   f"{FEED_BALLS[key]}")
             skipped.add(date)
             continue
+        issue = _draw_number(r)
+        if issue is None:
+            print(f"  SKIPPED {want} {date}: wagerIssue "
+                  f"{r.get('wagerIssue')!r} is not a draw number")
+            skipped.add(date)
+            continue
         special = nums[-1] if game in ("lotto", "powerball") else None
         main = nums[:-1] if special is not None else nums
         by_date[date] = {  # official wins on overlap
             "date": date,
             "main": main,
             "special": special,
-            "issue": r["wagerIssue"],
+            "issue": issue,
             "source": "api",
         }
 
+    if key not in ARCHIVE_ONLY:
+        listed = skipped | {d for d, draw in by_date.items() if draw["source"] == "api"}
+        for date in _ahead_of_feed(by_date, listed):
+            del by_date[date]
     # Today's own row may only be half published, so it is still to come.
     _holes[key] = sorted(d for d in skipped
                          if FEED_FROM <= d < today.isoformat() and d not in by_date)

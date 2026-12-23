@@ -330,6 +330,15 @@ before the row above it, the latest day it can have been held. Two rows mark
 nothing: one listed with no numbers, which is a draw not held yet or never
 held, and one dated today, which may be half published.
 
+**A feed row whose `wagerIssue` is not all digits is skipped** the same way,
+because the draw number becomes part of a cache file name.
+
+**The archive fills gaps behind the feed, never ahead of it** (INV-167). From
+the handover on, an archive draw newer than every drawn row the feed lists is
+left out, so it is still to come until the feed has it. A pool in
+`history.ARCHIVE_ONLY` is the other way round: it takes nothing from the feed,
+and every archive draw it has (ADR-0014).
+
 **The API names its pools in prose, and the mapping is load-bearing in exactly
 the way §4.2's SMS table is.** One `issueWinPoolInfoPageQuery` response carries
 every pool of a game, so `all_draws()` selects one by comparing
@@ -595,7 +604,7 @@ This document owns INV-1 to INV-6; INV-22, which LOTTO-0007(a) added on
 LOTTO-0026 on 2026-08-03; INV-31, added by LOTTO-0023; INV-67 and INV-69,
 added 2026-10-15 by LOTTO-0007 (d) and LOTTO-0011, whose page halves are
 LOTTO-0002's INV-68 and INV-70; INV-77, added the same day for LOTTO-0062; INV-155;
-INV-161; INV-165; and INV-166. A new invariant here takes the next free number
+INV-161; and INV-165 to INV-167. A new invariant here takes the next free number
 in the project, not the next free number in this file.
 
 - **INV-1** — For PowerBall tickets the final number on a board line is the
@@ -973,7 +982,7 @@ in the project, not the next free number in this file.
   `False` or `None`, so one forged "winnings paid" text removes a real unpaid
   win's claim deadline. A caller that skips `trusted_payouts()` breaks it too,
   and §11 records that nothing checks the callers.
-- **INV-79** — On a Lotto archive draw on or after `check.py::PLAIN_TWO_FROM` whose payout page has a plain `2` row and no `2 + Bonus` row, two main numbers win that row with or without the bonus, and the win takes Division 8's name. Any other draw keeps the current division set's rule. A page with no prizes raises (INV-22) rather than answering "did not pay". Measured 2026-10-30 against the bank's messages: of the Lotto draws from that date to the handover where a win is computed, all but one match one message to the cent. Added 2026-10-30 (LOTTO-0033, LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-79  plain_two_row_pays  PASS  7 match, page and era combinations`. Breaks `plain_two_never_pays`, `plain_two_ignores_page` and `plain_two_ignores_date` each redden that case alone; `empty_source_is_not_a_loss`, break `empty_page_two_is_loss`, holds the raise. *Breaks when:* the row is read as a respelling, so winning lines score as losses; or the rule reaches a Bonus-row page, an earlier draw or an API-era draw, so a loss reads as a win..
+- **INV-79** — On a Lotto draw on or after `check.py::PLAIN_TWO_FROM` and before the handover whose payout page has a plain `2` row and no `2 + Bonus` row, two main numbers win that row with or without the bonus, and the win takes Division 8's name. Any other draw keeps the current division set's rule. A page with no prizes raises (INV-22) rather than answering "did not pay". Measured 2026-10-30 against the bank's messages: of the Lotto draws from that date to the handover where a win is computed, all but one match one message to the cent. Added 2026-10-30 (LOTTO-0033, LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-79  plain_two_row_pays  PASS  7 match, page and era combinations`. Breaks `plain_two_never_pays`, `plain_two_ignores_page` and `plain_two_ignores_date` each redden that case alone; `empty_source_is_not_a_loss`, break `empty_page_two_is_loss`, holds the raise. *Breaks when:* the row is read as a respelling, so winning lines score as losses; or the rule reaches a Bonus-row page, an earlier draw or an API-era draw, so a loss reads as a win..
 
 - **INV-90** — A Daily Lotto draw with a draw number is priced from its results
   page (`backfill.py::payouts`), not the feed. Where the page cannot say yet,
@@ -1047,6 +1056,19 @@ in the project, not the next free number in this file.
   `scorable()` over every start day and draw count.
   *Breaks when:* a skipped row leaves no mark, so a ticket is judged on a draw
   it did not enter and can show a win it does not have.
+
+- **INV-167** — A draw only the archive holds, dated from the handover on and
+  newer than the feed's newest drawn row, is not scored: it is still to come
+  until the feed lists it. The archive can list a draw before its prizes are
+  published, and a win on it could then be priced from nowhere (INV-22), which
+  stops the whole build.
+  *Test:* `tools/verify_boards.py`, case `archive_waits_for_the_feed`, breaks
+  `archive_ahead_scored`, `draw_number_unchecked` and
+  `archive_pool_reads_feed`; the last two hold §4.3's draw-number and
+  `ARCHIVE_ONLY` rules.
+  *Breaks when:* the archive is fetched between a draw and its prizes, and one
+  winning ticket ends every refresh with an error; or an older archive draw is
+  left out too, which reopens the gap it filled.
 
 ## 6. Failure modes
 
@@ -1236,6 +1258,8 @@ is observed red under its own breaks rather than against pre-fix code:
 | `refused_purchase_on_overview` | `tools/verify_page.py` | CI | INV-155 |
 | `boardless_not_checkable` | `tools/verify_boards.py` | CI | INV-165 |
 | `unread_draw_not_skipped` | `tools/verify_boards.py` | CI | INV-166 |
+| `archive_waits_for_the_feed` | `tools/verify_boards.py` | CI | INV-167 |
+| `gap_draw_is_not_the_old_era` | `tools/verify_boards.py` | CI | INV-31 and INV-79, break `era_read_from_source` |
 | `adb_import_carries_records_over` | `tools/verify_watch.py` | CI | INV-161, break `LOTTO_BREAK=import_replaces` |
 | `adb_import_refuses_an_unreadable_record` | `tools/verify_watch.py` | CI | §4.1's refusal, break `LOTTO_BREAK=misread_folded` |
 | `oversized_not_unresolved` | `tools/verify_boards.py` (new) | CI | LOTTO-0009 INV-7's oversized half, break `oversized_counted_unresolved` |
@@ -1379,6 +1403,8 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused` and `tools/verify_page.py::refused_purchase_on_overview`. `check.py`'s terminal report does not say it |
 | INV-165 a ticket with no readable board is not checkable | `tools/verify_boards.py::boardless_not_checkable`, which also runs `tools/verify_coverage.py`'s and `tools/verify_pools.py`'s own copies of the rule |
 | INV-166 an entry covering an unread draw is not checkable | `tools/verify_boards.py::unread_draw_not_skipped`, on a stand-in feed. A hole already in a stored archive is seen by nothing: the file holds only the draws that were read |
+| INV-167 an archive draw ahead of the feed waits, a draw number is digits, and an archive-only pool ignores the feed | `tools/verify_boards.py::archive_waits_for_the_feed` |
+| INV-31, INV-79: an archive draw in the feed's era is not read as the old era | `tools/verify_boards.py::gap_draw_is_not_the_old_era` |
 | INV-161 an adb import carries over what the phone did not send | `tools/verify_watch.py::adb_import_carries_records_over` |
 | §4.1 an adb stream holding an unreadable record is refused | `tools/verify_watch.py::adb_import_refuses_an_unreadable_record`. An unreadable record that is the **last** of the stream is not told from a line of a message, and is folded into the one before it |
 | INV-69 payment answer per win | `tools/verify_payouts.py::payment_follows_record` |

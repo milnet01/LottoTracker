@@ -7,7 +7,7 @@ read as a loss (LOTTO-0172).
     python3 tools/verify_boards.py --list
     python3 tools/verify_boards.py --break oversized_misfiled   # RED-TEST: must FAIL
 
-Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165, INV-166 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
+Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165 to INV-167 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
 reason and the banner) and LOTTO-0009 INV-7's oversized half (price_counts()).
 One line holds six numbers on PowerBall, the PowerBall counted, and five on
 Daily Lotto; a Lotto board over six is Multiplay, and is oversized only past
@@ -250,9 +250,9 @@ def daily_feed(rows, archive=()):
     history._feed.clear()
     history._holes.clear()
     history.api_draws = lambda _game, _count=10, page=1: rows if page == 1 else []
-    history.archive_pools = lambda: {"daily:0": {
-        f"2099-01-{day:02d}": {"main": [1, 2, 3, 4, 5], "special": None}
-        for day in archive}}
+    held = {f"2099-01-{day:02d}": {"main": [1, 2, 3, 4, 5], "special": None}
+            for day in archive}
+    history.archive_pools = lambda: {"daily:0": held, "daily:1": held}
     history.clock.today = lambda: date(2099, 1, 10)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -313,6 +313,55 @@ def unread_draw_not_skipped():
     return "10 runs of draws, and both copies of the rule over 100"
 
 
+def archive_waits_for_the_feed():
+    """INV-167: a draw only the archive holds, newer than the feed's newest, is
+    still to come. An older one fills a gap in the feed, and so does one whose
+    feed row has no usable draw number."""
+    feed = [_daily_row(8), dict(_daily_row(7), wagerIssue="1/../x"),
+            dict(_daily_row(6), wagerIssue=None), _daily_row(4),
+            dict(_daily_row(2), winPoolName="DAILY LOTTO PLUS")]
+    with daily_feed(feed, archive=(1, 5, 7, 9)):
+        got = {int(d["date"][-2:]): d["source"] for d in history.all_draws("daily", 0)}
+        want = {1: "archive", 4: "api", 5: "archive", 7: "archive", 8: "api"}
+        assert got == want, f"the draws are {got}, want {want}"
+        holes = [int(h[-2:]) for h in history._holes[("daily", 0)]]
+        assert holes == [6], f"the unread draws are {holes}, want [6]"
+        t = _daily(9, 1)
+        assert history.scorable(t, 0) and history.covered(t, 0) == [], \
+            "a ticket for the archive's newest draw is not simply waiting"
+        # ADR-0014: the feed row of a pool the archive owns is never read.
+        plus = {int(d["date"][-2:]): d["source"] for d in history.all_draws("daily", 1)}
+        assert plus == dict.fromkeys((1, 5, 7, 9), "archive"), f"daily/1 holds {plus}"
+    return "newest archive draw waits, older ones fill in, a bad draw number is refused"
+
+
+def gap_draw_is_not_the_old_era():
+    """INV-31, INV-79: an archive draw filling a gap in the feed's era is never
+    read by the rules of the era before the handover."""
+    old, gap = "2026-05-30", "2099-01-05"
+    asked = []
+
+    def page_of(_game, _plus_flag, day):
+        asked.append(day)
+        return {"3": 1.0}
+    real = check.all_draws, check.payouts, check.paying_combinations
+    check.all_draws = lambda *_a: [
+        {"date": d, "source": "archive", "issue": None} for d in (old, gap)]
+    check.payouts = page_of
+    check.paying_combinations = lambda *_a: {"MATCH 3": "DIV 7"}
+    check._retired.clear()
+    try:
+        assert check.retired_divisions("lotto") == [], "a division reads as retired"
+        assert asked == [old], f"the old era was sampled from {asked}"
+        assert not check.plain_two_pays(
+            "lotto", 0, {"date": gap, "issue": None}, 2, False), "two mains paid"
+        assert asked == [old], "a page of the feed's era was asked about two mains"
+    finally:
+        check.all_draws, check.payouts, check.paying_combinations = real
+        check._retired.clear()
+    return "the old era is sampled before the handover only"
+
+
 CASES = [
     ("oversized_not_scored", "INV-67", oversized_not_scored),
     ("huge_multiplay_is_not_expanded", "INV-67", huge_multiplay_is_not_expanded),
@@ -323,6 +372,8 @@ CASES = [
     ("early_reason_reads_as_a_date", "INV-68", early_reason_reads_as_a_date),
     ("boardless_not_checkable", "INV-165", boardless_not_checkable),
     ("unread_draw_not_skipped", "INV-166", unread_draw_not_skipped),
+    ("archive_waits_for_the_feed", "INV-167", archive_waits_for_the_feed),
+    ("gap_draw_is_not_the_old_era", "INV-31", gap_draw_is_not_the_old_era),
 ]
 
 ACTIVE_CASE = None  # set by main(); a break fires only in its own case
@@ -345,6 +396,10 @@ BREAKS = {
     "hole_slid_over": "unread_draw_not_skipped",
     "undated_row_unmarked": "unread_draw_not_skipped",
     "unread_draw_misfiled": "unread_draw_not_skipped",
+    "archive_ahead_scored": "archive_waits_for_the_feed",
+    "draw_number_unchecked": "archive_waits_for_the_feed",
+    "archive_pool_reads_feed": "archive_waits_for_the_feed",
+    "era_read_from_source": "gap_draw_is_not_the_old_era",
 }
 
 
@@ -432,6 +487,15 @@ def _apply_break(name):
             lines, counts = real(tk)
             return lines, {**counts, "too_old": counts["unread_draw"], "unread_draw": 0}
         check.uncheckable_report = scoped(real, blames_age)
+    elif name == "archive_ahead_scored":
+        history._ahead_of_feed = scoped(history._ahead_of_feed, lambda *_a: [])
+    elif name == "draw_number_unchecked":
+        history._draw_number = scoped(history._draw_number,
+                                      lambda row: str(row["wagerIssue"]))
+    elif name == "archive_pool_reads_feed":
+        history.ARCHIVE_ONLY = set()
+    elif name == "era_read_from_source":
+        check.FEED_FROM = "9999-12-31"
     elif name == "odd_board_not_in_banner":
         real = page._uncheckable_banner
         page._uncheckable_banner = scoped(real, lambda u: real({**u, "odd_board": 0}))
