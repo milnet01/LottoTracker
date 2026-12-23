@@ -286,6 +286,10 @@ def serve_on(builder, token="tok", **kw):
         handler._unread_body = lambda self: (
             self.headers.get("Content-Length") not in (None, "", "0")
             and not self._body_read)
+    if broken("second_length_ignored"):
+        # RED-TEST for LOTTO-0165: only the first Content-Length is read.
+        real_lengths = handler._lengths
+        handler._lengths = lambda self: real_lengths(self)[:1]
     if broken("reflect_path"):
         # RED-TEST for INV-14: reflect self.path RAW. No X-Injected header
         # results, which is why the case asserts the whole header name set.
@@ -4031,6 +4035,8 @@ def style_is_kept():
     temp_home()
     if broken("style_not_kept"):
         serve.KEPT_HEADERS = serve.SECURITY_HEADERS
+    if broken("style_open_to_other_sites"):
+        serve.SAME_ORIGIN = ()
     if broken("style_address_fixed"):
         import types
         serve.hashlib = types.SimpleNamespace(
@@ -4065,7 +4071,10 @@ def style_is_kept():
         need("immutable" in kept and "max-age=" in kept and "private" in kept,
              f"the browser may not keep the stylesheet: {kept!r}")
         check_headers({**low, "Cache-Control": "no-store"}, "GET /style.css")
-        need(not set(low) - EXPECTED_HEADERS - {"content-type"}, "an unexpected header")
+        need(low.get("cross-origin-resource-policy") == "same-origin",
+             "another site's page may load the stylesheet, and so tell that this app runs")
+        need(not set(low) - EXPECTED_HEADERS
+             - {"content-type", "cross-origin-resource-policy"}, "an unexpected header")
         need(body.decode() == page.stylesheet(serve.APP_FONT), "not the page's stylesheet")
         need(SENTINEL.encode() not in body, "the stylesheet holds a ticket")
         for other in ("/style.css", "/style.css?v=old"):
@@ -4744,8 +4753,11 @@ def request_framing_strict():
     """LOTTO-0014 §4.1 — a Content-Length that is not plain digits is 400, and
     a body sent with Transfer-Encoding is refused or the connection closed,
     never left on a kept-alive socket to be read as the next request
-    (LOTTO-0124)."""
+    (LOTTO-0124). The same holds for two Content-Lengths, and no length or body
+    ends a request with no answer (LOTTO-0165)."""
     temp_home()
+    if broken("deep_body_unanswered"):
+        serve.BAD_JSON = (ValueError,)
     stub = Stub()
     srv, state, port, _t = serve_on(stub)
     host = f"Host: 127.0.0.1:{port}\r\nX-Lotto-Token: tok\r\n".encode()
@@ -4769,6 +4781,40 @@ def request_framing_strict():
              "a chunked POST /refresh left its body on the socket: the server "
              f"answered it as a second request ({extra[:30]!r})")
         state.wait_idle(5)
+        # Two lengths: the first says no body, and the second's is a request.
+        inner = b"GET /status HTTP/1.1\r\n" + host + b"\r\n"
+        st, _h, extra, closed = raw_exchange(
+            port, b"POST /refresh HTTP/1.1\r\n" + host + b"Content-Length: 0\r\n"
+            + b"Content-Length: %d\r\n\r\n" % len(inner) + inner)
+        need(st in (202, 409), f"a POST /refresh with two lengths: got {st}")
+        need(not extra and closed,
+             "a second Content-Length was ignored: the server answered the body "
+             f"as a second request ({extra[:30]!r})")
+        state.wait_idle(5)
+        st, _h, _x, _c = raw_exchange(
+            port, b"POST /settings HTTP/1.1\r\n" + host
+            + b"Content-Length: 2\r\nContent-Length: 3\r\n\r\n{} ")
+        need(st == 400, f"two different lengths on /settings: expected 400, got {st}")
+        # Longer than int() will read: Python 3.11 and later refuse 4300 digits.
+        st, _h, _x, _c = raw_exchange(
+            port, b"POST /settings HTTP/1.1\r\n" + host
+            + b"Content-Length: " + b"9" * 5000 + b"\r\n\r\n")
+        need(st == 413, f"a 5000-digit length: expected 413, got {st}")
+        # An older Python's parser gives up on deep nesting this way; the one
+        # running may not, so its answer is stood in for.
+        real_loads = json.loads
+
+        def too_deep(data, *a, **k):
+            if data == b"[[[[":
+                raise RecursionError("nested too deeply")
+            return real_loads(data, *a, **k)
+        json.loads = too_deep
+        try:
+            st, _h, _x, _c = raw_exchange(
+                port, b"POST /settings HTTP/1.1\r\n" + host + b"Content-Length: 4\r\n\r\n[[[[")
+        finally:
+            json.loads = real_loads
+        need(st == 400, f"a body nested too deeply: expected 400, got {st}")
     finally:
         srv.shutdown()
 
@@ -4818,6 +4864,37 @@ def status_poll_stops_on_error():
     need(stop != -1, "the poll does not stop on a non-200 answer")
     need(stop < js.find("JSON.parse"), "the poll reads the body before the status")
     need("return" in js[stop:js.find("JSON.parse")], "the non-200 branch does not return")
+
+
+def unstarted_refresh_fails():
+    """LOTTO-0165 — a refresh whose worker thread cannot start is a failed
+    refresh, never one that reads as running for the life of the process."""
+    import types
+
+    def cannot_start(*_a, **_k):
+        raise RuntimeError("can't start new thread")
+
+    def model():
+        return fixture_model(wins=[])
+
+    state = serve.State()
+    state.finish(model())
+    if broken("failed_start_keeps_building"):
+        state.fail = lambda exc, pools=(): None
+    real = serve.threading
+    serve.threading = types.SimpleNamespace(
+        Thread=lambda **_k: types.SimpleNamespace(start=cannot_start))
+    try:
+        started = serve.refresh(state, model)
+    except RuntimeError:
+        raise Fail("a thread that cannot start raises out of refresh()") from None
+    finally:
+        serve.threading = real
+    need(started, "a failed start is reported as a refresh already running")
+    need(not state.building, "the server still says a build is running")
+    need(state.stale and state.error, "the failed start is not said")
+    need(serve.refresh(state, model) and state.wait_idle(5) and not state.stale,
+         "the next refresh does not run")
 
 
 def _held(state, builder):
@@ -5031,6 +5108,39 @@ def failure_said_in_words():
         need("no recent draw" in shown(RuntimeError("no recent draw for lotto"), True, built),
              "the project's own explanation was dropped")
 
+    # A damaged archive on this machine, met by the real builder, is not the
+    # site's fault. The one ticket stops it before any request is made.
+    import history
+    import tickets
+    home = temp_home()
+    real = (serve.DUMP, history.ARCHIVE, tickets.records, tickets.load)
+    serve.DUMP = os.path.join(home, "dump.txt")
+    history.ARCHIVE = os.path.join(home, "older.json")
+    tickets.records = lambda path: []
+    tickets.load = lambda path, recs=None: [object()]
+    if broken("archive_blamed_on_site"):
+        serve._load_archive = history.archive_pools
+    try:
+        open(serve.DUMP, "w").close()
+        for damage in ("{", "[]"):
+            with open(history.ARCHIVE, "w", encoding="utf-8") as fh:
+                fh.write(damage)
+            history._archive.clear()
+            try:
+                serve.build_model()
+            except Exception as exc:  # noqa: BLE001 - whichever it is, the page says it
+                html = shown(exc, True, True)
+            else:
+                raise Fail("a damaged file of older results built a model")
+            need("results it received" not in html and "results site" not in html,
+                 "a damaged file on this machine is blamed on the results site")
+            need("older results" in html and history.ARCHIVE in html
+                 and "Fetch older results" in html,
+                 "the page does not name the damaged file and what replaces it")
+    finally:
+        serve.DUMP, history.ARCHIVE, tickets.records, tickets.load = real
+        history._archive.clear()
+
 
 def status_poll_survives_a_hang():
     """INV-140 — a hung /status request never ends the poll. Read, not run."""
@@ -5120,6 +5230,7 @@ CASES = [
     ("missing_dates_in_words", "0125", missing_dates_in_words),
     ("status_poll_stops_on_error", "0125", status_poll_stops_on_error),
     ("refresh_button_answers", "INV-146", refresh_button_answers),
+    ("unstarted_refresh_fails", "0165", unstarted_refresh_fails),
     ("last_model_survives_restart", "INV-137", last_model_survives_restart),
     ("only_settled_tables_kept", "INV-138", only_settled_tables_kept),
     ("failure_said_in_words", "INV-139", failure_said_in_words),
@@ -5141,6 +5252,7 @@ BREAKS = {
     "no_font": "typeface_in_page",
     "style_not_kept": "style_is_kept",
     "style_address_fixed": "style_is_kept",
+    "style_open_to_other_sites": "style_is_kept",
     "warning_in_a_tab": "tabs_never_hide_a_warning",
     "section_not_folded": "sections_fold",
     "division_gap_hidden": "division_gap_shown",
@@ -5257,6 +5369,10 @@ BREAKS = {
     "settings_frozen_at_build": "settings_read_when_served",
     "lenient_content_length": "request_framing_strict",
     "transfer_encoding_ignored": "request_framing_strict",
+    "second_length_ignored": "request_framing_strict",
+    "huge_length_unanswered": "request_framing_strict",
+    "deep_body_unanswered": "request_framing_strict",
+    "failed_start_keeps_building": "unstarted_refresh_fails",
     "font_unchecked": "page_values_escaped",
     "missing_date_as_none": "missing_dates_in_words",
     "poll_rearms_on_error": "status_poll_stops_on_error",
@@ -5271,6 +5387,7 @@ BREAKS = {
     "recent_table_kept": "only_settled_tables_kept",
     "empty_table_kept": "only_settled_tables_kept",
     "raw_network_error": "failure_said_in_words",
+    "archive_blamed_on_site": "failure_said_in_words",
     "battery_saver_unnamed": "failure_said_in_words",
     "poll_without_timeout": "status_poll_survives_a_hang",
     "failure_not_retried": "android_return_rule",
@@ -5546,6 +5663,8 @@ def apply_render_breaks():
             except (TypeError, ValueError):
                 return None
         serve.declared_length = lenient
+    if broken("huge_length_unanswered"):
+        serve.declared_length = lambda raw: int(raw) if raw and raw.isdigit() else None
     if broken("font_unchecked"):
         page.FONT_ADDRESS = re.compile(r".*", re.S)
     if broken("missing_date_as_none"):

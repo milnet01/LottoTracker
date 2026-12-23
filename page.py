@@ -287,6 +287,10 @@ def _why_failed(model):
         why = "because the results site answered with an error"
     elif cause == "unreadable":
         why = "because the results it received could not be read"
+    elif cause == "archive":
+        why = (f"because the app's own file of older results, <code>{_e(err['what'])}</code>, "
+               "could not be read (<strong>Fetch older results</strong> in the "
+               f"{'⋮' if _android(model) else 'tray'} menu writes a new one)")
     else:
         why = f"with an error ({_e(err['what'])})"
     return why

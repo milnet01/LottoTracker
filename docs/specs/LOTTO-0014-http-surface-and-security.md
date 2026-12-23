@@ -6,6 +6,7 @@ and by the collateral trigger; 78 verified findings fixed, 0 deferred. See §13.
 **Amended 2026-12-04** for LOTTO-0124: §4.1, §7, §11.
 **Amended 2026-12-23** for LOTTO-0136: §1, §3, §4.1, §4.3, §4.4, INV-21, §11,
 §13.
+**Amended 2026-12-23** for LOTTO-0165: §4.1, §11, §13.
 **Amended 2026-12-07** for LOTTO-0147: §4.1, §4.3, §4.4, INV-14, §9.
 **Kind:** security.
 **Source:** ROADMAP LOTTO-0014 — split out of LOTTO-0002 on 2026-08-02, second
@@ -117,9 +118,9 @@ token channel exists to prevent, arriving through validation instead.
 most `Content-Length` bytes and at most **4 KiB**; a declared length above that
 is **413** and nothing is read past the cap. A `Content-Length` that is
 missing or is not plain ASCII digits is **400** (`int()` alone also takes
-`+5` and `1_0`), and so is a body sent with any `Transfer-Encoding`, which
+`+5` and `1_0`), so are two that differ, and so is a body sent with any `Transfer-Encoding`, which
 declares no length to read to. On every route, a response that did not read a
-declared body — a `Content-Length` above 0, or any `Transfer-Encoding` —
+declared body — any `Content-Length` above 0, or any `Transfer-Encoding` —
 closes the connection, so the unread bytes are never parsed as a next request. **The socket carries a read timeout**
 (`timeout` on the handler), because reading exactly `Content-Length` bytes hangs
 just as completely when a client declares 4000 and sends 1 — a cap on size is
@@ -143,7 +144,7 @@ interpreter, which is not something a security boundary should volunteer.
 <!-- `requests` and `found` added by LOTTO-0019 §4.2. Both are counts, never
      ticket data: `/status` stays strictly a smaller disclosure than `GET /`. -->
 
-| `200` on `GET /style.css` | `Server`, `Date`, `Content-Type: text/css; charset=utf-8`, `Content-Length`, + the three below, but `Cache-Control: private, max-age=31536000, immutable` when the query is the current content's hash |
+| `200` on `GET /style.css` | `Server`, `Date`, `Content-Type: text/css; charset=utf-8`, `Content-Length`, + the three below, `Cross-Origin-Resource-Policy: same-origin`, so no other site's page can load it and learn the app is running; `Cache-Control: private, max-age=31536000, immutable` when the query is the current content's hash |
 | `200` on `GET /status`, `POST /settings`, `POST /accept` | `Server`, `Date`, `Content-Type: application/json`, `Content-Length`, + the three below |
 | `202` / `409` on `POST /refresh` | `Server`, `Date`, `Content-Length: 0`, + the three below |
 | `400` / `403` / `413` / `500`, and `409` on `POST /accept` | `Server`, `Date`, `Content-Length: 0`, + the three below |
@@ -747,6 +748,8 @@ breakages, each stated precisely enough to actually go red:
 | §4.1 404 / 405 routing floor | `tools/verify_page.py::nothing_in_the_url` |
 | §4.1 body validation — 400 on a bad body, 413 over 4 KiB, nothing written | `tools/verify_page.py::no_reflected_headers` |
 | §4.1 a `Content-Length` of digits only; a `Transfer-Encoding` body refused, or its connection closed | `tools/verify_page.py::request_framing_strict` — red-tested by `--break lenient_content_length` and `--break transfer_encoding_ignored` |
+| §4.1 two `Content-Length`s, one too long to read, and a body nested too deeply | the same case — red-tested by `--break second_length_ignored`, `--break huge_length_unanswered` and `--break deep_body_unanswered`. The nesting error is stood in for; **nothing** runs the oldest supported Python |
+| §4.1 the stylesheet closed to other sites | `tools/verify_page.py::style_is_kept` — red-tested by `--break style_open_to_other_sites`. **Nothing** tries it from another site in a browser |
 | §4.4 the three headers on the stdlib's own refusals (414, 431, 501) | `tools/verify_page.py::stdlib_errors_carry_headers` — red-tested by `--break stdlib_error_bare` |
 | §4.2 the lowercased, whole-string `Host` comparison | `tools/verify_page.py::host_allowlist` — one poison per weaker comparison (§4.2's table) |
 | §4.4 the access log silenced, so no request line reaches stderr | **nothing** — no case reads the server's stderr. The exposure is bounded by INV-21 anyway, since a request line can carry no ticket data; code review only |
@@ -793,3 +796,4 @@ Eighteen rows, six `nothing`.
 | 0104-impl | 2026-11-18 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0104 adds a fifth route, `POST /accept`, which writes the accepted-wins store. §1 and §4.1 count five routes; §4.1 gains its row, its body, its response headers and its own lock; §4.4 and INV-14 say it writes only values copied from the model. `host_allowlist`, `token_required` and `no_reflected_headers` now send it. |
 | 0147-fix | 2026-12-07 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0147, from review-code 2026-11-28: §4.1, §4.4 and INV-14 name `wifi_refresh`, a string written only when it equals a key of `supervise.WIFI_REFRESH`; INV-14's test text drops a `settings.json` assertion `no_reflected_headers` never made; §9 records the accepted exposure of the desktop's open `GET /` (INV-123). |
 | 0136-impl | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0136 adds `GET /style.css`, the one response a browser may store. §4.1 gains its row and headers and stops counting the routes; §4.3's phone rule covers it; INV-21 names it as the exception. |
+| 0165-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0165: §4.1 refuses two `Content-Length`s that differ, closes on any above 0, and gives the stylesheet `Cross-Origin-Resource-Policy: same-origin`. |

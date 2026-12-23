@@ -73,6 +73,12 @@ SECURITY_HEADERS = (
 KEPT_HEADERS = tuple(
     (k, "private, max-age=31536000, immutable" if k == "Cache-Control" else v)
     for k, v in SECURITY_HEADERS)
+# The stylesheet needs no token on the desktop, so this is what stops another
+# site's page loading it to learn that this app is running.
+SAME_ORIGIN = (("Cross-Origin-Resource-Policy", "same-origin"),)
+# What json.loads raises on a body it will not read. RecursionError is a deeply
+# nested one, on the Pythons whose parser recurses.
+BAD_JSON = (ValueError, RecursionError)
 ALLOW = {"/": "GET", page.STYLE_PATH: "GET", "/status": "GET", "/refresh": "POST", "/settings": "POST",
          "/accept": "POST"}
 
@@ -330,11 +336,13 @@ def declared_length(raw: str | None) -> int | None:
     """The byte count a Content-Length value declares, or None.
 
     Plain ASCII digits only. int() also takes "+5", " 5" and "1_0", none of
-    which is a length HTTP allows (LOTTO-0014 §4.1).
+    which is a length HTTP allows (LOTTO-0014 §4.1). A number too long to be
+    under the cap is answered as just over it: int() refuses thousands of digits.
     """
     if raw is None or not (raw.isascii() and raw.isdigit()):
         return None
-    return int(raw)
+    digits = raw.lstrip("0") or "0"
+    return int(digits) if len(digits) <= len(str(MAX_BODY)) else MAX_BODY + 1
 
 
 def write_accepted(key: Record, accepted: bool,
@@ -614,6 +622,24 @@ def _entries_and_spend(
     return entries, drawn, spend
 
 
+class ArchiveUnreadable(Exception):
+    """The file of older results is there and cannot be read. str() is its path."""
+
+
+def _load_archive() -> None:
+    """Read the archive before anything asks the network, so a damaged file on
+    this machine is not taken for a bad answer from the results site (INV-139).
+    history.py keeps what this read, so it is read once."""
+    import history
+
+    try:
+        pools = history.archive_pools()
+    except (OSError, ValueError) as exc:
+        raise ArchiveUnreadable(history.ARCHIVE) from exc
+    if not isinstance(pools, dict):
+        raise ArchiveUnreadable(history.ARCHIVE)
+
+
 @results.kept_tables()
 def build_model() -> Record:
     """Everything the page renders, computed here so page.py stays pure.
@@ -637,6 +663,7 @@ def build_model() -> Record:
         # wins list, which read as "you won nothing" (LOTTO-0002 s6).
         return {"no_tickets": True, "data_dir": paths.DATA,
                 "settings": _settings_snapshot()}
+    _load_archive()
 
     # LOTTO-0002 s4.1: `ref` joins tickets[] <-> entries[] <-> wins[]. A ticket
     # whose SMS carried no `Ref:` falls back to "?", and two of those collapse
@@ -917,6 +944,8 @@ def keep_model(path: str, model: Record, built: str) -> None:
 
 def failure_cause(exc: BaseException) -> str:
     """What stopped a build, for page.py to say in words (INV-139)."""
+    if isinstance(exc, ArchiveUnreadable):
+        return "archive"
     if isinstance(exc, urllib.error.HTTPError):
         return "refused"
     if isinstance(exc, json.JSONDecodeError):
@@ -1076,7 +1105,11 @@ def refresh(state: State, build_model_fn: Callable[[], Record]) -> bool:
             # escape took the SMS watcher down at login (LOTTO-0050).
             state.fail(exc)
 
-    threading.Thread(target=work, daemon=True).start()
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - "can't start new thread", at the limit
+        # work() will never run to clear `building`, so the failure is said here.
+        state.fail(exc)
     return True
 
 
@@ -1167,12 +1200,17 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
             if body and self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _lengths(self) -> list[str]:
+            """Every Content-Length the request carries: get() returns only the
+            first, and a second can declare the body the first denies."""
+            return self.headers.get_all("Content-Length") or []
+
         def _unread_body(self) -> bool:
             """True when the request declared a body this response did not
-            read: a Content-Length above 0, or any Transfer-Encoding. A chunked
+            read: any Content-Length above 0, or any Transfer-Encoding. A chunked
             body declares no length, so before LOTTO-0124 a chunked POST
             /refresh kept the socket open with its body unread."""
-            declared = self.headers.get("Content-Length") not in (None, "", "0")
+            declared = any(n not in ("", "0") for n in self._lengths())
             chunked = self.headers.get("Transfer-Encoding") is not None
             return (declared or chunked) and not self._body_read
 
@@ -1237,7 +1275,8 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
             # read by Content-Length with its chunks left on the socket.
             if self.headers.get("Transfer-Encoding") is not None:
                 return None, 400
-            n = declared_length(self.headers.get("Content-Length"))
+            lengths = set(self._lengths())
+            n = declared_length(lengths.pop()) if len(lengths) == 1 else None
             if n is None:
                 return None, 400
             if n > MAX_BODY:
@@ -1245,7 +1284,7 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
             data = self.rfile.read(n) if n else b"{}"
             try:
                 obj = json.loads(data or b"{}")
-            except ValueError:
+            except BAD_JSON:
                 return None, 400
             if not isinstance(obj, dict) or not valid(obj):
                 return None, 400
@@ -1300,7 +1339,7 @@ def make_server(build_model_fn: Callable[[], Record], token: str, port: int, *,
                 # from another version must not store this one under its name.
                 current = self.path.partition("?")[2] == style_query
                 self._send(200, style, "text/css; charset=utf-8",
-                           KEPT_HEADERS if current else SECURITY_HEADERS)
+                           (KEPT_HEADERS if current else SECURITY_HEADERS) + SAME_ORIGIN)
                 return
             model, building, built, stale, error, found, restored = state.get()
             requests = results.requests_made

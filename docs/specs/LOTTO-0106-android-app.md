@@ -258,7 +258,7 @@ security headers, the body cap.
 ### 4.5 Phone wording
 
 `serve.py`'s `do_GET` adds a `platform` key, `"desktop"` or `"android"` from
-`paths.ANDROID`, to every view it renders, beside `icon` and `font`, so the
+`paths.ANDROID`, to every view it renders, beside `icon` and `style`, so the
 states with no model carry it too. `page.py` chooses its wording from it wherever the
 desktop form names the tray, KDE Connect, a terminal command or a desktop file:
 the phone form names the ⋮ menu or says nothing. The same holds for the

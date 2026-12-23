@@ -31,6 +31,7 @@ INV-135, §6, §7, §11.
 **Amended 2026-12-23** for LOTTO-0162: §4.1, §4.7, INV-145, §7, §11.
 **Amended 2026-12-23** for LOTTO-0163: INV-62, §11.
 **Amended 2026-12-23** for LOTTO-0164: §4.1, INV-93, INV-115, INV-146, §7, §11.
+**Amended 2026-12-23** for LOTTO-0165: §4.1, §4.2, INV-139, INV-143, §7, §11.
 **Amended 2026-12-07** for LOTTO-0147: §4.7, §10.
 **Amended 2026-11-11** for LOTTO-0032: §4.5, INV-104, §7, §11.
 **Amended 2026-11-05** for LOTTO-0021: §4.5, INV-101, §7, §11.
@@ -239,7 +240,9 @@ happen in `serve.py`'s builder, not in the renderer.
   "error":    None | {"what": str, "pools": [str], "cause": str},
                                             # §6's results-unavailable. cause:
                                             # "unreachable", "refused",
-                                            # "unreadable" or "other"
+                                            # "unreadable", "archive" (the file
+                                            # of older results; `what` is its
+                                            # path) or "other"
   "restored": False,                        # the model is an earlier run's,
                                             # read from disk (INV-137)
   "battery_saver": False,                   # the phone's Battery Saver is on and
@@ -464,8 +467,8 @@ opening *building* page never leaves that state. (The route has a second
 consumer since LOTTO-0018: the tray waits on `building`, then reads `stale`,
 for the same reason the poll above does not watch `built` alone —
 LOTTO-0013 §4.6.) It is inline rather than a served asset
-because a fifth route serving files is the thing LOTTO-0014 §4.1 exists to
-avoid.
+because it carries the run token, which only the page itself may hold
+(LOTTO-0014 §4.3).
 
 The one direction that must never appear is `serve.py → PySide6`. LOTTO-0013's
 INV-19 asserts it, because it is what keeps the headless case working and it
@@ -572,7 +575,11 @@ def refresh(state, build_model_fn):
             state.finish(model)           # atomic swap; readers never see a half-built model
         except BaseException as exc:      # SystemExit too, or `building` stays set
             state.fail(exc)               # keep the last good model, flag it stale
-    threading.Thread(target=work, daemon=True).start()
+    try:
+        threading.Thread(target=work, daemon=True).start()
+    except Exception as exc:              # no thread to be had: work() never runs, so
+        state.fail(exc)                   # nothing else would clear `building`
+    return True
 ```
 
 **`wait_idle()` exists for the tests, and they do not work without it.**
@@ -1525,7 +1532,8 @@ them unqualified.
   On the phone the port changes with each start of the app, so a kept copy
   serves the loads of one run.
   *Test:* `tools/verify_page.py`, case `style_is_kept`. Breaks
-  `style_not_kept` and `style_address_fixed`.
+  `style_not_kept`, `style_address_fixed` and `style_open_to_other_sites`
+  (LOTTO-0014 §4.1's header on it).
   *Breaks when:* the page itself becomes storable, or the address stops following
   the content.
 
@@ -1636,9 +1644,10 @@ them unqualified.
 
 - **INV-139** — A failed check says in plain words what stopped it, never
   Python's text for a network failure, and names Battery Saver when that is on
-  and the site could not be reached.
+  and the site could not be reached. A damaged file of older results is named by
+  its path, with the menu item that replaces it, and is never blamed on the site.
   *Test:* `tools/verify_page.py`, case `failure_said_in_words`. Breaks
-  `raw_network_error` and `battery_saver_unnamed`.
+  `raw_network_error`, `battery_saver_unnamed` and `archive_blamed_on_site`.
   *Breaks when:* the page prints `error["what"]` for every cause.
 
 - **INV-140** — A hung `/status` request never ends the poll: each has a time
@@ -1783,6 +1792,7 @@ share their fixtures, their temporary-directory setup and their stub builder.
 | `last_model_survives_restart` | INV-137 |
 | `settings_read_when_served` | INV-145 |
 | `refresh_button_answers` | INV-146 |
+| `unstarted_refresh_fails` | §4.2, a build that cannot start |
 | `only_settled_tables_kept` | INV-138 |
 | `failure_said_in_words` | INV-139 |
 | `status_poll_survives_a_hang` | INV-140 |
@@ -1966,13 +1976,14 @@ LOTTO-0014 §8.)
 | INV-146 each answer to the Refresh button said for what it is | `tools/verify_page.py::refresh_button_answers` — red-tested by three breaks. It reads the script; **nothing** runs it in a browser |
 | INV-137 the last good model survives a restart, dated | `tools/verify_page.py::last_model_survives_restart` — red-tested by three breaks |
 | INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept` and `--break empty_table_kept` |
-| INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error` and `--break battery_saver_unnamed`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
+| §4.2 a build whose thread cannot start is a failed refresh | `tools/verify_page.py::unstarted_refresh_fails` — red-tested by `--break failed_start_keeps_building` |
+| INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error`, `--break battery_saver_unnamed` and `--break archive_blamed_on_site`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
 | INV-140 a hung request never ends the poll | `tools/verify_page.py::status_poll_survives_a_hang` — red-tested by `--break poll_without_timeout`. It reads the script; **nothing** runs it in a browser |
 | INV-96 only a woff2 `data:` address reaches the stylesheet; `draws_remaining` escaped | `tools/verify_page.py::page_values_escaped` — red-tested by `--break font_unchecked` |
 | §4.5 a missing draw or claim date said in words, never `None` or `9999` | `tools/verify_page.py::missing_dates_in_words` — red-tested by `--break missing_date_as_none` |
 | §6 the `/status` poll stops on any answer but 200 | `tools/verify_page.py::status_poll_stops_on_error` — red-tested by `--break poll_rearms_on_error`. It reads the script; **nothing** runs it in a browser |
 | §6 a failed first build draws the Refresh button its notice names | `tools/verify_page.py::first_failure_offers_refresh` — red-tested by `--break first_failure_no_button` |
-| §6 a dump with no ticket shows only a notice naming why | `tools/verify_page.py::empty_dump_names_why`, the one `verify_page.py` case that calls `build_model()`, over an empty throwaway dump — red-tested by `--break no_tickets_notice_dropped` |
+| §6 a dump with no ticket shows only a notice naming why | `tools/verify_page.py::empty_dump_names_why`, which calls `build_model()` over an empty throwaway dump — red-tested by `--break no_tickets_notice_dropped` |
 | INV-24 the port comes from `$PORT`, then `$LOTTO_PORT`, then 4322, and a bad non-empty value exits | `tools/verify_page.py::port_from_environment` — which also covers `supervise.py`'s matching precedence and its opposite policy on a bad value (LOTTO-0013 §4.5) |
 | INV-24's `$LOTTO_PORT` and bare-4322 legs reaching the **bind** | **nothing** — both are asserted at `resolve_port()` level only; the three children cover the `$PORT` leg, the rejected leg and the supervised one. A `main()` that resolved correctly and then bound `DEFAULT_PORT` on the `$LOTTO_PORT` path alone would pass |
 | INV-62 dark before any script; every theme complete and readable | `tools/verify_page.py::theme_is_dark_and_readable` — reads `page.THEMES` and one pure render; red-tested by `--break theme_default_light`, `--break ball_without_colour`, `--break theme_unreadable_palette`, `--break faint_text_on_panel`, `--break paid_stamp_faint`, `--break amount_on_tint`, `--break note_white_on_card` and `--break shine_over_digits`. Calculated, not measured on a drawn page |
@@ -1984,7 +1995,7 @@ LOTTO-0014 §8.)
 | INV-86 a centred column at 75% of the window, turning to cards when narrow | `tools/verify_page.py::page_follows_window_width` — red-tested by `--break capped_width` and `--break no_cards`. **Nothing** measures a table against a real window |
 | INV-87 the tab icon on every page state, with no route for it | `tools/verify_page.py::app_icon_in_page` — red-tested by `--break no_icon` |
 | INV-96 the page's own typeface, with a system fallback | `tools/verify_page.py::typeface_in_page` — red-tested by `--break no_font`. **Nothing** judges the look |
-| INV-143 the stylesheet kept, the page never | `tools/verify_page.py::style_is_kept` — red-tested by `--break style_not_kept` and `--break style_address_fixed`. A browser using its copy was seen by hand in Chrome, 2026-12-23 |
+| INV-143 the stylesheet kept, the page never | `tools/verify_page.py::style_is_kept` — red-tested by `--break style_not_kept`, `--break style_address_fixed` and `--break style_open_to_other_sites`. A browser using its copy was seen by hand in Chrome, 2026-12-23 |
 | INV-97 a win's balls say what matched, by the engine's rule | `tools/verify_page.py::matched_balls_marked` — red-tested by three breaks |
 | INV-98 a period's bars draw its figures, and a zero draws nothing | `tools/verify_page.py::period_bars_say_the_figures` — red-tested by `--break bars_ignore_zero`. **Nothing** judges the look |
 | INV-100 a table's dates read as words and sort on their ISO form | `tools/verify_page.py::dates_read_as_words` — red-tested by `--break iso_dates_shown` and `--break sort_reads_the_words` |
@@ -2127,6 +2138,7 @@ document no longer has. Review loops below number from 1 on these bytes.
 
 | Loop | Date | Lanes | CRIT | HIGH | MED | LOW | Outcome |
 |------|------|-------|------|------|-----|-----|---------|
+| 0165-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0165: INV-139 tells a damaged file of older results from a bad answer by the site; §4.2 says a build that cannot start has failed; §4.1 gives the live reason the script is inline. |
 | 0164-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0164: INV-146 added for the Refresh button's answers; INV-93 covers a ticket the calendar cannot place with none running; INV-115 names the folds that show no count. |
 | 0163-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0163: INV-62 also covers a win's amount on a tinted row, the ball's shine and any role text is written in, all calculated in `theme_is_dark_and_readable`. |
 | 0162-fix | 2026-12-23 | — | — | — | — | — | **Amendment row — no reviewer was dispatched, and this is not a review loop.** LOTTO-0162: INV-145 added, so the switches are read at each load; §4.7 hands the autostart entry's program and its escaping to LOTTO-0015 §4.4. |
