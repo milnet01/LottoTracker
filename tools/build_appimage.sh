@@ -30,6 +30,14 @@ TOOLS=build/tools
 APPDIR=build/AppDir
 OUT="dist/LottoTracker-$VERSION-x86_64.AppImage"
 
+# Report progress to `quiet-machine queue` (the user, 2026-12-23). Does nothing
+# where that tool is absent, such as a CI runner, and never fails the script.
+tasks() {  # tasks <total> once, then tasks +1 after each step
+    if command -v quiet-machine >/dev/null; then
+        quiet-machine tasks "$1" >/dev/null 2>&1 || true
+    fi
+}
+
 # fetch URL SHA256 DEST: download if missing, then verify whatever is there.
 fetch() {
     local url=$1 sha=$2 dest=$3
@@ -45,9 +53,11 @@ fetch() {
     chmod +x "$dest"
 }
 
+tasks 4   # the tools, the build image, PyInstaller, the AppImage
 mkdir -p "$TOOLS" dist
 fetch "$TOOL_URL" "$TOOL_SHA256" "$TOOLS/appimagetool-$TOOL_VERSION-x86_64.AppImage"
 fetch "$RUNTIME_URL" "$RUNTIME_SHA256" "$TOOLS/runtime-$RUNTIME_VERSION-x86_64"
+tasks +1
 
 # Rootless podman maps the container's root to the user, so build/ stays theirs.
 # label=disable, not :Z: relabelling would strip the files' own SELinux label
@@ -56,9 +66,11 @@ fetch "$RUNTIME_URL" "$RUNTIME_SHA256" "$TOOLS/runtime-$RUNTIME_VERSION-x86_64"
 # or podman reuses the old image under the old tag.
 IMAGE=localhost/lottotracker-build:22.04
 podman build -q -t "$IMAGE" -f packaging/Containerfile packaging >/dev/null
+tasks +1
 podman run --rm --security-opt label=disable -v "$PWD:/src" -w /src "$IMAGE" \
     python3 -m PyInstaller --noconfirm --clean \
     --distpath build/pyinstaller --workpath build/work packaging/LottoTracker.spec
+tasks +1
 
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/lib"
@@ -71,4 +83,5 @@ ln -s lottotracker.svg "$APPDIR/.DirIcon"
 ARCH=x86_64 "$TOOLS/appimagetool-$TOOL_VERSION-x86_64.AppImage" \
     --runtime-file "$TOOLS/runtime-$RUNTIME_VERSION-x86_64" \
     "$APPDIR" "$OUT"
+tasks +1
 echo "built $OUT ($(du -h "$OUT" | cut -f1))"

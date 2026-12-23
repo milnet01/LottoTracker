@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=159 -->
+<!-- ants-roadmap-id-high-water: LOTTO=160 -->
 
 # ROADMAP — LottoTracker
 
@@ -1240,6 +1240,15 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** On the phone the Refresh button is half hidden behind the title bar, and the bottom of the page runs under the navigation buttons.
   Kind: fix.
   Source: user-report-2026-12-22.
+
+- ✅ [LOTTO-0160] **Show how far a check or build has got in the machine queue.**
+  local-CI.sh, build_appimage.sh and build_apk.sh report their steps to
+  `quiet-machine tasks` where that tool exists. Checked 2026-12-23 with every
+  command stubbed: the full lane and the --ci lane each count up to the
+  total they announce. The two build scripts were syntax-checked, not run.
+  **Layman:** The list of running jobs now shows how many steps of this project's check or build are finished.
+  Kind: chore.
+  Source: user-ruling-2026-12-23.
 
 ## Core
 
@@ -3860,6 +3869,12 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   - **Not yet paid says "see the banner above" when there is no banner.**
     With every entry checkable and no win waiting, the sentence still ends
     that way, and page.py draws no banner.
+  (aa) Reported by shellcheck SC2337 on 2026-12-23, not seen happening:
+  local-CI.sh decides "documentation only" from `printf | grep -qv` under
+  pipefail. If grep exits early on a very long file list, printf can fail
+  and the pipe reads as "no code file", so a code push would skip the
+  gate. The three other hits can only fail a good run or skip a retry.
+  Fix: feed grep with `<<<`.
   Source: cold-eyes-2026-08-01 loop 3.
 
 - ✅ [LOTTO-0026] **A feed-side rename of `MATCH n` scores every line as a loss.**

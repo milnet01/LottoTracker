@@ -24,11 +24,21 @@ VERSION=$(tr -d '[:space:]' < VERSION)
 OUT="dist/LottoTracker-$VERSION.apk"
 mkdir -p dist build/android-gradle
 
+# Report progress to `quiet-machine queue` (the user, 2026-12-23). Does nothing
+# where that tool is absent, such as a CI runner, and never fails the script.
+tasks() {  # tasks <total> once, then tasks +1 after each step
+    if command -v quiet-machine >/dev/null; then
+        quiet-machine tasks "$1" >/dev/null 2>&1 || true
+    fi
+}
+tasks 2   # the build image, Gradle
+
 # Rootless podman maps the container's root to the user, so build/ stays
 # theirs. label=disable for the reason tools/build_appimage.sh gives.
 # Gradle's downloads persist in build/android-gradle between runs.
 IMAGE=localhost/lottotracker-android:36
 podman build -q -t "$IMAGE" -f packaging/Containerfile.android packaging >/dev/null
+tasks +1
 LOTTO_KEYSTORE_PASSWORD=$(cat "$KEYDIR/password")
 export LOTTO_KEYSTORE_PASSWORD
 podman run --rm --security-opt label=disable \
@@ -36,6 +46,7 @@ podman run --rm --security-opt label=disable \
     -e GRADLE_USER_HOME=/src/build/android-gradle \
     -e LOTTO_KEYSTORE=/key/release.jks -e LOTTO_KEYSTORE_PASSWORD \
     "$IMAGE" gradle --no-daemon -q assembleRelease
+tasks +1
 
 cp android/app/build/outputs/apk/release/app-release.apk "$OUT"
 echo "built $OUT ($(du -h "$OUT" | cut -f1))"

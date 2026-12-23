@@ -162,6 +162,16 @@ if [ "$TIP_OK" -eq 0 ]; then
     exit 1
 fi
 
+# Report progress to `quiet-machine queue` (the user, 2026-12-23). Does nothing
+# where that tool is absent, such as a CI runner, and never fails the script.
+tasks() {  # tasks <total> once, then tasks +1 after each step
+    if command -v quiet-machine >/dev/null; then
+        quiet-machine tasks "$1" >/dev/null 2>&1 || true
+    fi
+}
+# One task per run() call below. Adding or removing one: change its lane's total.
+if [ "$CI_ONLY" -eq 1 ]; then tasks 9; else tasks 20; fi
+
 FAILED=()
 LAST_OUT=""
 LAST_LABEL=""
@@ -188,6 +198,7 @@ run() {  # run <label> <command...>
         fi
         FAILED+=("$label")
     fi
+    tasks +1
     return 0
 }
 
