@@ -309,6 +309,10 @@ nothing, or a list it cannot trust, it leaves your saved messages as they
 were, says why, and exits non-zero. A `> lotto_sms_raw.txt` redirect would
 empty the file before the tool could check anything.
 
+**An import never loses a saved message.** Messages already in the file that
+the phone did not send, because they were deleted there or the cable came out,
+are kept, and the tool says how many.
+
 ### Importing over KDE Connect by hand
 
 ```bash

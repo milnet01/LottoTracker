@@ -252,9 +252,9 @@ notification carries no ticket data.
   returns `False` for. The record is kept and flagged.
 - **A comma in a sender name.** `watch_sms.py::format_row()` replaces it with
   a space, which `normalise_sender()` then removes, so the name still matches.
-  An adb-imported record whose address holds a comma does not match `rows()`
-  at all and is dropped before any sender check; that is existing behaviour,
-  unchanged here. Not seen in the dump.
+  `tools/import_adb.py` refuses an adb stream holding such a record and writes
+  nothing, unless it is the stream's last (LOTTO-0001 §4.1). Not seen in the
+  dump.
 
 ## 7. Tests
 

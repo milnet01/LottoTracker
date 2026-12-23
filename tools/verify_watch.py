@@ -16,6 +16,7 @@ statement used to make for free:
   INV-133 only the chosen device writes; a signal-path write error is caught
   INV-134 history is asked a few threads per tick, replies written per tick
   INV-160 a catch-up cut short is finished by the next one
+  INV-161 an adb import carries over every record the phone did not send
   INV-129 the Android app imports through the same writer path (LOTTO-0106)
 
 INV-32 is checked against SQLite rather than against a second transcription of
@@ -1424,17 +1425,133 @@ def android_import():
 IMPORT_ADB = os.path.join(ROOT, "tools", "import_adb.py")
 
 
-def _import_adb(stream, path):
-    """Run the bulk importer as the README does, on `stream` (bytes)."""
-    return subprocess.run([sys.executable, IMPORT_ADB, path], input=stream,
-                          capture_output=True, timeout=30)
+def _import_adb(stream, path, patch=None):
+    """Run the bulk importer as the README does, on `stream` (bytes).
+
+    `patch` is a red test's defect: a statement run on the imported module.
+    """
+    cmd = [sys.executable, IMPORT_ADB, path]
+    if patch:
+        cmd = [sys.executable, "-c",
+               f"import sys; sys.path.insert(0, {os.path.dirname(IMPORT_ADB)!r})\n"
+               f"import import_adb\n{patch}\n"
+               "sys.exit(import_adb.main(sys.argv[1:]))", path]
+    return subprocess.run(cmd, input=stream, capture_output=True, timeout=30)
+
+
+def adb_import_carries_records_over():
+    """LOTTO-0170, INV-161: a record only the old dump holds survives an import.
+
+    A cable pulled part-way, and a message deleted from the phone, both send a
+    usable stream that lacks records the dump holds.
+    LOTTO_BREAK=import_replaces writes the stream alone.
+    """
+    patch = None
+    if os.environ.get("LOTTO_BREAK") == "import_replaces":
+        patch = "import_adb.merged = lambda text, old: (text, 0)"
+    base = 1767936736000
+    msgs = [("Std Bank", base + i, BODIES[i % 3]) for i in range(10)]
+
+    def stream(chosen):
+        return "".join(watch_sms.format_row(i, *m) for i, m in enumerate(chosen))
+
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+
+        def check(name, sent, want, want_rc=0, said=None):
+            """Import `sent`; the dump must then hold exactly `want`."""
+            got = _import_adb(sent.encode(), path, patch)
+            raw = tickets.read_dump(path)
+            held = sorted((d, b) for _a, d, b in tickets.rows(raw))
+            indices = [int(m.group(1)) for m in tickets.BOUNDARY.finditer(raw)]
+            err = got.stderr.decode()
+            if got.returncode != want_rc:
+                print(f"  CARRY {name}: exited {got.returncode}, not {want_rc}")
+                return 1
+            if held != sorted((d, b.strip()) for _a, d, b in want):
+                print(f"  CARRY {name}: the dump holds {len(held)} records, "
+                      f"not the {len(want)} expected")
+                return 1
+            if want_rc == 0 and indices != list(range(len(want))):
+                print(f"  CARRY {name}: the row numbers are {indices}")
+                return 1
+            if said is not None and (f"kept {said} saved" in err) != bool(said):
+                print(f"  CARRY {name}: it did not say {said} were kept: {err!r}")
+                return 1
+            return 0
+
+        # The dump as the watcher wrote it, its last line torn off.
+        watch_sms.append_new(msgs, path)
+        with open(path, "rb+") as fh:
+            fh.truncate(os.path.getsize(path) - 1)
+        fresh = ("Std Bank", base + 99, BODIES[0])
+        whole = msgs + [fresh]
+        bad += check("short stream", stream([fresh, *msgs[:2]]), whole, said=8)
+        bad += check("same stream again", stream([fresh, *msgs[:2]]), whole,
+                     said=8)
+        bad += check("full stream", stream(whole), whole, said=0)
+        # Cut between two lines of the last message: the whole copy stays.
+        cut = stream(msgs[:4])
+        cut = cut[:cut.rindex("\n", 0, -1) + 1]
+        bad += check("cut between lines", cut, whole)
+        # Cut inside a line: refused, nothing written.
+        bad += check("cut inside a line", stream(msgs[:4])[:-9], whole, 3)
+        # A record rows() cannot read is carried as it stands.
+        odd = "Row: 11 address=Bank, Std, date=5, body=Played Lotto\n"
+        with open(path, "a", encoding="utf-8", newline="") as fh:
+            fh.write(odd)
+        _import_adb(stream(msgs[:2]).encode(), path, patch)
+        if odd.split("address=")[1] not in tickets.read_dump(path):
+            print("  CARRY: a record the reader cannot read was dropped")
+            bad += 1
+    return bad
+
+
+def adb_import_refuses_an_unreadable_record():
+    """LOTTO-0170: a real record with an unreadable header writes nothing.
+
+    Every record after it used to be folded into the message before it. A bare
+    header line inside a message is still neutralised, not refused.
+    LOTTO_BREAK=misread_folded forgets the refusal.
+    """
+    patch = None
+    if os.environ.get("LOTTO_BREAK") == "misread_folded":
+        patch = ("import_adb.sanitise = lambda lines, real=import_adb.sanitise:"
+                 " real(lines)[:4] + (0,)")
+    row = "Row: {} address={}, date={}, body=Played R99.00 Lotto {}\n".format
+    tail = "".join(row(i, "a", i, i) for i in range(3, 6))
+    head = row(0, "a", 1, 0)
+    bad = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+        for name, middle, want_rc in (
+            ("comma in the sender", row(1, "a", 1, 1) + row(2, "b, c", 2, 2), 3),
+            ("date not a number", row(1, "a", 1, 1) + row(2, "a", "x", 2), 3),
+            ("two in a row", row(1, "a", "x", 1) + row(2, "b, c", 2, 2), 3),
+            ("a line of a message", "Row: 1 address=x\n" + row(1, "a", 1, 1)
+             + row(2, "a", 2, 2), 2),
+        ):
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                # The dump as the watcher wrote it, so nothing is carried over.
+                fh.write(head if want_rc == 3 else watch_sms.format_row(
+                    0, "a", 1, "Played R99.00 Lotto 0\nRow: 1 address=x"))
+            got = _import_adb((head + middle + tail).encode(), path, patch)
+            n = len(tickets.rows(tickets.read_dump(path)))
+            want = 1 if want_rc == 3 else 6
+            if got.returncode != want_rc or n != want:
+                print(f"  UNREADABLE {name}: exited {got.returncode} with {n} "
+                      f"records, not {want_rc} with {want}")
+                bad += 1
+    return bad
 
 
 def adb_import_keeps_the_dump():
     """LOTTO-0107: the adb import replaces the dump only with a usable stream.
 
     Empty input and a stream that does not start at record 0 must leave the
-    dump byte-identical and exit non-zero. A good stream replaces it, under
+    dump byte-identical and exit non-zero. A good stream is written, with
+    the record only the old dump held after it (INV-161), under
     the same sidecar lock as watch_sms.append_new (INV-38).
     """
     import fcntl
@@ -1484,9 +1601,10 @@ def adb_import_keeps_the_dump():
         os.unlink(stream)
         with open(path, encoding="utf-8") as fh:
             after = fh.read()
-        if rc != 0 or after != good:
+        want = good + seed.replace("Row: 0 ", "Row: 1 ", 1)
+        if rc != 0 or after != want:
             print(f"  REPLACE: a good stream exited {rc} and the dump "
-                  f"{'was' if after == good else 'was not'} replaced")
+                  f"{'was' if after == want else 'was not'} replaced")
             bad += 1
         if [n for n in os.listdir(tmp) if n not in ("dump.txt", "dump.txt.lock")]:
             print(f"  LITTER: left behind {sorted(os.listdir(tmp))}")
@@ -1534,6 +1652,13 @@ def cr_cannot_forge_a_record():
                 import_adb.BOUNDARY.pattern != tickets.BOUNDARY.pattern:
             print("  SHAPE: import_adb's record boundary is not tickets.BOUNDARY")
             bad += 1
+        # And its reader reads what rows() reads, a CR in the address included.
+        raw = ("Row: 0 address=a\rb, date=1, body= x\r\ny \n"
+               "Row: 1 address=c, date=2, body=z")
+        if [k for k, _r in import_adb.records_of(raw)] != \
+                [(d, b) for _a, d, b in tickets.rows(raw)]:
+            print("  SHAPE: import_adb reads a record otherwise than rows()")
+            bad += 1
 
         # The adb stream. Each case names what a wrong split would cost.
         head = "Row: 0 address=a, date=1, body=Played R99.00 Lotto"
@@ -1563,9 +1688,10 @@ def cr_cannot_forge_a_record():
                 print(f"  ADB {name}: exited {got.returncode}, not {want_rc}")
                 bad += 1
             if want_records is not None:
-                n = len(tickets.rows(tickets.read_dump(path)))
+                # Less the one the dump held before, which is carried over.
+                n = len(tickets.rows(tickets.read_dump(path))) - 1
                 if n != want_records:
-                    print(f"  ADB {name}: the dump reads as {n} records, "
+                    print(f"  ADB {name}: the stream reads as {n} records, "
                           f"not {want_records}")
                     bad += 1
     return bad
@@ -1598,6 +1724,9 @@ CASES = (
     ("empty_list_is_not_finished", empty_list_is_not_finished),
     ("android_import", android_import),
     ("adb_import_keeps_the_dump", adb_import_keeps_the_dump),
+    ("adb_import_carries_records_over", adb_import_carries_records_over),
+    ("adb_import_refuses_an_unreadable_record",
+     adb_import_refuses_an_unreadable_record),
     ("cr_cannot_forge_a_record", cr_cannot_forge_a_record),
 )
 

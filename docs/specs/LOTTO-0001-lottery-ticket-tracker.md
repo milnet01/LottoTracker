@@ -118,7 +118,16 @@ real one afterwards — the guard has to sit on the writing side.
 until LOTTO-0061. `tools/import_adb.py` decides by the record INDEX, which adb
 numbers from 0 with no gaps, and gives a header carrying any other number the
 same leading space `format_row` gives it. A stream that does not start at 0,
-repeats an index, or holds no record leaves the dump untouched (LOTTO-0107).
+repeats an index, ends part-way through a line, or holds no record leaves the
+dump untouched (LOTTO-0107). So does one where a record's header does not read
+as one — a comma in the sender, a date that is no number — while the next whole
+header runs on from its index: that is a real record, and going on would fold
+every later one into the message before it (LOTTO-0170). The same header with
+nothing running on from it is taken as a line of a message.
+
+**The stream never replaces a record it lacks.** Under the lock the tool
+carries over, after the stream's own records, every one only the old dump
+holds, and says how many (INV-161).
 
 **The `VAS00` clause is the one that is not obvious, and it was missing until
 2026-08-12 (LOTTO-0030).** Filtering on game names alone silently excludes
@@ -568,8 +577,8 @@ This document owns INV-1 to INV-6; INV-22, which LOTTO-0007(a) added on
 2026-08-02 after the specs above had taken their ranges; and INV-26, added by
 LOTTO-0026 on 2026-08-03; INV-31, added by LOTTO-0023; INV-67 and INV-69,
 added 2026-10-15 by LOTTO-0007 (d) and LOTTO-0011, whose page halves are
-LOTTO-0002's INV-68 and INV-70; INV-77, added the same day for LOTTO-0062; and
-INV-155. A new invariant here takes the next free number
+LOTTO-0002's INV-68 and INV-70; INV-77, added the same day for LOTTO-0062; INV-155;
+and INV-161. A new invariant here takes the next free number
 in the project, not the next free number in this file.
 
 - **INV-1** — For PowerBall tickets the final number on a board line is the
@@ -987,6 +996,16 @@ in the project, not the next free number in this file.
   it leaves the dump; or a refused message is counted nowhere, so a real ticket
   damaged on the way is lost in silence.
 
+- **INV-161** — After an adb import the dump still holds every record it held
+  before, compared on `(date, body)` as LOTTO-0003 INV-34 compares them. A
+  record the reader cannot read is compared whole. Where the stream's last
+  message is only the start of one the dump holds, the dump's copy is the one
+  kept (LOTTO-0170).
+  *Test:* `tools/verify_watch.py`, case `adb_import_carries_records_over`.
+  *Breaks when:* the stream alone is written, so a cable pulled part-way or a
+  message deleted from the phone loses tickets
+  (`LOTTO_BREAK=import_replaces`).
+
 ## 6. Failure modes
 
 - **The API changes shape or path.** `results.py::_post()` raises on any
@@ -1163,6 +1182,8 @@ is observed red under its own breaks rather than against pre-fix code:
 | `overlong_numbers_are_refused` | `tools/verify_boards.py` | CI | INV-155 |
 | `implausible_start_is_refused` | `tools/verify_expiry.py` | local | INV-155 |
 | `refused_purchase_on_overview` | `tools/verify_page.py` | CI | INV-155 |
+| `adb_import_carries_records_over` | `tools/verify_watch.py` | CI | INV-161, break `LOTTO_BREAK=import_replaces` |
+| `adb_import_refuses_an_unreadable_record` | `tools/verify_watch.py` | CI | §4.1's refusal, break `LOTTO_BREAK=misread_folded` |
 | `oversized_not_unresolved` | `tools/verify_boards.py` (new) | CI | LOTTO-0009 INV-7's oversized half, break `oversized_counted_unresolved` |
 | `payment_follows_record` | `tools/verify_payouts.py` | local | INV-69 |
 | `unknown_sender_never_pays` | `tools/verify_senders.py` | CI | INV-77 |
@@ -1301,6 +1322,8 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
 | INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first` and `::huge_multiplay_is_not_expanded`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
 | INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused` and `tools/verify_page.py::refused_purchase_on_overview`. `check.py`'s terminal report does not say it |
+| INV-161 an adb import carries over what the phone did not send | `tools/verify_watch.py::adb_import_carries_records_over` |
+| §4.1 an adb stream holding an unreadable record is refused | `tools/verify_watch.py::adb_import_refuses_an_unreadable_record`. An unreadable record that is the **last** of the stream is not told from a line of a message, and is folded into the one before it |
 | INV-69 payment answer per win | `tools/verify_payouts.py::payment_follows_record` |
 | INV-77 an unknown sender's payout never pays a win | **Partial:** `tools/verify_senders.py::unknown_sender_never_pays` checks `trusted_payouts()` and the records built from it. That `check.py`'s `__main__` and LOTTO-0002's builder pass `trusted_payouts()` rather than every payout is checked by nothing — no verifier runs either |
 | INV-121 feed-era pay gate | `check.py::drifted_divisions()`, swept per live pool by `tools/verify_pools.py` with three probes on stub tables; the page's notice by `tools/verify_page.py::division_gap_shown`. Unchecked: a division that came and went between the oldest and newest feed draws |

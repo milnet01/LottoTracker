@@ -30,10 +30,17 @@ dump and replaces it only when the stream is usable, under the same sidecar
 lock as `watch_sms.append_new`, so a running watcher waits rather than
 appending to a file about to be replaced.
 
+Every record the old dump holds and the stream lacks is carried over after the
+stream's own, compared on (date, body) as `append_new` compares them: a cable
+pulled part-way, or a message deleted from the phone, loses nothing. How many
+were kept is printed.
+
 Exit 0 clean, 2 if anything was neutralised (the dump is still written and
-safe to use), 3 if the stream does not start at record 0 or repeats an index
-— the assumption above no longer holds, so nothing is written — 4 if the
-input holds no record (nothing is written), 1 on a usage error.
+safe to use), 3 if the stream cannot be trusted, so nothing is written — it
+does not start at record 0, repeats an index, ends part-way through a line, or
+holds a record whose header does not read as one while later records run on
+from it — 4 if the input holds no record (nothing is written), 1 on a usage
+error.
 
 Lines are split on newline alone, after every CR is read as a newline, so the
 header guard sees exactly the boundaries `tickets.rows()` will split on: a
@@ -71,6 +78,8 @@ BOUNDARY = re.compile(r"^Row: (\d+) address=", re.M)
 # but never into the next boundary.
 SHAPE = re.compile(r"Row: (\d+) address=(?:(?!\nRow: \d+ address=)[^,])*, "
                    r"date=\d+, body=")
+# What follows `Row: N address=`, as tickets.rows() reads it.
+RECORD = re.compile(r"([^,]*), date=(\d+), body=(.*)", re.S)
 
 
 def lock_path(path):
@@ -85,14 +94,19 @@ def lines_of(text):
 
 
 def sanitise(lines):
-    """-> (output lines, count neutralised, first index seen or None, repeats).
+    """-> (output lines, neutralised, first index or None, repeats, misread).
 
     `repeats` counts whole-shape headers whose index was already used: a body
     forged the next record's header, and index order cannot say which of the
-    two is real. Pure, and takes its input as a list, so tools/verify_watch.py
+    two is real. `misread` counts the records whose header was not whole but
+    whose index came in turn, with the next whole header running on from it:
+    a real record this tool cannot read, not a line of a message, so every
+    record after it would be neutralised into one body. A bare header line
+    that nothing runs on from is body text. Pure, and takes its input as a list, so tools/verify_watch.py
     can drive it over a crafted stream with no adb and no phone.
     """
     out, neutralised, repeats, expect, first = [], 0, 0, None, None
+    misread, run_on = 0, None  # run_on: the index after an unreadable header
     text, at = "".join(lines), 0
     for line in lines:
         start, at = at, at + len(line)
@@ -102,6 +116,9 @@ def sanitise(lines):
         m = SHAPE.match(text, start)
         if m is None:
             neutralised += 1
+            n = int(line.split()[1])
+            if expect is not None and n == (run_on or expect):
+                run_on = n + 1
         else:
             n = int(m.group(1))
             if expect is None:
@@ -109,7 +126,10 @@ def sanitise(lines):
             if n == expect:
                 out.append(line)
                 expect += 1
+                run_on = None
                 continue
+            if n == run_on:
+                misread += 1
             if n < expect:
                 repeats += 1
             else:
@@ -117,7 +137,56 @@ def sanitise(lines):
         # Inside a body: one leading space, exactly what
         # watch_sms.py::format_row writes.
         out.append(" " + line)
-    return out, neutralised, first, repeats
+    return out, neutralised, first, repeats, misread
+
+
+def records_of(text):
+    """-> [(key, the text after `Row: N address=`)] for each record in a dump.
+
+    The key is the (date, body) tickets.rows() reads. A record that reader
+    cannot read keys on its whole text, so it is still carried over.
+    """
+    out = []
+    for record in BOUNDARY.split(text)[2::2]:  # [before, index, record, ...]
+        plain = record.replace("\r\n", "\n").replace("\r", "\n")
+        m = RECORD.match(plain)
+        key = ((int(m.group(2)), m.group(3).strip()) if m
+               else (None, plain.strip()))
+        out.append((key, record))
+    return out
+
+
+def merged(text, old):
+    """-> (the stream's records then those only `old` holds, how many of those).
+
+    The stream's last record may be a message cut short between two of its
+    lines. Where `old` holds that message whole, the cut copy is left out, or
+    the ticket would be counted twice.
+    """
+    fresh, stored = records_of(text), records_of(old)
+    if fresh:
+        date, body = fresh[-1][0]
+        if any(d == date and b != body and b.startswith(body)
+               for (d, b), _record in stored):
+            fresh.pop()
+    seen = {key for key, _record in fresh}
+    kept = []
+    for key, record in stored:
+        if key not in seen:
+            seen.add(key)
+            kept.append(record if record.endswith("\n") else record + "\n")
+    records = [record for _key, record in fresh] + kept
+    return ("".join(f"Row: {i} address={record}"
+                    for i, record in enumerate(records)), len(kept))
+
+
+def read_old(path):
+    """The dump as stored, or "" when there is none: tickets.read_dump(), copied."""
+    try:
+        with open(path, encoding="utf-8", errors="replace", newline="") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return ""
 
 
 def replace_dump(path, text):
@@ -147,24 +216,33 @@ def main(argv):
     with open(lock_path(path), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
-        out, neutralised, first, repeats = sanitise(lines_of(text))
+        out, neutralised, first, repeats, misread = sanitise(lines_of(text))
 
         if first is None:
             print("import_adb: no records in the input. The dump was not "
                   "touched.", file=sys.stderr)
             return 4
-        if first != 0 or repeats:
-            why = (f"the stream starts at record {first}, not 0" if first != 0
-                   else f"{repeats} record index(es) appear twice, so a "
-                   "message forged the next record's header")
-            print(
-                f"import_adb: {why}. The boundary guard assumes adb numbers "
-                "from 0 with no gaps, so it cannot tell a real boundary from a "
-                "forged one here. The dump was not touched.",
-                file=sys.stderr,
-            )
+        why = None
+        if first != 0:
+            why = f"the stream starts at record {first}, not 0"
+        elif repeats:
+            why = (f"{repeats} record index(es) appear twice, so a message "
+                   "forged the next record's header")
+        elif misread:
+            why = (f"{misread} record(s) carry a sender or a date this tool "
+                   "cannot read, and the records after them would be lost")
+        elif not text.endswith(("\n", "\r")):
+            why = ("the stream ends part-way through a line, so the transfer "
+                   "was cut short; run it again")
+        if why:
+            print(f"import_adb: {why}. The dump was not touched.",
+                  file=sys.stderr)
             return 3
-        replace_dump(path, "".join(out))
+        whole, kept = merged("".join(out), read_old(path))
+        replace_dump(path, whole)
+    if kept:
+        print(f"import_adb: kept {kept} saved record(s) the phone did not "
+              "send.", file=sys.stderr)
     if neutralised:
         print(
             f"import_adb: {neutralised} line(s) inside a message body claimed "
