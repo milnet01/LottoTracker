@@ -8,16 +8,24 @@ the built file (tools/build_apk.sh) and podman with the build image, whose
 aapt2 reads the manifest. Nothing here reads the phone or the dump.
 
 INV-124: no member of the APK, nor of any archive inside it (Chaquopy packs
-the app's Python into a zip), is a data file. INV-125: the merged manifest
-asks for exactly PERMISSIONS and sets allowBackup to false.
+the app's Python into a zip), is a data file, by name or by content, and the
+app's Python archive holds only what android/python-sources.txt lists.
+INV-125: the merged manifest asks for exactly PERMISSIONS and sets allowBackup
+to false.
 
 --break NAME plants one defect in what was read, after reading it, and the
-named case must then fail: `data_file` adds a dump to the listing,
-`extra_permission` adds a permission, `backup_on` drops allowBackup="false".
+named case must then fail: `data_file` adds a dump, `renamed_in_python` a file
+under another name beside the app's Python, `renamed_elsewhere` a ticket
+reference in a file outside it, `extra_permission` and `sdk23_permission` a
+permission in each form aapt2 prints, `backup_on` drops allowBackup="false".
 """
 
+import glob
+import hashlib
 import io
 import os
+import pathlib
+import re
 import subprocess
 import sys
 import zipfile
@@ -31,6 +39,16 @@ DATA_FILES = {"lotto_sms_raw.txt", "archive_results.json", "accepted.json",
               "sms_threads.json", "expiry_warned.json", "settings.json",
               "last_model.json"}
 DATA_FOLDER = "archive_cache/"
+# Below this many bytes a file is matched by name only: a near-empty JSON file
+# can equal an innocent one.
+MIN_CONTENT = 64
+
+# A ticket reference, less the sentinel the code itself uses.
+REFERENCE = re.compile(rb"VAS(?!0{11})\d{11}")
+
+# Where Chaquopy puts the app's own Python.
+APP_PYTHON = "assets/chaquopy/app.imy!/"
+SOURCES = os.path.join(ROOT, "android", "python-sources.txt")
 
 # The three the app asks for, plus what AndroidX WorkManager merges in, as
 # measured on the first build (spec §14). Android grants these at install
@@ -47,7 +65,8 @@ PERMISSIONS = {
     f"{PACKAGE}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
 }
 
-BREAKS = ("data_file", "extra_permission", "backup_on")
+BREAKS = ("data_file", "renamed_in_python", "renamed_elsewhere",
+          "extra_permission", "sdk23_permission", "backup_on")
 
 
 class Fail(Exception):
@@ -55,26 +74,65 @@ class Fail(Exception):
 
 
 def members(data, prefix=""):
-    """Every member name in a zip, and inside every zip it holds, as paths."""
-    names = []
+    """Every (path, content) in a zip, and inside every zip it holds."""
+    found = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for name in z.namelist():
-            names.append(prefix + name)
             if name.endswith("/"):
                 continue
             inner = z.read(name)
+            found.append((prefix + name, inner))
             if inner[:4] == b"PK\x03\x04":
-                names.extend(members(inner, prefix + name + "!/"))
-    return names
+                found.extend(members(inner, prefix + name + "!/"))
+    return found
 
 
-def data_leaks(names):
-    """INV-124: the member names that are a data file or lie in the cache."""
+def python_sources():
+    """The files android/python-sources.txt lists, globs expanded."""
+    with open(SOURCES, encoding="utf-8") as fh:
+        lines = [ln.strip() for ln in fh]
+    listed = set()
+    for pattern in lines:
+        if not pattern or pattern.startswith("#"):
+            continue
+        hits = [str(p.relative_to(ROOT)) for p in pathlib.Path(ROOT).glob(pattern)]
+        if not hits:
+            raise Fail(f"python-sources.txt lists {pattern}, which matches no file")
+        listed.update(hits)
+    return listed
+
+
+def digest(content):
+    return hashlib.sha256(content).hexdigest()
+
+
+def local_data():
+    """The digests of this machine's own data files; empty on a fresh clone."""
+    files = [os.path.join(ROOT, n) for n in DATA_FILES]
+    files += glob.glob(os.path.join(ROOT, DATA_FOLDER, "**"), recursive=True)
+    digests = set()
+    for path in files:
+        if os.path.isfile(path) and os.path.getsize(path) >= MIN_CONTENT:
+            with open(path, "rb") as fh:
+                digests.add(digest(fh.read()))
+    return digests
+
+
+def data_leaks(found, listed, known):
+    """INV-124: why each offending member is a leak. `found` is members()'s,
+    `listed` python_sources()'s and `known` local_data()'s."""
+    packed = {re.sub(r"\.py$", ".pyc", p) for p in listed} | set(listed)
     leaks = []
-    for name in names:
+    for name, content in found:
         inner = name.rsplit("!/", 1)[-1]
         if os.path.basename(inner) in DATA_FILES or DATA_FOLDER in "/" + inner:
-            leaks.append(name)
+            leaks.append(f"{name} (a data file's name)")
+        elif name.startswith(APP_PYTHON) and name[len(APP_PYTHON):] not in packed:
+            leaks.append(f"{name} (not in python-sources.txt)")
+        elif digest(content) in known:
+            leaks.append(f"{name} (the content of a data file)")
+        elif REFERENCE.search(content):
+            leaks.append(f"{name} (holds a ticket reference)")
     return leaks
 
 
@@ -90,10 +148,11 @@ def aapt2(apk, *args):
 
 
 def permissions(dump):
-    """The uses-permission names in `aapt2 dump permissions` output."""
+    """The names in `aapt2 dump permissions` output, in either form it prints:
+    uses-permission-sdk-23 is one asked for on Android 6 and later only."""
     found = set()
     for line in dump.splitlines():
-        if line.startswith("uses-permission: name='"):
+        if line.startswith(("uses-permission: name='", "uses-permission-sdk-23: name='")):
             found.add(line.split("'")[1])
     return found
 
@@ -138,17 +197,27 @@ def main(argv):
             print(f"  FAIL  {inv}  {name}\n          {exc}")
 
     def no_data_file():
-        names = members(data)
+        found = members(data)
         if broken == "data_file":
-            names.append("assets/chaquopy/app.imy!/lotto_sms_raw.txt")
-        leaks = data_leaks(names)
+            found.append((APP_PYTHON + "lotto_sms_raw.txt", b""))
+        if broken == "renamed_in_python":
+            found.append((APP_PYTHON + "notes.txt", b""))
+        if broken == "renamed_elsewhere":
+            # Joined here: a reference-shaped string may not be in this file.
+            found.append(("assets/notes.txt", b"VAS" + b"1" * 11))
+        if not any(name.startswith(APP_PYTHON) for name, _ in found):
+            raise Fail(f"no {APP_PYTHON} in the APK, so its Python was not checked")
+        leaks = data_leaks(found, python_sources(), local_data())
         if leaks:
             raise Fail(f"data files in the APK: {', '.join(leaks)}")
 
     def exact_permissions():
-        found = permissions(aapt2(apk, "dump", "permissions"))
+        dump = aapt2(apk, "dump", "permissions")
         if broken == "extra_permission":
-            found.add("android.permission.READ_CONTACTS")
+            dump += "\nuses-permission: name='android.permission.READ_CONTACTS'"
+        if broken == "sdk23_permission":
+            dump += "\nuses-permission-sdk-23: name='android.permission.READ_CONTACTS'"
+        found = permissions(dump)
         extra, missing = found - PERMISSIONS, PERMISSIONS - found
         if extra or missing:
             raise Fail(f"permissions differ: extra {sorted(extra)}, missing {sorted(missing)}")

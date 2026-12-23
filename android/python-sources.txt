@@ -1,0 +1,25 @@
+# The Python the phone runs (LOTTO-0106 §4.8, INV-124): an EXPLICIT list, never
+# the repository folder. The working tree holds the real SMS dump and the
+# scraped archive, and a folder-wide source set would ship them inside the APK.
+#
+# Every project module android_entry.py reaches, function-level imports
+# included. find_lotto_sms.py is left out: only watch_sms.connect() imports it,
+# and the phone never calls connect().
+#
+# One path or glob per line, from the repository root. Read by
+# android/app/build.gradle.kts, tools/build_apk.sh and tools/verify_apk.py.
+android_entry.py
+backfill.py
+check.py
+clock.py
+expiry.py
+history.py
+page.py
+paths.py
+results.py
+serve.py
+supervise.py
+tickets.py
+watch_sms.py
+icons/*.svg
+fonts/*

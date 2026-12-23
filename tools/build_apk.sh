@@ -6,6 +6,9 @@
 # Gradle runs inside packaging/Containerfile.android, which pins the JDK, the
 # Android SDK and Gradle. Needs podman.
 #
+# The container has network access, so it is handed a copy of the files the
+# build needs and never this folder, which holds the real SMS dump and archive.
+#
 # The signing key lives OUTSIDE the repository: LOTTO_KEYSTORE_DIR (default
 # ~/.config/LottoTracker-signing) holds release.jks and the file `password`.
 # Every update must be signed with the key that signed the first install, so
@@ -33,6 +36,22 @@ tasks() {  # tasks <total> once, then tasks +1 after each step
 }
 tasks 2   # the build image, Gradle
 
+# The copy: android/ as git sees it (no Gradle output), VERSION, and the Python
+# that android/python-sources.txt lists. Made afresh, so nothing removed from
+# the list lingers.
+STAGE=build/android-src
+rm -rf "$STAGE"
+mkdir -p "$STAGE"
+git ls-files -z --cached --others --exclude-standard android |
+    xargs -0 cp --parents -t "$STAGE"
+cp VERSION "$STAGE/"
+while IFS= read -r pattern; do
+    case $pattern in '' | '#'*) continue ;; esac
+    # Unquoted on purpose: a line may be a glob.
+    # shellcheck disable=SC2086
+    cp --parents -t "$STAGE" $pattern
+done < android/python-sources.txt
+
 # Rootless podman maps the container's root to the user, so build/ stays
 # theirs. label=disable for the reason tools/build_appimage.sh gives.
 # Gradle's downloads persist in build/android-gradle between runs.
@@ -42,11 +61,13 @@ tasks +1
 LOTTO_KEYSTORE_PASSWORD=$(cat "$KEYDIR/password")
 export LOTTO_KEYSTORE_PASSWORD
 podman run --rm --security-opt label=disable \
-    -v "$PWD:/src" -v "$KEYDIR:/key:ro" -w /src/android \
-    -e GRADLE_USER_HOME=/src/build/android-gradle \
+    -v "$PWD/$STAGE:/src" -v "$PWD/build/android-gradle:/gradle" \
+    -v "$KEYDIR:/key:ro" -w /src/android \
+    -e GRADLE_USER_HOME=/gradle \
     -e LOTTO_KEYSTORE=/key/release.jks -e LOTTO_KEYSTORE_PASSWORD \
     "$IMAGE" gradle --no-daemon -q assembleRelease
 tasks +1
 
-cp android/app/build/outputs/apk/release/app-release.apk "$OUT"
+cp "$STAGE/android/app/build/outputs/apk/release/app-release.apk" "$OUT"
+rm -rf "$STAGE"
 echo "built $OUT ($(du -h "$OUT" | cut -f1))"

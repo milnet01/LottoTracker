@@ -852,6 +852,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** Every time the page opens it re-sends its whole typeface and colour styles, and stopping that needs a design decision first.
   Kind: optimize.
   Source: review-code-2026-11-28.
+  Priority: 4 — wasted work on each page load, little effect on one local reader.
 
 - ✅ [LOTTO-0137] **Give watch_sms.py's run loop a typed state object and clear names.**
   Review: Debt
@@ -1136,8 +1137,9 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** Several bugs in the paused phone app, to fix before it is ever released.
   Kind: fix.
   Source: review-code-2026-11-28.
+  Priority: 3 — real faults, but in an app that is not released.
 
-- 📋 [LOTTO-0152] **Tighten the APK build and its checks.**
+- 🚧 [LOTTO-0152] **Tighten the APK build and its checks.**
   Review: Test
 
   - tools/verify_apk.py data check matches exact basenames, so a renamed
@@ -1156,6 +1158,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** The phone app's build and its safety checks have gaps that could let a private file into the app package.
   Kind: audit-fix.
   Source: review-tests-2026-11-28, review-code-2026-11-28.
+  Priority: 2 — every build hands the real data folder to a networked container, and the check meant to catch a leaked file misses a renamed one.
 
 - 📋 [LOTTO-0153] **Correct the Android spec and comments.**
   Review: Document
@@ -1175,6 +1178,7 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   **Layman:** The phone app's design notes and code comments say a few things that are not true.
   Kind: doc-fix.
   Source: review-code-2026-11-28, review-readability-2026-11-28.
+  Priority: 3 — false text that would mislead the next change.
 
 - ✅ [LOTTO-0154] **Decide what to do about real SMS content already in the public git history.**
   Found 2026-11-28 by running the new per-commit privacy scan over all

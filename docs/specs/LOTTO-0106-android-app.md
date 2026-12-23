@@ -307,7 +307,10 @@ command-line tools and Gradle. `versionName` is
 `VERSION`'s text; `versionCode` is `major*10000 + minor*100 + patch`, so every
 release is higher than the one before.
 
-**The Python sources are an explicit list** in the Gradle file — every project module
+The container has network access, so the script hands it a copy of `android/`,
+`VERSION` and the listed Python sources, never the repository folder.
+
+**The Python sources are an explicit list**, `android/python-sources.txt` — every project module
 `android_entry.py` reaches, directly or through another module, function-level
 imports included (`serve.build_model()` imports `check`, `history` and
 `tickets` inside its body), and `icons/` and `fonts/` — never the repository
@@ -360,12 +363,19 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
 - **INV-124** — The APK holds no data file: no member named
   `lotto_sms_raw.txt`, `archive_results.json`, `accepted.json`,
   `sms_threads.json`, `expiry_warned.json`, `last_model.json` or
-  `settings.json`, and none under `archive_cache/`.
+  `settings.json`, and none under `archive_cache/`; none, whatever its name,
+  with the content of this machine's own data files or holding a ticket
+  reference; and nothing in the app's Python archive that
+  `android/python-sources.txt` does not list. That list names every project
+  module `android_entry.py` reaches, and no other.
   *Test:* `tools/verify_apk.py`, by hand, on the built APK — no arrow; it reads
-  the APK's zip listing and the listing of every archive inside it. Red under
-  `--break data_file`.
+  every member of the APK and of every archive inside it. Red under `--break`
+  `data_file`, `renamed_in_python` and `renamed_elsewhere`. The list:
+  `tools/verify_paths.py::phone_sources`, red under
+  `--break phone_import_unlisted`.
   *Breaks when:* the Gradle source set names the repository folder instead of
-  the explicit list.
+  the explicit list, or `android_entry.py` comes to import a module the list
+  lacks.
 
 - **INV-125** — The APK asks for exactly `READ_SMS`, `INTERNET` and
   `POST_NOTIFICATIONS`, plus what AndroidX WorkManager merges in:
@@ -375,7 +385,9 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   five at install without asking. Its manifest sets `allowBackup="false"`.
   *Test:* `tools/verify_apk.py`, reading the merged manifest with the SDK's
   `aapt2 dump permissions` and `aapt2 dump xmltree` inside the build
-  container. Red under `--break extra_permission` and `--break backup_on`.
+  container; `aapt2` prints a `uses-permission-sdk-23` request in a form of its
+  own, and both forms count. Red under `--break` `extra_permission`,
+  `sdk23_permission` and `backup_on`.
   *Breaks when:* a library merges in a permission not in the list, or backup
   is left at its default of on.
 
@@ -502,6 +514,7 @@ phone; this spec adds the boundary above and does not restate them.
 | `android_form` | INV-128 | `tools/verify_paths.py` |
 | `android_import` | INV-129 | `tools/verify_watch.py` |
 | `verify_apk.py` | INV-124, INV-125 | `tools/`, by hand before a release |
+| `phone_sources` | INV-124's file list | `tools/verify_paths.py` |
 
 The Python cases run headless in `./local-CI.sh` on both lanes where their
 verifier already does. Each needs a `--break` (or the verifier's equivalent)
@@ -561,7 +574,8 @@ locked phone: it shows only the fixed sentence.
 |------|----------------------|
 | INV-122 | `tools/verify_page.py::android_routes_need_token` |
 | INV-123 | `tools/verify_page.py::desktop_get_needs_no_token` |
-| INV-124 | `tools/verify_apk.py`, by hand before a release |
+| INV-124 | `tools/verify_apk.py`, by hand before a release; the file list by `tools/verify_paths.py::phone_sources` |
+| The build container sees no data file (§4.8) | **nothing** — a reviewer reading `tools/build_apk.sh` |
 | INV-125 | `tools/verify_apk.py`, by hand before a release |
 | INV-126 | `tools/verify_expiry.py::phone_wording` |
 | INV-127 | `tools/verify_page.py::android_page_wording` |

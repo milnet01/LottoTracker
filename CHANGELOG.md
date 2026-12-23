@@ -56,6 +56,11 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A very long list of changed files can no longer skip the pre-push checks** (LOTTO-0007)
   The check could take such a push for documentation only, even with code in
   it. It had not been seen happening on a real push.
+- **The phone app's build no longer sees your real data** (LOTTO-0152)
+  The app is built inside a container with internet access, which was given
+  the whole project folder, real messages included. It now gets a copy of only
+  the files it needs. The check on the finished app also finds a data file that
+  was renamed, and one more way an app can ask for a permission.
 
 ## [1.2.0] - 2026-12-23
 

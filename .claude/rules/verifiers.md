@@ -101,7 +101,9 @@ python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its d
                                   # folder, names the .AppImage in autostart, and
                                   # hands a browser the host's environment.
                                   # INV-128: on Android the data lies under
-                                  # $XDG_DATA_HOME. LOTTO-0114: an absolute
+                                  # $XDG_DATA_HOME. INV-124: the phone's file
+                                  # list covers what its Python imports.
+                                  # LOTTO-0114: an absolute
                                   # $LOTTO_DATA_DIR moves the data folder; a
                                   # relative $XDG_DATA_HOME is ignored.
                                   # LOTTO-0113: every state
@@ -138,8 +140,8 @@ python3 tools/verify_appimage.py [--scratch DIR]
 
 `tools/verify_apk.py` (INV-124, INV-125) is on **neither** lane either. It reads
 the built APK and, through the build image's `aapt2`, its merged manifest; it
-needs podman and no phone. `--break data_file`, `extra_permission` or
-`backup_on` plants one defect after reading, and the named case must fail:
+needs podman and no phone. Each `--break` its docstring names plants one
+defect after reading, and the named case must fail:
 
 ```bash
 tools/build_apk.sh                          # dist/LottoTracker-<VERSION>.apk

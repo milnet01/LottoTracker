@@ -2,6 +2,7 @@
 """LOTTO-0015 INV-105 to INV-109: where a frozen build keeps things, and how it
 starts its helpers. LOTTO-0106 INV-128: where the Android app keeps them.
 LOTTO-0113: how every state file is written (paths.write_atomic()).
+LOTTO-0106 INV-124: the phone's file list covers what its Python imports.
 
     python3 tools/verify_paths.py            # every case
     python3 tools/verify_paths.py --list
@@ -14,11 +15,14 @@ sys.frozen and sys._MEIPASS before importing anything of the project's
 simulates a defect in.
 """
 
+import ast
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+
+import verify_apk
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BREAK = os.environ.get("LOTTO_BREAK") or ""
@@ -382,6 +386,43 @@ def android_form():
     run("android_form", "android", want, extra)
 
 
+# Imported only by watch_sms.connect(), which the phone never calls.
+NOT_ON_PHONE = {"find_lotto_sms"}
+
+
+def imported(module):
+    """The project modules `module`.py imports, inside a function or not."""
+    with open(os.path.join(ROOT, module + ".py"), encoding="utf-8") as fh:
+        tree = ast.parse(fh.read())
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names.add(node.module.split(".")[0])
+    return {n for n in names if os.path.isfile(os.path.join(ROOT, n + ".py"))}
+
+
+def phone_sources():
+    """LOTTO-0106 INV-124 — android/python-sources.txt lists every module
+    android_entry.py reaches, and no other."""
+    try:
+        listed = {p[:-3] for p in verify_apk.python_sources() if p.endswith(".py")}
+    except verify_apk.Fail as exc:
+        raise Fail(str(exc)) from None
+    if BREAK == "phone_import_unlisted":
+        listed.discard("expiry")
+    reached, todo = set(), ["android_entry"]
+    while todo:
+        module = todo.pop()
+        if module not in reached:
+            reached.add(module)
+            todo.extend(imported(module) - NOT_ON_PHONE)
+    need(not reached - listed, f"the phone lacks {sorted(reached - listed)}: "
+         "add them to android/python-sources.txt")
+    need(not listed - reached, f"nothing on the phone imports {sorted(listed - reached)}")
+
+
 def child_commands():
     """INV-107 — the frozen build starts itself by name, in the data folder."""
     extra, want = frozen_xdg()
@@ -420,6 +461,7 @@ CASES = [
     ("autostart_exec", "INV-108", autostart_exec),
     ("host_env", "INV-109", host_env),
     ("android_form", "INV-128", android_form),
+    ("phone_sources", "INV-124", phone_sources),
 ]
 
 # Each break must make exactly the named case fail. Named in the *Test:* clauses.
@@ -434,6 +476,7 @@ BREAKS = {
     "browser_bundle_env": "host_env",
     "bundle_paths_kept": "host_env",
     "android_data_is_code": "android_form",
+    "phone_import_unlisted": "phone_sources",
     "write_no_fsync": "state_writes",
 }
 

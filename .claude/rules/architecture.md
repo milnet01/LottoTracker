@@ -221,9 +221,10 @@ backfill.py   (scraped archive, FIRST_YEAR on, no issue) ┴─ history.py ─�
 - **`android/`** is the Android app's Gradle project (LOTTO-0106 §4.1). Its
   Kotlin holds no decision: it moves inbox rows, strings and clicks to
   `android_entry.py` and back. **Its Python is an explicit file list in
-  `android/app/build.gradle.kts`, never the repository folder**, which holds
+  `android/python-sources.txt`, never the repository folder**, which holds
   the real dump and archive (INV-124). A module `android_entry.py` comes to
-  import must be added there, or the phone fails at that import.
+  import must be added there, or the phone fails at that import;
+  `verify_paths.py::phone_sources` checks it.
 - **`tools/verify_*.py`** import the modules directly via a `sys.path` insert.
 
 ## Load-bearing decisions — do not "simplify" these

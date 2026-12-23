@@ -12,29 +12,10 @@ val versionText: String = repo.resolve("VERSION").readText().trim()
 val versionNumber: Int = versionText.split(".").map { it.toInt() }
     .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
 
-// The Python the phone runs: an EXPLICIT list, never the repository folder
-// (§4.8, INV-124). The working tree holds the real SMS dump and the scraped
-// archive, and a folder-wide source set would ship them inside the APK.
-// Every project module android_entry.py reaches, function-level imports
-// included. find_lotto_sms.py is left out: only watch_sms.connect() imports
-// it, and the phone never calls connect().
-val pythonSources = listOf(
-    "android_entry.py",
-    "backfill.py",
-    "check.py",
-    "clock.py",
-    "expiry.py",
-    "history.py",
-    "page.py",
-    "paths.py",
-    "results.py",
-    "serve.py",
-    "supervise.py",
-    "tickets.py",
-    "watch_sms.py",
-    "icons/*.svg",
-    "fonts/*",
-)
+// The Python the phone runs: only what python-sources.txt lists (INV-124).
+val pythonSources: List<String> = rootDir.resolve("python-sources.txt").readLines()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("#") }
 val pythonStage = layout.buildDirectory.dir("python-src")
 
 val stagePython by tasks.registering(Sync::class) {
