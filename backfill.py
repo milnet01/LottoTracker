@@ -17,6 +17,7 @@ Ball roles come from the CSS class, not position:
 
 import datetime
 import json
+import http.client
 import os
 import re
 import time
@@ -137,7 +138,7 @@ def fetch(slug, year):
         f"{BASE}/{slug}/results/{year}-archive", headers={"User-Agent": UA}
     )
     with urllib.request.urlopen(req, timeout=30) as r:
-        html = r.read().decode("utf-8", "replace")
+        html = results.read_whole(r).decode("utf-8", "replace")
     time.sleep(1)  # be polite to a free source
     return html
 
@@ -296,7 +297,8 @@ PAYOUT_SLUG = {
 
 
 # Every answer payouts() gave in this build, an empty one included, so a page
-# is read or fetched once per build however many winning lines ask for it.
+# is read or fetched once per build however many winning lines ask for it. A
+# failed fetch is kept as its exception: each more try could wait 30 s.
 # Memory only, and cleared by serve._clear_memos() before and after each build.
 _pages = {}
 
@@ -311,7 +313,12 @@ def payouts(game, plus_flag, date):
     """
     key = (game, plus_flag, date)
     if key not in _pages:
-        _pages[key] = _payouts(game, plus_flag, date)
+        try:
+            _pages[key] = _payouts(game, plus_flag, date)
+        except (OSError, http.client.HTTPException) as exc:
+            _pages[key] = exc
+    if isinstance(_pages[key], Exception):
+        raise _pages[key]
     return dict(_pages[key])
 
 
@@ -328,11 +335,14 @@ def _payouts(game, plus_flag, date):
     url = f"{BASE}/{slug}/results/{int(d):02d}-{month}-{y}"
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=30) as r:
-        html = r.read().decode("utf-8", "replace")
+        html = results.read_whole(r).decode("utf-8", "replace")
     time.sleep(1)
     out = _prize_rows(html)
     if out and results.settled(date, clock.today()):
-        paths.write_atomic(path, html)
+        try:
+            paths.write_atomic(path, html)
+        except OSError:
+            pass  # the prizes are in hand; not kept, so the next build asks again
     return out
 
 

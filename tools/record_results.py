@@ -85,39 +85,43 @@ def record(where):
     os.makedirs(parent, mode=0o700, exist_ok=True)
     os.chmod(parent, 0o700)
     tmp = tempfile.mkdtemp(dir=parent, prefix="recording.new.")
-    before = digests()
-    env = dict(os.environ)
-    env.pop(results.REPLAY_ENV, None)
-    env.pop("LOTTO_BREAK", None)
-    env[results.GATE_CACHE_ENV] = tmp
-    failed = []
-    for name in REPLAYED:
-        rc = subprocess.run([sys.executable, os.path.join(HERE, name)], cwd=ROOT,
-                            env=env, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, check=False).returncode
-        print(f"  recorded {name:20} (exit {rc})")
-        if rc:
-            failed.append(name)
-    if digests() != before:
+    try:
+        before = digests()
+        env = dict(os.environ)
+        env.pop(results.REPLAY_ENV, None)
+        env.pop("LOTTO_BREAK", None)
+        env[results.GATE_CACHE_ENV] = tmp
+        failed = []
+        for name in REPLAYED:
+            rc = subprocess.run([sys.executable, os.path.join(HERE, name)], cwd=ROOT,
+                                env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, check=False).returncode
+            print(f"  recorded {name:20} (exit {rc})")
+            if rc:
+                failed.append(name)
+        if digests() != before:
+            print("the dump or the archive changed while recording; nothing "
+                  "replaced - run again")
+            return 1
+        with open(os.path.join(tmp, results.MANIFEST), "w", encoding="utf-8") as fh:
+            json.dump({"recorded": clock.now().isoformat(timespec="seconds"),
+                       "inputs": before}, fh, indent=1)
+        old = where + ".old"
+        shutil.rmtree(old, ignore_errors=True)
+        if os.path.exists(where):
+            os.rename(where, old)
+        os.rename(tmp, where)
+        shutil.rmtree(old, ignore_errors=True)
+        answers = len(os.listdir(where)) - 1
+        print(f"recorded {answers} answers in {where}")
+        if failed:
+            print(f"{len(failed)} verifier(s) failed while recording: "
+                  f"{', '.join(failed)}; the replayed run reports why")
+        return 0
+    finally:
+        # Already renamed into place unless the recording was cut short. What
+        # was asked for says which draws were played, so nothing is left behind.
         shutil.rmtree(tmp, ignore_errors=True)
-        print("the dump or the archive changed while recording; nothing "
-              "replaced - run again")
-        return 1
-    with open(os.path.join(tmp, results.MANIFEST), "w", encoding="utf-8") as fh:
-        json.dump({"recorded": clock.now().isoformat(timespec="seconds"),
-                   "inputs": before}, fh, indent=1)
-    old = where + ".old"
-    shutil.rmtree(old, ignore_errors=True)
-    if os.path.exists(where):
-        os.rename(where, old)
-    os.rename(tmp, where)
-    shutil.rmtree(old, ignore_errors=True)
-    answers = len(os.listdir(where)) - 1
-    print(f"recorded {answers} answers in {where}")
-    if failed:
-        print(f"{len(failed)} verifier(s) failed while recording: "
-              f"{', '.join(failed)}; the replayed run reports why")
-    return 0
 
 
 def main(argv):

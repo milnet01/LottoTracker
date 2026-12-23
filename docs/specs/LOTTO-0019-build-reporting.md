@@ -498,9 +498,14 @@ here, not per-spec.
   transport fails, sleeping `BACKOFF * 2**n` between them, and re-raises the
   original exception unchanged when the last attempt fails. An `HTTPError` is
   retried the same way only when its status is in `RETRY_STATUS` (429, 502,
-  503, 504); any other status raises on its first attempt.
+  503, 504); any other status raises on its first attempt. So does an answer
+  longer than `results.MAX_ANSWER` bytes, since asking again would fetch it all
+  again. `results.read_whole()` holds that limit for `backfill.py`'s pages too,
+  and raises on a body shorter than the site promised.
   *Test:* `tools/verify_page.py::post_retries_transport_failure`; breaks
-  `no_retry`, `retry_http_error` and `no_retry_busy`.
+  `no_retry`, `retry_http_error` and `no_retry_busy`; and
+  `oversized_answer_refused`, breaks `answer_unbounded` and
+  `short_answer_accepted`.
   *Breaks when:* a `URLError` raised by the first `urlopen` aborts the caller;
   a 404 costs three attempts, which turns one wrong path into three seconds of
   nothing and three counted requests; or one 503 or 429 aborts the build.
@@ -750,7 +755,7 @@ the poll `Supervisor.refresh()` already makes.
 
 | Rule | What catches a breach |
 |------|----------------------|
-| INV-27 | `tools/verify_page.py::post_retries_transport_failure` |
+| INV-27 | `tools/verify_page.py::post_retries_transport_failure` and `::oversized_answer_refused` |
 | INV-28 | `tools/verify_page.py::build_progress_is_visible` |
 | INV-29 | `tools/verify_page.py::no_comparison_is_not_no_wins` |
 | INV-30 | `tools/verify_page.py::notification_carries_no_ticket_data` |

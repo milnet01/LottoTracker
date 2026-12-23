@@ -660,7 +660,7 @@ def daily_priced_from_its_page():
         def __exit__(self, *_a):
             return False
 
-        def read(self):
+        def read(self, _most=None):
             return self.body
 
     row = b"<table><tr><td>1</td><td>3</td><td>R19.40</td></tr></table>"
@@ -744,6 +744,58 @@ def young_page_not_kept():
     return "young pages asked for again, settled ones kept"
 
 
+def page_trouble_costs_one_try():
+    """INV-90 - a prize already read survives a full disk, and a page that
+    cannot be fetched is asked for once per build, not once per winning line."""
+    import backfill
+    import paths
+    import tempfile
+    import urllib.request
+
+    asked = [0]
+
+    def site(*_a, **_k):
+        asked[0] += 1
+        return io.BytesIO(b"<tr><td>1</td><td>3</td><td>R19.40</td></tr>")
+
+    def down(*_a, **_k):
+        asked[0] += 1
+        raise OSError("the site is down")
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+
+    real = (backfill.CACHE, urllib.request.urlopen, backfill.time.sleep, paths.write_atomic)
+    ask = ("daily", 0, "2026-07-01")
+    with tempfile.TemporaryDirectory() as tmp:
+        backfill.CACHE, backfill.time.sleep = tmp, lambda _s: None
+        try:
+            backfill._pages.clear()
+            urllib.request.urlopen, paths.write_atomic = site, full
+            try:
+                got = backfill.payouts(*ask)
+            except OSError as e:
+                raise AssertionError(f"a full disk lost a prize already read: {e}") from e
+            assert got == {"3": 19.4}, f"with a full disk the page reads {got}"
+            backfill._pages.clear()
+            asked[0], urllib.request.urlopen = 0, down
+            for _line in range(3):
+                try:
+                    backfill.payouts(*ask)
+                except OSError:
+                    continue
+                raise AssertionError("a page that cannot be fetched gave an answer")
+            assert asked[0] == 1, f"a dead site was asked {asked[0]} times in one build"
+            backfill._pages.clear()  # the next build
+            urllib.request.urlopen = site
+            assert backfill.payouts(*ask) == {"3": 19.4}, "the next build did not ask again"
+        finally:
+            (backfill.CACHE, urllib.request.urlopen, backfill.time.sleep,
+             paths.write_atomic) = real
+            backfill._pages.clear()
+    return "a full disk keeps the prize; a dead site is asked once"
+
+
 def empty_source_is_not_a_loss():
     """LOTTO-0117: a source that answers empty never scores a line as a loss.
 
@@ -808,6 +860,7 @@ CASES = [
     ("disagreement_keeps_both", "INV-43", disagreement_keeps_both),
     ("daily_priced_from_its_page", "INV-90", daily_priced_from_its_page),
     ("young_page_not_kept", "INV-90", young_page_not_kept),
+    ("page_trouble_costs_one_try", "INV-90", page_trouble_costs_one_try),
     ("unscored_is_not_unexplained", "INV-44", unscored_is_not_unexplained),
     ("categories_partition", "INV-45", categories_partition),
     ("unpaid_carries_draw_date", "INV-46", unpaid_carries_draw_date),
@@ -828,6 +881,8 @@ BREAKS = {
     "daily_from_feed": "daily_priced_from_its_page",
     "young_page_kept": "young_page_not_kept",
     "early_page_trusted": "young_page_not_kept",
+    "full_disk_loses_the_prize": "page_trouble_costs_one_try",
+    "failed_page_asked_again": "page_trouble_costs_one_try",
     "accept_debits": "purchase_is_not_a_payout",
     "payout_misread": "payout_amount_is_read",
     "payout_per_message": "multiple_payouts_sum",
@@ -955,6 +1010,28 @@ def _apply_break(name):
                  "plain_row_any_game": ("priced", priced),
                  "uncovered_reads_zero": ("covered", covered)}[name]
         setattr(check, *patch)
+        return
+    if name in ("full_disk_loses_the_prize", "failed_page_asked_again"):
+        import backfill
+        import paths
+        real_page, real_answer = backfill._payouts, backfill.payouts
+        real_write = paths.write_atomic
+
+        def fragile(*a):
+            out = real_page(*a)
+            if ACTIVE_CASE == BREAKS[name] and paths.write_atomic is not real_write:
+                raise OSError(28, "No space left on device")
+            return out
+
+        def forgetful(*a):
+            if ACTIVE_CASE == BREAKS[name] and isinstance(backfill._pages.get(a), Exception):
+                del backfill._pages[a]
+            return real_answer(*a)
+
+        if name == "full_disk_loses_the_prize":
+            backfill._payouts = fragile
+        else:
+            backfill.payouts = forgetful
         return
     if name in ("young_page_kept", "early_page_trusted"):
         import clock

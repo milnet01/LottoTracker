@@ -998,12 +998,14 @@ in the project, not the next free number in this file.
   is not what the draw paid. A page with no prizes, or one
   fetched under `results.SETTLED_DAYS` after its draw, is never cached on disk;
   it is held in memory for the rest of that build only, so the next build asks
-  again (LOTTO-0133). A page already on disk that was saved that soon is asked
+  again (LOTTO-0133). A fetch that failed is held the same way, so a dead site
+  is asked once per page and build. A page already on disk that was saved that soon is asked
   for again too. Lotto and PowerBall stay on the feed. Added 2026-11-02
   (LOTTO-0084).
   *Test:* `tools/verify_payouts.py::daily_priced_from_its_page`, with break
   `daily_from_feed`; `young_page_not_kept`, with breaks `young_page_kept` and
-  `early_page_trusted`; `empty_source_is_not_a_loss`, with break
+  `early_page_trusted`; `page_trouble_costs_one_try`, with breaks
+  `full_disk_loses_the_prize` and `failed_page_asked_again`; `empty_source_is_not_a_loss`, with break
   `daily_missing_row_estimate`; and `tools/verify_page.py::estimate_is_said`, with break
   `estimate_unmarked`.
   *Breaks when:* an unpublished page is cached empty, a page whose prizes were
@@ -1402,7 +1404,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-26 §4.4 label grammar reachable | `check.py::paying_combinations()`, which raises on a division no label `api_label()` builds can equal, and `tools/verify_pools.py`, which sweeps the same rule ahead of a run plus three probes driving the raise itself. The sweep reads only the pools the dump reaches; the raise covers whatever pool a run scores, so a pool nobody holds a ticket in is checked from the moment one is. That division of labour is the design |
 | INV-22 unpriceable win raises | `tools/verify_pools.py` — four blind-lookup probes (empty and unrecognised division tables, both branches), plus the converse that a source-stated R0.00 still prices as 0.0; `tools/verify_payouts.py::empty_source_is_not_a_loss` for an empty or incomplete page and the Lotto-only plain-row fallback |
 | INV-141 a prize table is the asked draw's own | `tools/verify_sources.py::prize_tables_are_the_draws_own`, live |
-| INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page`, `::young_page_not_kept` and `tools/verify_page.py::estimate_is_said` |
+| INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page`, `::young_page_not_kept`, `::page_trouble_costs_one_try` and `tools/verify_page.py::estimate_is_said` |
 | archive payout scrape | `tools/verify_pools.py` (INV-22) — an unscrapable payout page now raises instead of pricing an archive win at R0.00. What remains unchecked is narrower: a page that parses into a **wrong** table, which is well-formed and not detectably wrong from inside |
 | `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line and counts it as unread, instead of raising `KeyError` (LOTTO-0007 (b)) |
 | §6 an archive page with an unreadable row refuses its year | `tools/verify_sources.py::unread_row_refuses_year`, break `LOTTO_BREAK=unread_row_dropped`. A linked row whose balls match no pattern at all is taken for a draw not held, and is said by **nothing** |

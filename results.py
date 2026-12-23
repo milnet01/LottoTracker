@@ -46,6 +46,30 @@ RETRY_STATUS = frozenset({429, 502, 503, 504})
 TRANSPORT = (urllib.error.URLError, ssl.SSLError, http.client.HTTPException,
              ConnectionError, socket.timeout, TimeoutError)
 
+# The most one answer may hold, in bytes. A year's listing and a page of 400
+# draws are far smaller, so only a broken or hostile site reaches it.
+MAX_ANSWER = 10 * 1024 * 1024
+
+
+class AnswerTooLong(http.client.HTTPException):
+    """The site sent more than MAX_ANSWER bytes, so its answer is not used."""
+
+
+def read_whole(reply):
+    """The body of an open HTTP reply, all of it or an exception.
+
+    read(n) does not say when the connection ended before the promised length,
+    as read() does, so that is checked here: a page cut short would otherwise
+    read as one with fewer draws or prizes.
+    """
+    body = reply.read(MAX_ANSWER + 1)
+    if len(body) > MAX_ANSWER:
+        raise AnswerTooLong(f"the site's answer is longer than {MAX_ANSWER} bytes")
+    if missing := getattr(reply, "length", None):
+        raise http.client.IncompleteRead(body, missing)
+    return body
+
+
 # Every HTTP attempt this module makes, for GET /status to read out
 # (LOTTO-0019 §4.2, INV-28). Reset by serve.py::refresh() - SYNCHRONOUSLY,
 # before the worker thread is started, not inside work(); §4.2 says why. Never
@@ -197,7 +221,7 @@ def _post_live(path, body):
         requests_made += 1
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
-                payload = json.load(r)
+                payload = json.loads(read_whole(r))
             break
         except urllib.error.HTTPError as exc:
             # The server answered. A retry gets the same answer, and a 404
@@ -208,11 +232,13 @@ def _post_live(path, body):
             if exc.code not in RETRY_STATUS or attempt == ATTEMPTS - 1:
                 raise          # the ORIGINAL error, unwrapped
             time.sleep(BACKOFF * 2**attempt)
+        except AnswerTooLong:
+            raise              # asking again would only fetch it all again
         except (*TRANSPORT, json.JSONDecodeError):
             # More than URLError since 2026-09-01, because the retry did not cover
             # the failure the docstring above names. urllib wraps a HANDSHAKE
             # error into URLError; nothing wraps one raised while the BODY is
-            # read - and json.load(r) sits inside this try. So SSLEOFError,
+            # read - and read_whole(r) sits inside this try. So SSLEOFError,
             # IncompleteRead, a bare ConnectionResetError and a truncated
             # JSON body all escaped on attempt 1 and aborted the run, while
             # UNEXPECTED_EOF_WHILE_READING - the very error this loop was

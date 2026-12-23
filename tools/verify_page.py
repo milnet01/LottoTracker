@@ -2961,6 +2961,105 @@ def post_retries_transport_failure():
         results.RETRY_STATUS = real_retry_status
 
 
+def cut_recording_leaves_nothing():
+    """LOTTO-0132 - a recording cut short leaves no half-made folder, which would
+    say which draws were asked for, and the recording in place is untouched."""
+    import record_results
+
+    parent = os.path.join(temp_home(), "recordings")
+    where = os.path.join(parent, "recording")
+    real = record_results.subprocess, record_results.digests, record_results.shutil
+
+    class Interrupted:
+        DEVNULL = subprocess.DEVNULL
+
+        @staticmethod
+        def run(*_a, **_k):
+            raise KeyboardInterrupt
+
+    class KeepsAll:
+        rmtree = staticmethod(lambda *a, **k: None)
+
+    record_results.digests = dict
+    try:
+        os.makedirs(where)
+        record_results.subprocess = Interrupted  # type: ignore[assignment]
+        if broken("cut_recording_left"):
+            record_results.shutil = KeepsAll  # type: ignore[assignment]
+        try:
+            record_results.record(where)
+            raise Fail("the interrupted recording did not stop")
+        except KeyboardInterrupt:
+            pass
+        need(os.listdir(parent) == ["recording"],
+             f"an interrupted recording left {sorted(os.listdir(parent))}")
+    finally:
+        record_results.subprocess, record_results.digests, record_results.shutil = real
+
+
+def oversized_answer_refused():
+    """INV-27 - an answer past results.MAX_ANSWER is refused at the first
+    try and one cut short is asked for again, so neither is read as whole."""
+    import io
+
+    import results
+
+    class Sock:
+        def __init__(self, raw):
+            self.raw = raw
+
+        def makefile(self, *_a, **_k):
+            return io.BytesIO(self.raw)
+
+    asked = []
+
+    def site(length, body):
+        def reply(*_a, **_k):
+            asked.append(1)
+            r = http.client.HTTPResponse(
+                Sock(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % length + body))  # type: ignore[arg-type]
+            r.begin()
+            return r
+        return reply
+
+    real = (urllib.request.urlopen, results.MAX_ANSWER, results.BACKOFF, results.read_whole)
+    results.BACKOFF = 0.001
+    room = len(_OK_PAYLOAD)
+    try:
+        results.MAX_ANSWER = room
+        if broken("answer_unbounded"):
+            results.MAX_ANSWER = 10 * room
+        if broken("short_answer_accepted"):
+            whole = results.read_whole
+
+            def lenient(reply):
+                try:
+                    return whole(reply)
+                except http.client.IncompleteRead as exc:
+                    return exc.partial
+
+            results.read_whole = lenient
+        urllib.request.urlopen = site(room, _OK_PAYLOAD)
+        need(results._post_live("/x", {}) == {"list": []}, "a whole answer was not read")
+        # Valid JSON after the cut too, or the parser would catch it instead.
+        for what, length, body, tries in (
+                ("too long", room + 1, _OK_PAYLOAD + b" ", 1),
+                ("cut short", room + 1, _OK_PAYLOAD, results.ATTEMPTS)):
+            asked.clear()
+            urllib.request.urlopen = site(length, body)
+            try:
+                results._post_live("/x", {})
+            except http.client.HTTPException:
+                need(len(asked) == tries, f"{what}: asked {len(asked)} times, want {tries}")
+            else:
+                raise Fail(f"an answer {what} was used")
+            if what == "too long":
+                results.MAX_ANSWER = 10 * room
+    finally:
+        (urllib.request.urlopen, results.MAX_ANSWER, results.BACKOFF,
+         results.read_whole) = real
+
+
 def replay_answers_from_recording():
     """INV-136 (LOTTO-0132) - a replayed run answers from its recording alone.
 
@@ -5787,6 +5886,8 @@ CASES = [
     ("no_tray_ends_on_signal", "0118", no_tray_ends_on_signal),
     ("post_retries_transport_failure", "INV-27", post_retries_transport_failure),
     ("replay_answers_from_recording", "INV-136", replay_answers_from_recording),
+    ("cut_recording_leaves_nothing", "0132", cut_recording_leaves_nothing),
+    ("oversized_answer_refused", "INV-27", oversized_answer_refused),
     ("build_progress_is_visible", "INV-28", build_progress_is_visible),
     ("no_comparison_is_not_no_wins", "INV-29", no_comparison_is_not_no_wins),
     ("notification_carries_no_ticket_data", "INV-30", notification_carries_no_ticket_data),
@@ -5949,6 +6050,9 @@ BREAKS = {
     "replay_goes_live": "replay_answers_from_recording",
     "replay_gap_reads_empty": "replay_answers_from_recording",
     "replay_ignores_change": "replay_answers_from_recording",
+    "cut_recording_left": "cut_recording_leaves_nothing",
+    "answer_unbounded": "oversized_answer_refused",
+    "short_answer_accepted": "oversized_answer_refused",
     "no_counter_reset": "build_progress_is_visible",
     "reset_on_worker_thread": "build_progress_is_visible",
     "count_per_call": "build_progress_is_visible",
