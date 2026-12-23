@@ -1034,7 +1034,9 @@ in the project, not the next free number in this file.
   page lists no draws is now a hole like a 404: `build()` refuses to write,
   names the year, and caches nothing for it. The one exemption is the
   current year before any of its game's draw days has passed, from
-  `expiry.DRAW_DAYS` (LOTTO-0112).
+  `expiry.DRAW_DAYS` (LOTTO-0112): then a page listing no draws, and a 404 for
+  a page not made yet, both mean nothing was drawn. Any other error is refused
+  on that day too.
 - **A past year's page was cached while that year was running.** It stops at
   the day it was saved. `backfill.py::cached()` trusts a past year's page only
   if it was saved after that year ended, and asks for it again otherwise
@@ -1318,7 +1320,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-90 Daily Lotto priced from its page, a feed figure marked | `tools/verify_payouts.py::daily_priced_from_its_page` and `tools/verify_page.py::estimate_is_said` |
 | archive payout scrape | `tools/verify_pools.py` (INV-22) — an unscrapable payout page now raises instead of pricing an archive win at R0.00. What remains unchecked is narrower: a page that parses into a **wrong** table, which is well-formed and not detectably wrong from inside |
 | `backfill.py` date parsing | `tools/verify_sources.py::parse_page_reads_months` — `backfill.py::month_number()` reads a full or abbreviated month; one it cannot read drops that row with a `SKIPPED` line instead of raising `KeyError` and losing the page (LOTTO-0007 (b), fixed 2026-09-28) |
-| §6 archive holes (LOTTO-0112) | `tools/verify_sources.py::archive_refuses_holes` — a past year with no draws is refused, 1 January before a draw is not, and a past year's page saved while it ran is fetched again |
+| §6 archive holes (LOTTO-0112) | `tools/verify_sources.py::archive_refuses_holes` — a past year with no draws is refused, 1 January before a draw is not, page or 404, and a past year's page saved while it ran is fetched again |
 | §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
 | INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first` and `::huge_multiplay_is_not_expanded`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
 | INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused` and `tools/verify_page.py::refused_purchase_on_overview`. `check.py`'s terminal report does not say it |

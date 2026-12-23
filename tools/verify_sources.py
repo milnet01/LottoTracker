@@ -153,8 +153,8 @@ def stub_archive(pages, today):
 
 
 def archive_refuses_holes():
-    """LOTTO-0112: a year whose page lists no draws is a hole, refused unless
-    nothing has been drawn that year yet; a past year's page saved while that
+    """LOTTO-0112: a year whose page lists no draws, or is missing (404), is a
+    hole, refused unless nothing has been drawn that year yet; a past year's page saved while that
     year was still running is fetched again. Pure: nothing touches the site."""
     ok = True
 
@@ -181,6 +181,43 @@ def archive_refuses_holes():
     if err:
         print(f"  HOLES: 1 January, before any draw, was refused: {err}")
         ok = False
+    # The same day, when the site has no page for the new year yet. A 404 once
+    # a draw has passed, and any other error, is still refused.
+    import urllib.error
+
+    def refused(code, today):
+        def fetch(slug, year):
+            raise urllib.error.HTTPError("", code, "", {}, None)  # type: ignore[arg-type]
+        with stub_archive({}, today):
+            backfill.fetch = fetch
+            try:
+                backfill.build(range(2027, 2028))
+            except RuntimeError as e:
+                return str(e)
+        return None
+
+    real_rule = backfill.nothing_drawn_yet
+    if os.environ.get("LOTTO_BREAK") == "early_404_refused":
+        backfill.nothing_drawn_yet = lambda slug, year: False
+    if os.environ.get("LOTTO_BREAK") == "every_404_empty":
+        backfill.nothing_drawn_yet = lambda slug, year: True
+    try:
+        for code, today, want in ((404, "2027-01-01", False),
+                                  (404, "2027-01-20", True),
+                                  (503, "2027-01-01", True)):
+            err = refused(code, today)
+            if bool(err) != want:
+                print(f"  HOLES: HTTP {code} on {today} was "
+                      f"{'refused: ' + err if err else 'accepted'}")
+                ok = False
+        # A Daily Lotto draw has passed by 2 January, a Lotto one has not.
+        err = refused(404, "2027-01-02") or ""
+        if "daily-lotto 2027" not in err or "lotto 2027" in err.replace(
+                "daily-lotto 2027", ""):
+            print(f"  HOLES: on 2 January the 404s refused were {err!r}")
+            ok = False
+    finally:
+        backfill.nothing_drawn_yet = real_rule
     # The current year once draws have happened.
     err, _ = outcome({}, range(2027, 2028), "2027-01-20")
     if not err:

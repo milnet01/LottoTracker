@@ -239,6 +239,10 @@ def build(years=None):
             try:
                 got, why = year_rows(slug, y)
             except urllib.error.HTTPError as e:
+                if e.code == 404 and nothing_drawn_yet(slug, y):
+                    # Early January: the site has no page for the year until
+                    # its first draw, and there is no draw for it to miss.
+                    continue
                 # Collected rather than raised on the spot, so one 404 does not
                 # hide the state of the other pools. NOT skipped either: a
                 # missing middle year is a hole in the draw list, and covered()
