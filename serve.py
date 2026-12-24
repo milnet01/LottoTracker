@@ -387,7 +387,7 @@ def entry_reason(ticket: Ticket, rows: list[Record], hole: bool = False) -> str 
     history.crosses_hole() of the same, passed in so a case can call this with
     no dump and no archive. The same split
     check.uncheckable_report() makes, in the same order: the boards FIRST,
-    oversized or missing, because such a ticket is unscorable in every pool
+    oversized, missing or short, because such a ticket is unscorable in every pool
     whatever its draws - checking the pool first would blame a pool for what
     the board caused. The labels are line letters, never numbers, so the reason carries
     no ticket data.
@@ -401,6 +401,10 @@ def entry_reason(ticket: Ticket, rows: list[Record], hole: bool = False) -> str 
         return f"{board} {labels}: more numbers than one line of this game holds"
     if not ticket.boards:
         return "no board line in the ticket's message could be read"
+    if getattr(ticket, "short_boards", None):
+        labels = ", ".join(ticket.short_boards)
+        board = "board" if len(ticket.short_boards) == 1 else "boards"
+        return f"{board} {labels}: fewer numbers than one line of this game holds"
     if not rows:
         return "no results source carries this pool"
     if ticket.start.strftime("%Y-%m-%d") < rows[0]["date"]:
@@ -736,6 +740,7 @@ def build_model() -> Record:
             "uncheckable": counts["uncheckable"],
             "odd_board": counts["odd_board"],
             "no_board": counts["no_board"],
+            "short_board": counts["short_board"],
             "too_old": counts["too_old"],
             "no_pool": counts["no_pool"],
             "unread_draw": counts["unread_draw"],

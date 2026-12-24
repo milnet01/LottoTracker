@@ -99,6 +99,8 @@ python3 tools/verify_boards.py    # INV-67, INV-68, INV-7's oversized half: a
                                   # INV-165: a ticket with no readable board
                                   # is not checkable, never a loss. INV-166:
                                   # nor is one over a draw that could not be read.
+                                  # INV-191: nor is one with too few numbers.
+                                  # INV-192: check.py prints no total over no ticket.
                                   # INV-167: an archive draw ahead of the feed waits;
                                   # INV-11: a ticket checkable in one pool only is
                                   # reported so. verify_pools names a pool that lost

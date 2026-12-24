@@ -278,6 +278,10 @@ def scorable(ticket, plus_flag):
     # draw: scoring it would call the ticket a loss (LOTTO-0001 INV-165).
     if not ticket.boards:
         return False
+    # A board too short for one line: matching what is left could miss a prize
+    # or, on PowerBall, invent one (LOTTO-0001 INV-191).
+    if getattr(ticket, "short_boards", None):
+        return False
     rows = all_draws(ticket.game, plus_flag)
     return (bool(rows) and ticket.start.strftime("%Y-%m-%d") >= rows[0]["date"]
             and not crosses_hole(ticket, plus_flag))

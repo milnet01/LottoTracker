@@ -859,6 +859,9 @@ def empty_source_is_not_a_loss():
         check.payouts = lambda *a: {}
         raises("an empty Lotto page asked about two mains",
                lambda: check.plain_two_pays("lotto", 0, plain_era, 2, False))
+        check.payouts = lambda *a: {"6": 5e6, "3 + Bonus": 80.0, "3": 20.0}
+        raises("a Lotto page whose Division 8 row was not read",
+               lambda: check.plain_two_pays("lotto", 0, plain_era, 2, False))
         check.payouts = lambda *a: {"4": 10.0, "2": 1.0}
         check.divisions = lambda *a, **k: [
             {"matches": check.api_label("daily", 3, None), "winAmount": 2000}]
@@ -882,7 +885,7 @@ def empty_source_is_not_a_loss():
         f"0 would say it was checked and won nothing")
     assert r["category"] == "unscored", (
         f"a reference checked against no draw landed in {r['category']!r}")
-    return "three empty answers raise; an unchecked reference reads None"
+    return "four answers that lack the row raise; an unchecked reference reads None"
 
 
 CASES = [
@@ -949,6 +952,7 @@ BREAKS = {
     "estimate_any_size": "disagreements_are_named",
     "gap_reversed": "disagreements_are_named",
     "unpaid_in_the_totals": "report_compares_paid_with_scored",
+    "lost_row_two_is_loss": "empty_source_is_not_a_loss",
     "empty_page_two_is_loss": "empty_source_is_not_a_loss",
     "daily_missing_row_estimate": "empty_source_is_not_a_loss",
     "plain_row_any_game": "empty_source_is_not_a_loss",
@@ -1006,7 +1010,8 @@ def _apply_break(name):
 
         check.claim_deadline = broken_cd
         return
-    if name in ("empty_page_two_is_loss", "daily_missing_row_estimate",
+    if name in ("empty_page_two_is_loss", "lost_row_two_is_loss",
+                "daily_missing_row_estimate",
                 "plain_row_any_game", "uncovered_reads_zero"):
         # Each restores the code before LOTTO-0117, inside its case only.
         real_two, real_page = check.plain_two_pays, check.daily_page_price
@@ -1019,7 +1024,8 @@ def _apply_break(name):
             try:
                 return real_two(*a)
             except RuntimeError:
-                if mine():
+                # lost_row_two_is_loss still refuses a page with no prizes.
+                if mine() and (name == "empty_page_two_is_loss" or check.payouts(*a[:3])):
                     return False
                 raise
 
@@ -1046,6 +1052,7 @@ def _apply_break(name):
             return real_covered(t, pf)
 
         patch = {"empty_page_two_is_loss": ("plain_two_pays", two),
+                 "lost_row_two_is_loss": ("plain_two_pays", two),
                  "daily_missing_row_estimate": ("daily_page_price", page),
                  "plain_row_any_game": ("priced", priced),
                  "uncovered_reads_zero": ("covered", covered)}[name]

@@ -448,6 +448,11 @@ is the cause.
 `no_board`. Its message parsed as a purchase and named its game, but none of
 its lines read as a board, so no numbers are known to compare with any draw.
 
+**So is a ticket with a board too short for one line** (INV-191), counted as
+`short_board` when neither reason above applies. A message cut or reworded on
+its way can leave a board with some of its numbers, and matching those could
+miss a prize or make one up.
+
 **So is an entry that covers a draw no source could be read for** (INV-166),
 counted as `unread_draw` after the other reasons. Its other draws are not
 scored either: the unit is the entry, and a part answer would read as the
@@ -602,7 +607,7 @@ This document owns INV-1 to INV-6; INV-22, which LOTTO-0007(a) added on
 LOTTO-0026 on 2026-08-03; INV-31, added by LOTTO-0023; INV-67 and INV-69,
 added 2026-10-15 by LOTTO-0007 (d) and LOTTO-0011, whose page halves are
 LOTTO-0002's INV-68 and INV-70; INV-77, added the same day for LOTTO-0062; INV-155;
-INV-161; and INV-165 to INV-167. A new invariant here takes the next free number
+INV-161; INV-165 to INV-167; and INV-191 and INV-192. A new invariant here takes the next free number
 in the project, not the next free number in this file.
 
 - **INV-1** — For PowerBall tickets the final number on a board line is the
@@ -990,7 +995,7 @@ in the project, not the next free number in this file.
   `False` or `None`, so one forged "winnings paid" text removes a real unpaid
   win's claim deadline. A caller that skips `trusted_payouts()` breaks it too,
   and §11 records that nothing checks the callers.
-- **INV-79** — On a Lotto draw on or after `check.py::PLAIN_TWO_FROM` and before the handover whose payout page has a plain `2` row and no `2 + Bonus` row, two main numbers win that row with or without the bonus, and the win takes Division 8's name. Any other draw keeps the current division set's rule. A page with no prizes raises (INV-22) rather than answering "did not pay". Measured 2026-10-30 against the bank's messages: of the Lotto draws from that date to the handover where a win is computed, all but one match one message to the cent. Added 2026-10-30 (LOTTO-0033, LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-79  plain_two_row_pays  PASS  7 match, page and era combinations`. Breaks `plain_two_never_pays`, `plain_two_ignores_page` and `plain_two_ignores_date` each redden that case alone; `empty_source_is_not_a_loss`, break `empty_page_two_is_loss`, holds the raise. *Breaks when:* the row is read as a respelling, so winning lines score as losses; or the rule reaches a Bonus-row page, an earlier draw or an API-era draw, so a loss reads as a win..
+- **INV-79** — On a Lotto draw on or after `check.py::PLAIN_TWO_FROM` and before the handover whose payout page has a plain `2` row and no `2 + Bonus` row, two main numbers win that row with or without the bonus, and the win takes Division 8's name. Any other draw keeps the current division set's rule. On a draw between those dates a page with neither row raises (INV-22) rather than answering "did not pay": every page carries Division 8 under one of its names (INV-31), so its row was not read. A page with no prizes is one such. Measured 2026-10-30 against the bank's messages: of the Lotto draws from that date to the handover where a win is computed, all but one match one message to the cent. Added 2026-10-30 (LOTTO-0033, LOTTO-0037).. *Test:* `python3 tools/verify_payouts.py` → `INV-79  plain_two_row_pays  PASS  7 match, page and era combinations`. Breaks `plain_two_never_pays`, `plain_two_ignores_page` and `plain_two_ignores_date` each redden that case alone; `empty_source_is_not_a_loss`, breaks `empty_page_two_is_loss` and `lost_row_two_is_loss`, holds the raise. *Breaks when:* the row is read as a respelling, so winning lines score as losses; or the rule reaches a Bonus-row page, an earlier draw or an API-era draw, so a loss reads as a win..
 
 - **INV-90** — A Daily Lotto draw with a draw number is priced from its results
   page (`backfill.py::payouts`), not the feed. Where the page cannot say yet,
@@ -1015,19 +1020,21 @@ in the project, not the next free number in this file.
   not yet final is priced from for good, or a feed figure reads as what the
   draw paid.
 
-- **INV-155** — A purchase message that cannot be read stops nothing and is said.
-  `tickets.py::parse()` returns `None`, and never raises, for a message whose
-  first line is a purchase of a game in `GAME_MAP` and whose date does not
-  exist, whose draws number more than `MAX_DRAWS`, whose start is more than
+- **INV-155** — A purchase message that cannot be read stops nothing and is
+  said. `tickets.py::parse()` returns `None`, and never raises, for a message
+  whose first line is a purchase of a game in `GAME_MAP` and whose date does
+  not exist, whose draws number more than `MAX_DRAWS`, whose start is more than
   `MAX_START_AHEAD` after the SMS arrived, whose amount is longer than
   `MAX_AMOUNT_CHARS`, or whose board holds a number longer than
   `MAX_BALL_DIGITS`. `parse_payout()` applies the same amount limit and also
-  returns `None`. `tickets.py::unread_purchases()` counts the refused purchases;
-  the page adds them to the tickets it could not place on the calendar
-  (LOTTO-0002 INV-93), and the tray says one notice (LOTTO-0034 INV-66). A ticket
-  whose draws run past the last date Python has is said the same two ways.
+  returns `None`. `tickets.py::unread_purchases()` counts the refused
+  purchases; the page adds them to the tickets it could not place on the
+  calendar (LOTTO-0002 INV-93), the tray says one notice (LOTTO-0034 INV-66),
+  and `check.py` prints how many before anything else. A ticket whose draws run
+  past the last date Python has is said by the page and the tray.
   *Test:* `tools/verify_boards.py`, case `overlong_numbers_are_refused`, breaks
-  `unbounded_amount`, `unbounded_ball` and `refused_not_counted`;
+  `unbounded_amount`, `unbounded_ball` and `refused_not_counted`, and case
+  `terminal_says_nothing_was_read`, break `terminal_unread_unsaid`;
   `tools/verify_expiry.py`, case `implausible_start_is_refused`, breaks
   `unbounded_start`, `refused_purchase_unsaid` and `far_draws_read_as_new_game`;
   `tools/verify_page.py`, case `refused_purchase_on_overview`, breaks
@@ -1063,6 +1070,28 @@ in the project, not the next free number in this file.
   `boardless_scored`, `boardless_misfiled` and `boardless_unnamed`.
   *Breaks when:* the ticket is scored over its draws with no numbers to match,
   so it shows R0.00 won over draws nothing was compared with.
+
+- **INV-191** — A ticket with a board holding fewer numbers than one line of its
+  game — six on Lotto, six on PowerBall counting the PowerBall, five on Daily
+  Lotto — is not checkable. `tickets.py::parse()` records each such board's
+  label in `Ticket.short_boards`, `history.py::scorable()` is false for every
+  entry of the ticket, `check.py::uncheckable_report()` counts it as
+  `short_board` and under no other reason, and `serve.py::entry_reason()` and
+  the page's banner say so. One short board is enough: the ticket's other
+  boards came in the same damaged message.
+  *Test:* `tools/verify_boards.py`, case `short_board_not_checkable`, breaks
+  `short_board_scored`, `short_board_misfiled` and `short_board_unnamed`.
+  *Breaks when:* the numbers left are scored, so a cut line reads as a loss, or
+  a PowerBall line that lost its last number has a main taken for the
+  PowerBall and shows a win nobody has.
+
+- **INV-192** — Over a dump that holds no ticket, `check.py` says so, says it is
+  not zero wins, exits non-zero and prints no win count and no total. LOTTO-0002
+  §6 owns the same rule for the page.
+  *Test:* `tools/verify_boards.py`, case `terminal_says_nothing_was_read`, which
+  runs `check.py` over invented dumps; break `totals_over_no_ticket`.
+  *Breaks when:* a change to the bank's wording leaves no message readable and
+  the terminal answers "0 winning lines" and R0.00.
 
 - **INV-166** — An entry one of whose N draws is a past draw no source could be
   read for is not checkable, and is never scored over the draw after it.
@@ -1151,7 +1180,12 @@ in the project, not the next free number in this file.
   saw and what was expected — and the year is refused, as above. A wrong record
   is worse than no record.
 - **A purchase message holds a value that cannot be real.** `parse()` refuses
-  it, and the page and the tray say that a ticket could not be read (INV-155).
+  it, and the page, the tray and `check.py` say that a ticket could not be read
+  (INV-155).
+- **No message in the dump is a ticket.** `check.py` says so and stops before
+  any figure (INV-192).
+- **A board line lost some of its numbers.** The ticket is not checkable
+  (INV-191).
 - **An unrecognised SMS format.** `parse()` returns `None` and the message is
   skipped. This failed silently once — 552 of 558 tickets were dropped by a
   pattern that did not allow `draw(s)` — which is why INV-6's test asserts
@@ -1281,6 +1315,8 @@ is observed red under its own breaks rather than against pre-fix code:
 | `implausible_start_is_refused` | `tools/verify_expiry.py` | local | INV-155 |
 | `refused_purchase_on_overview` | `tools/verify_page.py` | CI | INV-155 |
 | `boardless_not_checkable` | `tools/verify_boards.py` | CI | INV-165 |
+| `short_board_not_checkable` | `tools/verify_boards.py` | CI | INV-191 |
+| `terminal_says_nothing_was_read` | `tools/verify_boards.py` | CI | INV-155, INV-192 |
 | `unread_draw_not_skipped` | `tools/verify_boards.py` | CI | INV-166 |
 | `archive_waits_for_the_feed` | `tools/verify_boards.py` | CI | INV-167 |
 | `gap_draw_is_not_the_old_era` | `tools/verify_boards.py` | CI | INV-31 and INV-79, break `era_read_from_source` |
@@ -1425,8 +1461,10 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | §6 archive holes (LOTTO-0112) | `tools/verify_sources.py::archive_refuses_holes` — a past year with no draws is refused, 1 January before a draw is not, page or 404, and a past year's page saved while it ran is fetched again |
 | §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
 | INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first` and `::huge_multiplay_is_not_expanded`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
-| INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused` and `tools/verify_page.py::refused_purchase_on_overview`. `check.py`'s terminal report does not say it |
+| INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused`, `tools/verify_page.py::refused_purchase_on_overview` and `tools/verify_boards.py::terminal_says_nothing_was_read` |
 | INV-165 a ticket with no readable board is not checkable | `tools/verify_boards.py::boardless_not_checkable`, which also runs `tools/verify_coverage.py`'s and `tools/verify_pools.py`'s own copies of the rule |
+| INV-191 a ticket with a short board is not checkable | `tools/verify_boards.py::short_board_not_checkable`, which also runs the two copies of the rule in `tools/verify_coverage.py` and `tools/verify_pools.py` |
+| INV-192 `check.py` prints no total over a dump with no ticket | `tools/verify_boards.py::terminal_says_nothing_was_read` |
 | INV-166 an entry covering an unread draw is not checkable | `tools/verify_boards.py::unread_draw_not_skipped`, on a stand-in feed. A hole already in a stored archive is seen by nothing: the file holds only the draws that were read |
 | INV-167 an archive draw ahead of the feed waits, a draw number is digits, and an archive-only pool ignores the feed | `tools/verify_boards.py::archive_waits_for_the_feed` |
 | INV-31, INV-79: an archive draw in the feed's era is not read as the old era | `tools/verify_boards.py::gap_draw_is_not_the_old_era` |
@@ -1435,8 +1473,8 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-69 payment answer per win | `tools/verify_payouts.py::payment_follows_record` |
 | INV-77 an unknown sender's payout never pays a win | **Partial:** `tools/verify_senders.py::unknown_sender_never_pays` checks `trusted_payouts()` and the records built from it. That `check.py`'s `__main__` and LOTTO-0002's builder pass `trusted_payouts()` rather than every payout is checked by nothing — no verifier runs either |
 | INV-121 feed-era pay gate | `check.py::drifted_divisions()`, swept per live pool by `tools/verify_pools.py` with three probes on stub tables; the page's notice by `tools/verify_page.py::division_gap_shown`. Unchecked: a division that came and went between the oldest and newest feed draws |
-| INV-79 a plain `2` row pays two mains | `tools/verify_payouts.py::plain_two_row_pays`, on synthetic draws and pages. That the real pages still read this way is checked by the bank's own record: `python3 check.py` prints the `low` and `unexplained` counts it would raise |
-| §4.4 terminal `NOT YET PAID` list: deadline only on an unexpired win not `paid`, and no summed total | **nothing** — no verifier runs `check.py` as a script. The page's half is LOTTO-0002 INV-70 |
+| INV-79 a plain `2` row pays two mains | `tools/verify_payouts.py::plain_two_row_pays`, on synthetic draws and pages, and `::empty_source_is_not_a_loss` for a page with neither row. That the real pages still read this way is checked by the bank's own record: `python3 check.py` prints the `low` and `unexplained` counts it would raise |
+| §4.4 terminal `NOT YET PAID` list: deadline only on an unexpired win not `paid`, and no summed total | **nothing** — the one case that runs `check.py` as a script gives it no ticket. The page's half is LOTTO-0002 INV-70 |
 | §4.2 pools derived from price, not from the game name | `tools/verify_pools.py` (LOTTO-0009 INV-7, INV-8) |
 
 ## 12. Cross-doc impact

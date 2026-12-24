@@ -534,6 +534,10 @@ def _uncheckable_banner(u):
         n = u["no_board"]
         bits.append(f"{n:,} {'is' if n == 1 else 'are'} on a ticket whose message "
                     "has no board line this app can read")
+    if u.get("short_board"):
+        n = u["short_board"]
+        bits.append(f"{n:,} {'is' if n == 1 else 'are'} on a ticket whose board "
+                    "holds fewer numbers than one line of its game")
     if u.get("too_old"):
         n = u["too_old"]
         bits.append(f"{n:,} predate{'s' if n == 1 else ''} all draw data "

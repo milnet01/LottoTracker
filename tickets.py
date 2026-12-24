@@ -106,6 +106,10 @@ MAX_BALL_DIGITS = 2
 # numbers is Multiplay and expands into lines (INV-2), up to MAX_MULTIPLAY.
 LINE_SIZE = {"powerball": 6, "daily": 5}
 
+# The fewest numbers a board may hold and still be one line of its game (INV-191).
+# Fewer means the message was cut or reworded, so what was played is not known.
+FULL_LINE = {**LINE_SIZE, "lotto": 6}
+
 # The most numbers a Lotto board may hold and still be expanded (INV-67).
 # Twenty make 38,760 lines, R193,800 a draw, which is above any real ticket.
 # Unbounded, 55 numbers make 29 million lines, about 6.5 GB, on every load.
@@ -161,7 +165,7 @@ class Ticket:
     def __init__(self, game: str, plus_flag: int, pool_id: int, start: datetime,
                  ndraws: int, boards: list[Board], ref: str, cost: float,
                  pools: list[Pool], bought: datetime, resolved: bool,
-                 oversized: Iterable[str] = ()) -> None:
+                 oversized: Iterable[str] = (), short_boards: Iterable[str] = ()) -> None:
         self.game, self.plus_flag, self.pool_id = game, plus_flag, pool_id
         self.start, self.ndraws, self.boards, self.ref = start, ndraws, boards, ref
         # cost is the total the SMS charged for the whole ticket - every board,
@@ -174,6 +178,8 @@ class Ticket:
         # and defaulted, so a Ticket built directly - every verifier fixture -
         # is not oversized.
         self.oversized = list(oversized)
+        # Labels of boards holding too few numbers for one line (INV-191).
+        self.short_boards = list(short_boards)
         # Set by load() from the dump row (LOTTO-0062 s4.2). None means a
         # ticket built outside load() - a fixture - and never "known".
         self.sender: "str | None" = None
@@ -215,8 +221,10 @@ def _ball(text: str) -> int:
     return int(text)
 
 
-def _boards(game: str, body: str) -> tuple[list[Board], list[str]]:
-    """-> (paid lines, labels of oversized boards). Raises ValueError as _ball().
+def _boards(game: str, body: str) -> tuple[list[Board], list[str], list[str]]:
+    """-> (paid lines, labels of oversized boards, labels of short boards).
+
+    Raises ValueError as _ball() does.
 
     Board lines read "A: 08 14 27 33 41 -07". A Multiplay ticket also lists its
     derived 6-number combinations on their own lines; what excludes those is
@@ -231,6 +239,7 @@ def _boards(game: str, body: str) -> tuple[list[Board], list[str]]:
     """
     boards: list[Board] = []
     oversized: list[str] = []
+    short: list[str] = []
     for line in body.split("\n"):
         if bm := re.match(r"^([A-Z]): (-?\d+(?:\s+-?\d+)*)\s*$", line.strip()):
             label, nums = bm.group(1), bm.group(2).split()
@@ -239,6 +248,8 @@ def _boards(game: str, body: str) -> tuple[list[Board], list[str]]:
             too_big = len(nums) > LINE_SIZE.get(game, MAX_MULTIPLAY)
             if too_big:
                 oversized.append(label)
+            if len(nums) < FULL_LINE[game]:
+                short.append(label)
             if game == "powerball":
                 # New format marks the PowerBall with "-"; old format doesn't,
                 # but it is always the final number either way.
@@ -253,7 +264,7 @@ def _boards(game: str, body: str) -> tuple[list[Board], list[str]]:
                     boards.append((f"{label}{i}", list(combo), None))
             else:
                 boards.append((label, [_ball(n) for n in nums], None))
-    return boards, oversized
+    return boards, oversized, short
 
 
 def parse(body: str, bought: datetime | None = None) -> Ticket | None:
@@ -283,7 +294,7 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
     # enough to trigger it. Same shape parse_payout() already uses.
     try:
         cost = _rands(head["cost"])
-        boards, oversized = _boards(game, body)
+        boards, oversized, short = _boards(game, body)
 
         if m := re.search(r"Date (\d{2})/(\d{2})/(\d{4})", body):  # old format
             start = datetime(int(m.group(3)), int(m.group(2)), int(m.group(1)))
@@ -317,7 +328,7 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
     ref = m.group(0) if (m := re.search(r"Ref:(VAS\d+)", body)) else "?"
     return Ticket(
         game, plus_flag, pool_id, start, ndraws, boards,
-        ref.replace("Ref:", ""), cost, pools, bought, resolved, oversized,
+        ref.replace("Ref:", ""), cost, pools, bought, resolved, oversized, short,
     )
 
 

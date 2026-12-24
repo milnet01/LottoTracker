@@ -440,11 +440,14 @@ then drawn over the uncheckable entries whose boards were readable. Its line is 
 two are. It is a property of the ticket, so every entry of such a ticket is
 `odd_board`, and the ticket is always *wholly* uncheckable, never *partly*.
 
-**`no_board` is the same kind of reason** (LOTTO-0001 INV-165): a ticket none of
-whose board lines could be read. It is counted `<d>`, decided beside
+**`no_board` is the same kind of reason** (LOTTO-0001 INV-165): a ticket none
+of whose board lines could be read. It is counted `<d>`, decided beside
 `odd_board`, printed only when non-zero, and never overlaps it, because an
-oversized board is still a board. **`unread_draw`** (LOTTO-0001 INV-166),
-counted `<u>`, is decided last and is a property of the entry. All the reasons together partition `<e>`.
+oversized board is still a board. **`short_board`** (LOTTO-0001 INV-191) is the
+third of that kind: a board with too few numbers for one line, counted when the
+ticket is neither `odd_board` nor `no_board`. **`unread_draw`** (LOTTO-0001
+INV-166), counted `<u>`, is decided last and is a property of the entry. All
+the reasons together partition `<e>`.
 
 ### 4.7 Spend against winnings
 
@@ -614,15 +617,15 @@ INV-6). So `verify_pools.py`:
   purchase timestamp from the dump's epoch (§4.3's era), the printed game name
   from the dump (the name-versus-price cross-check), and `history.scorable()`
   (INV-11's scorability half), size rule included. The recomputation treats
-  every entry of a ticket with an oversized board (LOTTO-0001 INV-67) or none
-  at all (INV-165), and every entry covering an unread draw (INV-166), as
-  unscorable, judged from the board lengths in `Ticket.boards` — a PowerBall
-  board's length counting its separately stored PowerBall — and its own
-  copy of the line sizes, never from `Ticket.oversized` — the route
-  LOTTO-0001 §4.4 sets for `tools/verify_coverage.py`. Without it, an
-  oversized Daily Lotto Plus ticket reads as partly uncheckable here and
-  wholly in the report, and INV-11 fails on a correct report.
-  Each is a predicate or a table under test.
+  every entry of a ticket with an oversized board (LOTTO-0001 INV-67), a short
+  one (INV-191) or none at all (INV-165), and every entry covering an unread
+  draw (INV-166), as unscorable, judged from the board lengths in
+  `Ticket.boards` — a PowerBall board's length counting its separately stored
+  PowerBall — and its own copy of the line sizes, never from `Ticket.oversized`
+  or `Ticket.short_boards` — the route LOTTO-0001 §4.4 sets for
+  `tools/verify_coverage.py`. Without it, an oversized Daily Lotto Plus ticket
+  reads as partly uncheckable here and wholly in the report, and INV-11 fails
+  on a correct report. Each is a predicate or a table under test.
 - **imports** `check.py::uncheckable_report()`, because INV-11 is an assertion
   about *that function's output*. Recomputing it would assert a different claim
   from the one INV-11 states (§4.6). Importing something to inspect what it
@@ -737,6 +740,7 @@ Zero archive fetches in either run, as LOTTO-0001 §10 describes.
 | §4.6 partly-uncheckable never counted as wholly uncheckable | `tools/verify_pools.py` (INV-11) |
 | §4.6 `odd_board` decided before `too_old` and `no_pool` | `tools/verify_boards.py::odd_board_counted_first` (LOTTO-0001 INV-67) |
 | §4.6 `no_board` counted under no other reason | `tools/verify_boards.py::boardless_not_checkable` (LOTTO-0001 INV-165) |
+| §4.6 `short_board` counted under no other reason | `tools/verify_boards.py::short_board_not_checkable` (LOTTO-0001 INV-191) |
 | §4.6 `unread_draw` counted under no other reason | `tools/verify_boards.py::unread_draw_not_skipped` (LOTTO-0001 INV-166) |
 | INV-7's oversized half: an oversized ticket is never counted `unresolved` | **Partial:** `tools/verify_boards.py::oversized_not_unresolved` locks `price_counts()`; `main()` taking its figures from it, and its `continue` for an oversized ticket, are code review only — the dump holds no oversized ticket |
 | §7 `verify_pools.py` applying the size rule in its own recomputation | **nothing** — its INV-11 sweep runs over the dump alone, which holds no oversized board, so a recomputation without the rule passes until the first oversized Daily Lotto Plus ticket arrives |

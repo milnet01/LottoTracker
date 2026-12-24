@@ -211,6 +211,7 @@ happen in `serve.py`'s builder, not in the renderer.
     "too_old": 963, "no_pool": 11,          # the reasons, kept apart
     "odd_board": int,                       # LOTTO-0007 (d); decided first
     "no_board": int,                        # LOTTO-0001 INV-165; also first
+    "short_board": int,                     # LOTTO-0001 INV-191; also first
     "unread_draw": int,                     # LOTTO-0001 INV-166; decided last
     "wholly": 426, "partly": 11,            # TICKET counts, len() of the lists
   },
@@ -334,14 +335,15 @@ entry nothing can score, so a bare `int` makes every unscorable entry read
 asserts against.
 
 **`reason` is set on exactly the entries `scorable()` rejects, and that is a
-coupling rather than a coincidence.** `history.py::scorable()`
-returns false on these grounds and no other — the ticket has an oversized
-board (LOTTO-0001 INV-67) or no readable board (INV-165), the pool has no rows
-at all, the ticket predates the first draw any source carries, or a draw the
-entry covers could not be read (INV-166) — which are precisely the branches §4.5's `serve.entry_reason()` takes. An unscorable entry
-therefore always has a reason to show. If another ground is ever added to `scorable()`,
-`entry_reason()` gains a branch in the same change, or the page renders "not
-checkable" with nothing after it, which is half of INV-15 lost.
+coupling rather than a coincidence.** `history.py::scorable()` returns false on
+these grounds and no other — the ticket has an oversized board (LOTTO-0001
+INV-67), no readable board (INV-165) or a board too short for one line
+(INV-191), the pool has no rows at all, the ticket predates the first draw any
+source carries, or a draw the entry covers could not be read (INV-166) — which
+are precisely the branches §4.5's `serve.entry_reason()` takes. An unscorable
+entry therefore always has a reason to show. If another ground is ever added to
+`scorable()`, `entry_reason()` gains a branch in the same change, or the page
+renders "not checkable" with nothing after it, which is half of INV-15 lost.
 
 **The three payment keys on a win are the REFERENCE's, not the win's.**
 `check.reconcile()` (LOTTO-0029) joins the bank's payouts to tickets per `VAS`
@@ -803,13 +805,15 @@ def entry_reason(ticket, rows, hole=False) -> str | None:     # in serve.py
     #       ("boards A, B: ..." for more than one; labels joined by ", ")
     # 2. no boards (LOTTO-0001 INV-165)
     #    -> "no board line in the ticket's message could be read"
-    # 3. not rows -> "no results source carries this pool"
-    # 4. ticket.start before rows[0]["date"]
+    # 3. ticket.short_boards (LOTTO-0001 INV-191)
+    #    -> "board A: fewer numbers than one line of this game holds"
+    # 4. not rows -> "no results source carries this pool"
+    # 5. ticket.start before rows[0]["date"]
     #    -> "predates all draw data for this pool (earliest 1 Jan 2019)",
     #       the date written as page.py::long_date() writes it
-    # 5. hole (LOTTO-0001 INV-166)
+    # 6. hole (LOTTO-0001 INV-166)
     #    -> "the result of a draw it covers could not be read"
-    # 6. otherwise None
+    # 7. otherwise None
 ```
 
 That is the same split `uncheckable_report()` makes, in the same
@@ -1380,11 +1384,12 @@ them unqualified.
 
 - **INV-68** — An entry of a ticket with an oversized board (LOTTO-0001 INV-67)
   carries a `reason` naming the oversized board, and the uncheckable banner
-  names that reason with its own count. A Lotto board too big to expand gets the
-  same reason and wording. A ticket with no readable board (LOTTO-0001 INV-165)
-  has its own reason and count in both places, and so has an entry covering a draw
-  that could not be read (INV-166). The banner's explanation holds for
-  every reason. Added 2026-10-15 (LOTTO-0007 (d)).
+  names that reason with its own count. A Lotto board too big to expand gets
+  the same reason and wording. A ticket with no readable board (LOTTO-0001
+  INV-165) has its own reason and count in both places, and so have a ticket
+  with a short board (INV-191) and an entry covering a draw that could not be
+  read (INV-166). The banner's explanation holds for every reason. Added
+  2026-10-15 (LOTTO-0007 (d)).
   *Test:* `tools/verify_boards.py`, case `huge_multiplay_is_not_expanded` for a
   Lotto board's reason; case `odd_board_is_named` — calls
   `serve.entry_reason()` on a fixture ticket whose `oversized` is set, twice:

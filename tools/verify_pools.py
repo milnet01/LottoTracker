@@ -81,6 +81,14 @@ def oversized(ticket):
     )
 
 
+def short(ticket):
+    """Whether any board holds fewer numbers than one line (LOTTO-0001 INV-191)."""
+    limit = OWN_LINE_SIZE.get(ticket.game)
+    return limit is not None and any(
+        len(b[1]) + (b[2] is not None) < limit for b in ticket.boards
+    )
+
+
 def price_counts(tickets):
     """-> (unresolved, oversized), the two figures the summary line prints.
 
@@ -149,10 +157,10 @@ def reaches(ticket, plus_flag):
     under test is built on that predicate, so importing it would let a
     regressed one pass this check as well. The size rule included: an
     oversized ticket is unscorable in every pool (LOTTO-0001 INV-67), and so
-    is one with no board line (INV-165). So is an entry covering a draw no
+    is one with no board line (INV-165) or a short one (INV-191). So is an entry covering a draw no
     source could read (INV-166), by verify_coverage.py's own rule.
     """
-    if oversized(ticket) or not ticket.boards:
+    if oversized(ticket) or short(ticket) or not ticket.boards:
         return False
     rows = all_draws(ticket.game, plus_flag)
     holes = history._holes.get((ticket.game, plus_flag), ())
@@ -188,7 +196,8 @@ def unreached_pools(tickets):
     this nothing would say its divisions went unchecked.
     """
     entered = {(t.game, pf, pool) for t in tickets
-               if t.boards and not oversized(t) for pf, pool in t.pools}
+               if t.boards and not oversized(t) and not short(t)
+               for pf, pool in t.pools}
     return sorted(entered - {(t.game, pf, pool) for t in tickets
                              for pf, pool in t.pools if reaches(t, pf)})
 

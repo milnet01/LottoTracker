@@ -27,7 +27,7 @@ from history import (
     scorable,
 )
 from results import divisions
-from tickets import load, load_payouts, terminal_safe
+from tickets import load, load_payouts, records, terminal_safe, unread_purchases
 
 CLAIM_DAYS = 365  # SA prizes expire a year after the draw
 
@@ -226,14 +226,14 @@ def plain_two_pays(game, plus_flag, draw, hits, special):
     if not PLAIN_TWO_FROM <= draw["date"] < FEED_FROM:
         return False
     table = payouts(game, plus_flag, draw["date"])
-    if not table:
-        # A page with no prize rows cannot say whether two mains paid, and
-        # False here would score them as a loss.
+    if "2" not in table and "2 + Bonus" not in table:
+        # Every page carries Division 8 under one of its names (INV-31), so its
+        # row was not read, and False here would score two mains as a loss.
         raise RuntimeError(
             f"lotto/{plus_flag} draw {draw['date']}: its payout page carries no "
-            f"prizes, so whether two mains paid cannot be read"
+            f"row for two numbers, so whether two mains paid cannot be read"
         )
-    return "2" in table and "2 + Bonus" not in table
+    return "2 + Bonus" not in table
 
 
 def retired_divisions(game, plus_flag=0, pool_id=100):
@@ -507,12 +507,15 @@ def uncheckable_report(tickets):
     verdicts = [(t, [(pf, scorable(t, pf)) for pf, _ in t.pools]) for t in tickets]
     entries = [(t, pf) for t, v in verdicts for pf, _ in v]
     bad = [(t, pf) for t, v in verdicts for pf, ok in v if not ok]
-    # Both decided FIRST (LOTTO-0001 INV-67, INV-165): the boards are the cause
-    # whatever the pool's draws, and filing either under too_old would blame
-    # the archive. An oversized board is still a board, so the two never overlap.
-    odd_board = [(t, pf) for t, pf in bad if getattr(t, "oversized", None)]
-    no_board = [(t, pf) for t, pf in bad if not t.boards]
-    rest = [(t, pf) for t, pf in bad if t.boards and not getattr(t, "oversized", None)]
+    # The boards FIRST (LOTTO-0001 INV-67, INV-165, INV-191): they are the cause
+    # whatever the pool's draws, and filing one under too_old would blame the
+    # archive. One reason each, in serve.entry_reason()'s order.
+    odd_board, no_board, short_board, rest = [], [], [], []
+    for t, pf in bad:
+        (odd_board if getattr(t, "oversized", None)
+         else no_board if not t.boards
+         else short_board if getattr(t, "short_boards", None)
+         else rest).append((t, pf))
     no_pool = [(t, pf) for t, pf in rest if not all_draws(t.game, pf)]
     too_old, unread_draw = [], []
     for t, pf in rest:
@@ -541,6 +544,11 @@ def uncheckable_report(tickets):
             lines.append(
                 f"  {len(no_board)} on a ticket whose message has no board line "
                 f"this app can read"
+            )
+        if short_board:
+            lines.append(
+                f"  {len(short_board)} on a ticket whose board holds fewer numbers "
+                f"than one line of its game"
             )
         if too_old:
             earliest = min(all_draws(t.game, pf)[0]["date"] for t, pf in too_old)
@@ -572,6 +580,7 @@ def uncheckable_report(tickets):
         "uncheckable": len(bad),
         "odd_board": len(odd_board),
         "no_board": len(no_board),
+        "short_board": len(short_board),
         "too_old": len(too_old),
         "no_pool": len(no_pool),
         "unread_draw": len(unread_draw),
@@ -934,22 +943,51 @@ def division_gap_report(gaps):
     return lines
 
 
+def unread_report(recs, all_tickets):
+    """-> [str], what the dump holds that could not be read as a ticket.
+
+    INV-155's notice for the terminal, and INV-192's: with no ticket at all
+    there is nothing to score, and the caller must print no total after it.
+    """
+    lines = []
+    if unread := unread_purchases(recs):
+        lines.append(
+            f"{unread} PURCHASE MESSAGE{'S' if unread > 1 else ''} COULD NOT BE "
+            f"READ. {'They are' if unread > 1 else 'It is'} not counted below, "
+            f"and {'are NOT losses' if unread > 1 else 'is NOT a loss'}."
+        )
+    if not all_tickets:
+        lines.append(
+            "NO TICKET WAS FOUND in the imported messages, so nothing was "
+            "checked. This is NOT zero wins: a change to the bank's wording "
+            "looks like this."
+        )
+    return lines
+
+
 if __name__ == "__main__":
-    # paths.DUMP, not load()'s relative default, so this runs from any folder.
-    all_tickets = load(paths.DUMP)
+    # paths.DUMP, not the loaders' relative default, so this runs from any folder.
+    recs = records(paths.DUMP)
+    all_tickets = load(paths.DUMP, recs)
+    unread_lines = unread_report(recs, all_tickets)
+    if unread_lines:
+        print("\n".join(unread_lines))
+        print()
+    if not all_tickets:
+        raise SystemExit(1)
     # Not `payouts`: that name is backfill's scraper, which priced() calls.
-    bank_paid = load_payouts(paths.DUMP)
+    bank_paid = load_payouts(paths.DUMP, recs)
     wins = check(all_tickets)
 
     # A price matching no known board price means the tiers could not be
     # derived and the ticket fell back to its printed name - the behaviour this
     # scoring replaced. Loud, because the fallback is invisible otherwise.
-    # Not an oversized ticket, nor one with no readable board: its price per
-    # line is unknown, so it never resolves, and it is not scored at all - "only
-    # the pool their name states is scored" would be false of it.
+    # Not a ticket whose boards make it uncheckable: it is not scored at all, so
+    # "only the pool their name states is scored" would be false of it.
     # uncheckable_report() names it instead.
     unresolved = [t for t in all_tickets
-                  if not t.resolved and t.boards and not t.oversized]
+                  if not t.resolved and t.boards and not t.oversized
+                  and not t.short_boards]
     if unresolved:
         print(
             f"{len(unresolved)} tickets have a price matching no board price on "
@@ -978,7 +1016,7 @@ if __name__ == "__main__":
 
     # The bank's own record, against ours (LOTTO-0029). Every win, expired ones too:
     # the payouts are lifetime, so a prize paid in 2025 is still money paid.
-    # No guard here on purpose. load() above reads the same dump and raises if
+    # No guard here on purpose. records() above reads the dump and raises if
     # it is missing, so the only OSError this could catch is a real I/O
     # failure - and swallowing it replaces INV-47's loud NO PAYOUT DATA notice
     # with silence, which is the one outcome that invariant forbids.

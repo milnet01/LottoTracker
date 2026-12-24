@@ -7,7 +7,8 @@ read as a loss (LOTTO-0172).
     python3 tools/verify_boards.py --list
     python3 tools/verify_boards.py --break oversized_misfiled   # RED-TEST: must FAIL
 
-Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165 to INV-167 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
+Locks LOTTO-0001 INV-67 (parse, gate, report), INV-165 to INV-167, INV-191,
+INV-192 and INV-155's over-long numbers, LOTTO-0002 INV-68 (the entry's
 reason and the banner) and LOTTO-0009 INV-7's oversized half (price_counts()).
 One line holds six numbers on PowerBall, the PowerBall counted, and five on
 Daily Lotto; a Lotto board over six is Multiplay, and is oversized only past
@@ -31,7 +32,9 @@ item is greenfield, so the breaks are what make every case observed red.
 import contextlib
 import io
 import os
+import subprocess
 import sys
+import tempfile
 from datetime import date, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -218,6 +221,85 @@ def boardless_not_checkable():
     assert "1 is on a ticket whose message has no board line" in html, \
         f"banner lacks the reason and its count: {html!r}"
     return "not checkable, with its own reason in the report, the entry and the banner"
+
+
+def short_board_not_checkable():
+    """INV-191: a ticket with a board too short for one line is not checkable,
+    with its own reason everywhere one is given, never a loss or a made-up win."""
+    whole = "01 02 03 04 05 06"
+    for price, name, board, labels in (
+            ("5.00", "Lotto", "01 02 03", ["A"]),
+            ("5.00", "Powerball", "01 02 03 04 07", ["A"]),   # the last main read as PB
+            ("3.00", "Daily Lotto", "01 02 03 04", ["A"]),
+            ("10.00", "Lotto", f"{whole}\nB: 01 02 03 04 05", ["B"]),
+            ("5.00", "Lotto", whole, []), PB_SIX + ([],),
+            ("3.00", "Daily Lotto", "01 02 03 04 05", [])):
+        t = _parse(price, name, board)
+        ok = {pf: history.scorable(t, pf) for pf, _ in t.pools}
+        assert set(ok.values()) == {not labels}, f"{name} {board!r}: scorable {ok}"
+        assert t.short_boards == labels, f"{name} {board!r}: short {t.short_boards}"
+        known = history.all_draws(t.game, 0)
+        assert verify_coverage.not_checkable(t, known) == bool(labels), \
+            f"{name} {board!r}: verify_coverage's own rule disagrees"
+        assert verify_pools.reaches(t, 0) == (not labels), \
+            f"{name} {board!r}: verify_pools' own rule disagrees"
+    t = _parse("5.00", "Lotto", "01 02 03")
+    got = check.reconcile([t], [], [tickets.Payout(t.ref, 500, datetime(1970, 1, 2))])[0]
+    assert (got["computed_cents"], got["category"]) == (None, "unscored"), \
+        f"reconcile() says {got['computed_cents']!r}, {got['category']}"
+    lines, counts = check.uncheckable_report([t, _parse(*PB_SEVEN)])
+    split = {k: counts[k] for k in ("short_board", "odd_board", "no_board", "too_old",
+                                    "no_pool", "unread_draw")}
+    want = {**dict.fromkeys(split, 0), "short_board": 1, "odd_board": 1}
+    assert split == want, f"the report counts them as {split}"
+    assert any("fewer numbers than one line of its game" in ln for ln in lines), \
+        f"report does not name the reason: {lines!r}"
+    for rows in (history.all_draws("lotto", 0), []):
+        reason = serve.entry_reason(t, rows)
+        assert reason == "board A: fewer numbers than one line of this game holds", \
+            f"entry_reason {reason!r}"
+    html = page._uncheckable_banner({**counts, "wholly": 2, "partly": 0})
+    assert "1 is on a ticket whose board holds fewer numbers than one line" in html, \
+        f"banner lacks the reason and its count: {html!r}"
+    return "4 short tickets not checkable, 3 whole ones scorable, the reason said"
+
+
+# A break of check.py's own script, as (text, what replaces it), or None.
+_SCRIPT_BREAK = None
+
+
+def _run_check(bodies):
+    """-> (exit code, output) of `python3 check.py` over an invented dump."""
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); "
+            "src = open(sys.argv[1] + '/check.py', encoding='utf-8').read(); "
+            "old, new = sys.argv[2:4]; assert old in src; "
+            "exec(compile(src.replace(old, new), 'check.py', 'exec'))")
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "lotto_sms_raw.txt"), "w", encoding="utf-8") as fh:
+            fh.write("".join(f"Row: {i} address=STDBANK, date={1577829600000 + i}, "
+                             f"body={body}\n" for i, body in enumerate(bodies)))
+        got = subprocess.run(
+            [sys.executable, "-c", code, os.path.abspath(os.path.join(HERE, "..")),
+             *(_SCRIPT_BREAK or ("", ""))],
+            capture_output=True, text=True, timeout=60, cwd=tmp,
+            env={**os.environ, "LOTTO_DATA_DIR": tmp, "XDG_CONFIG_HOME": tmp})
+    return got.returncode, got.stdout + got.stderr
+
+
+def terminal_says_nothing_was_read():
+    """INV-155, INV-192: check.py names the purchases it could not read, and
+    over messages that hold no ticket it prints no win count and no total."""
+    refused = _sms("5.00", "Powerball", "123 02 03 04 05 06")
+    for bodies, unread in ((["Your account balance is low."], None),
+                           ([refused], "1 PURCHASE MESSAGE COULD"),
+                           ([refused, refused + " "], "2 PURCHASE MESSAGES COULD")):
+        code, out = _run_check(bodies)
+        for bad in ("winning lines", "R0.00", "lifetime", "Traceback"):
+            assert bad not in out, f"{bad!r} printed over no ticket: {out!r}"
+        assert "NOT zero wins" in out and code == 1, f"exit {code}: {out!r}"
+        assert (unread in out if unread else "PURCHASE" not in out), \
+            f"unread purchases not said: {out!r}"
+    return "no total over three dumps with no ticket; 1 and 2 unread purchases named"
 
 
 def _one_pool_undrawn():
@@ -411,6 +493,8 @@ CASES = [
     ("odd_board_is_named", "INV-68", odd_board_is_named),
     ("early_reason_reads_as_a_date", "INV-68", early_reason_reads_as_a_date),
     ("boardless_not_checkable", "INV-165", boardless_not_checkable),
+    ("short_board_not_checkable", "INV-191", short_board_not_checkable),
+    ("terminal_says_nothing_was_read", "INV-192", terminal_says_nothing_was_read),
     ("gap_report_is_exact", "INV-11", gap_report_is_exact),
     ("lost_pool_is_named", "INV-26", lost_pool_is_named),
     ("unread_draw_not_skipped", "INV-166", unread_draw_not_skipped),
@@ -435,6 +519,11 @@ BREAKS = {
     "boardless_scored": "boardless_not_checkable",
     "boardless_misfiled": "boardless_not_checkable",
     "boardless_unnamed": "boardless_not_checkable",
+    "short_board_scored": "short_board_not_checkable",
+    "short_board_misfiled": "short_board_not_checkable",
+    "short_board_unnamed": "short_board_not_checkable",
+    "totals_over_no_ticket": "terminal_says_nothing_was_read",
+    "terminal_unread_unsaid": "terminal_says_nothing_was_read",
     "partly_unreported": "gap_report_is_exact",
     "lost_pool_unsaid": "lost_pool_is_named",
     "hole_slid_over": "unread_draw_not_skipped",
@@ -519,6 +608,25 @@ def _apply_break(name):
         real = serve.entry_reason
         serve.entry_reason = scoped(
             real, lambda t, rows: real(t, rows) if t.boards else None)
+    elif name == "short_board_scored":
+        tickets.FULL_LINE = dict.fromkeys(tickets.FULL_LINE, 0)
+    elif name == "short_board_misfiled":
+        real = check.uncheckable_report
+
+        def blames_draws(tk):
+            lines, counts = real(tk)
+            return lines, {**counts, "unread_draw": counts["short_board"], "short_board": 0}
+        check.uncheckable_report = scoped(real, blames_draws)
+    elif name == "short_board_unnamed":
+        real = serve.entry_reason
+        serve.entry_reason = scoped(
+            real, lambda t, rows: None if t.short_boards else real(t, rows))
+    elif name in ("totals_over_no_ticket", "terminal_unread_unsaid"):
+        global _SCRIPT_BREAK
+        _SCRIPT_BREAK = {
+            "totals_over_no_ticket": ("        raise SystemExit(1)", "        pass"),
+            "terminal_unread_unsaid": ("unread := unread_purchases(recs)", "unread := 0"),
+        }[name]
     elif name == "partly_unreported":
         real = check.uncheckable_report
 
