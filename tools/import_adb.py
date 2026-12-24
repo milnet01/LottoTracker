@@ -33,7 +33,8 @@ appending to a file about to be replaced.
 Every record the old dump holds and the stream lacks is carried over after the
 stream's own, compared on (date, body) as `append_new` compares them: a cable
 pulled part-way, or a message deleted from the phone, loses nothing. How many
-were kept is printed.
+were kept is printed. One message is written once: a repeat is dropped, and so
+is a copy cut short between two lines where the whole message is held.
 
 Exit 0 clean, 2 if anything was neutralised (the dump is still written and
 safe to use), 3 if the stream cannot be trusted, so nothing is written — it
@@ -156,28 +157,44 @@ def records_of(text):
     return out
 
 
+def cut_short(part, whole):
+    """True when `part` is the first lines of `whole`, which goes on.
+
+    A cut a usable stream can carry falls between two lines, so what follows
+    must start with a line end. The opening letters alone prove nothing: one
+    reference can begin another, and those are two purchases.
+    """
+    rest = whole[len(part):]
+    gap = rest[:len(rest) - len(rest.lstrip())]
+    return whole.startswith(part) and "\n" in gap
+
+
 def merged(text, old):
     """-> (the stream's records then those only `old` holds, how many of those).
 
-    The stream's last record may be a message cut short between two of its
-    lines. Where `old` holds that message whole, the cut copy is left out, or
-    the ticket would be counted twice.
+    One message is written once, however often the two hold it, or its ticket
+    would be counted twice. A copy cut short between two of its lines is left
+    out where the whole message is held. Only two kinds can be cut: the
+    stream's last record, and one an earlier import stored.
     """
-    fresh, stored = records_of(text), records_of(old)
-    if fresh:
-        date, body = fresh[-1][0]
-        if any(d == date and b != body and b.startswith(body)
-               for (d, b), _record in stored):
-            fresh.pop()
-    seen = {key for key, _record in fresh}
-    kept = []
-    for key, record in stored:
-        if key not in seen:
-            seen.add(key)
-            kept.append(record if record.endswith("\n") else record + "\n")
-    records = [record for _key, record in fresh] + kept
+    fresh = records_of(text)
+    every = fresh + records_of(old)
+    bodies = {}
+    for (date, body), _record in every:
+        if date is not None:
+            bodies.setdefault(date, []).append(body)
+    seen, records, kept = set(), [], 0
+    for at, (key, record) in enumerate(every):
+        date, body = key
+        may_be_cut = at >= len(fresh) - 1
+        if key in seen or may_be_cut and any(
+                cut_short(body, whole) for whole in bodies.get(date, ())):
+            continue
+        seen.add(key)
+        records.append(record if record.endswith("\n") else record + "\n")
+        kept += at >= len(fresh)
     return ("".join(f"Row: {i} address={record}"
-                    for i, record in enumerate(records)), len(kept))
+                    for i, record in enumerate(records)), kept)
 
 
 def read_old(path):

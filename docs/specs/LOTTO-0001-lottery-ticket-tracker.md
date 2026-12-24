@@ -127,7 +127,7 @@ nothing running on from it is taken as a line of a message.
 
 **The stream never replaces a record it lacks.** Under the lock the tool
 carries over, after the stream's own records, every one only the old dump
-holds, and says how many (INV-161).
+holds, and says how many. It writes one message once (INV-161).
 
 **The `VAS00` clause is the one that is not obvious, and it was missing until
 2026-08-12 (LOTTO-0030).** Filtering on game names alone silently excludes
@@ -1038,13 +1038,20 @@ in the project, not the next free number in this file.
 
 - **INV-161** — After an adb import the dump still holds every record it held
   before, compared on `(date, body)` as LOTTO-0003 INV-34 compares them. A
-  record the reader cannot read is compared whole. Where the stream's last
-  message is only the start of one the dump holds, the dump's copy is the one
-  kept (LOTTO-0170).
-  *Test:* `tools/verify_watch.py`, case `adb_import_carries_records_over`.
+  record the reader cannot read is compared whole. Two exceptions, and both
+  leave the message itself in the dump. A second record with the same date and
+  body is dropped. So is a copy cut short between two of its lines, by this
+  import or an earlier one, where the whole message of the same date is held.
+  Two messages that only begin with the same letters both stay: one reference
+  can begin another.
+  *Test:* `tools/verify_watch.py`, cases `adb_import_carries_records_over` and
+  `adb_import_writes_a_message_once`.
   *Breaks when:* the stream alone is written, so a cable pulled part-way or a
   message deleted from the phone loses tickets
-  (`LOTTO_BREAK=import_replaces`).
+  (`LOTTO_BREAK=import_replaces`); a repeat or a cut copy is kept, so one
+  ticket counts twice (`LOTTO_BREAK=repeats_kept`, `cut_copy_kept`); or a
+  copy is called cut by its first letters alone, so a real purchase is lost
+  (`LOTTO_BREAK=cut_by_letters`).
 
 - **INV-165** — A ticket none of whose board lines could be read is not
   checkable, and never reads as "won nothing". `history.py::scorable()` is
@@ -1278,6 +1285,7 @@ is observed red under its own breaks rather than against pre-fix code:
 | `archive_waits_for_the_feed` | `tools/verify_boards.py` | CI | INV-167 |
 | `gap_draw_is_not_the_old_era` | `tools/verify_boards.py` | CI | INV-31 and INV-79, break `era_read_from_source` |
 | `adb_import_carries_records_over` | `tools/verify_watch.py` | CI | INV-161, break `LOTTO_BREAK=import_replaces` |
+| `adb_import_writes_a_message_once` | `tools/verify_watch.py` | CI | INV-161, breaks `LOTTO_BREAK=repeats_kept`, `cut_copy_kept` and `cut_by_letters` |
 | `adb_import_refuses_an_unreadable_record` | `tools/verify_watch.py` | CI | §4.1's refusal, break `LOTTO_BREAK=misread_folded` |
 | `oversized_not_unresolved` | `tools/verify_boards.py` (new) | CI | LOTTO-0009 INV-7's oversized half, break `oversized_counted_unresolved` |
 | `payment_follows_record` | `tools/verify_payouts.py` | local | INV-69 |
@@ -1422,7 +1430,7 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | INV-166 an entry covering an unread draw is not checkable | `tools/verify_boards.py::unread_draw_not_skipped`, on a stand-in feed. A hole already in a stored archive is seen by nothing: the file holds only the draws that were read |
 | INV-167 an archive draw ahead of the feed waits, a draw number is digits, and an archive-only pool ignores the feed | `tools/verify_boards.py::archive_waits_for_the_feed` |
 | INV-31, INV-79: an archive draw in the feed's era is not read as the old era | `tools/verify_boards.py::gap_draw_is_not_the_old_era` |
-| INV-161 an adb import carries over what the phone did not send | `tools/verify_watch.py::adb_import_carries_records_over` |
+| INV-161 an adb import carries over what the phone did not send, and writes a message once | `tools/verify_watch.py::adb_import_carries_records_over` and `::adb_import_writes_a_message_once`. A cut copy the watcher finds in the dump stays beside the whole message until the next import |
 | §4.1 an adb stream holding an unreadable record is refused | `tools/verify_watch.py::adb_import_refuses_an_unreadable_record`. An unreadable record that is the **last** of the stream is not told from a line of a message, and is folded into the one before it |
 | INV-69 payment answer per win | `tools/verify_payouts.py::payment_follows_record` |
 | INV-77 an unknown sender's payout never pays a win | **Partial:** `tools/verify_senders.py::unknown_sender_never_pays` checks `trusted_payouts()` and the records built from it. That `check.py`'s `__main__` and LOTTO-0002's builder pass `trusted_payouts()` rather than every payout is checked by nothing — no verifier runs either |

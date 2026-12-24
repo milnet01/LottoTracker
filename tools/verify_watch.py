@@ -2006,6 +2006,63 @@ def adb_import_carries_records_over():
     return bad
 
 
+def adb_import_writes_a_message_once():
+    """INV-161: one message is one record, however the phone or a cut sent it.
+
+    A stream cut between two lines of its last message is accepted, and the
+    short copy stored; the next import must put the whole message in its place.
+    A message the phone holds twice is written once. Two messages of one
+    moment that only begin alike are two purchases, and both stay.
+    LOTTO_BREAK=cut_copy_kept keeps the short copy, repeats_kept writes a first
+    stream as it came, and cut_by_letters drops the purchase that begins alike.
+    """
+    patch = {
+        "cut_copy_kept": "import_adb.cut_short = lambda part, whole: False",
+        "repeats_kept": ("import_adb.merged = lambda text, old, real="
+                         "import_adb.merged: real(text, old) if old else (text, 0)"),
+        "cut_by_letters": ("import_adb.cut_short = lambda part, whole: "
+                           "part != whole and whole.startswith(part)"),
+    }.get(os.environ.get("LOTTO_BREAK", ""))
+    when = 1767936736000
+    first = ("Std Bank", when, BODIES[0])
+    whole = ("Std Bank", when + 1, BODIES[1])
+    alike = [("Std Bank", when, "Played R99.00 Lotto\nRef:FIRST"),
+             ("Std Bank", when, "Played R99.00 Lotto\nRef:FIRST-B")]
+
+    def stream(*msgs):
+        return "".join(watch_sms.format_row(i, *m) for i, m in enumerate(msgs))
+
+    cut = stream(first, whole)
+    cut = cut[:cut.rindex("\n", 0, -1) + 1]
+    bad = 0
+    for name, streams, want in (
+        ("a cut copy, then the whole", [cut, stream(first, whole)],
+         [first, whole]),
+        ("a cut copy, the whole now older", [cut, stream(whole, first)],
+         [first, whole]),
+        ("the phone holds it twice", [stream(first, whole, first)],
+         [first, whole]),
+        ("held twice, the last one cut", [stream(first, whole) + cut.replace(
+            "Row: 1 ", "Row: 3 ").replace("Row: 0 ", "Row: 2 ")],
+         [first, whole]),
+        ("two that begin alike", [stream(*alike)], alike),
+        ("two that begin alike, one import each",
+         [stream(alike[0]), stream(alike[1])], alike),
+        ("two that begin alike, longer first",
+         [stream(alike[1], alike[0])], alike),
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "dump.txt")
+            codes = [_import_adb(s.encode(), path, patch).returncode
+                     for s in streams]
+            held = sorted((d, b) for _a, d, b in tickets.rows(tickets.read_dump(path)))
+        if any(codes) or held != sorted((d, b) for _a, d, b in want):
+            print(f"  ONCE {name}: {len(held)} record(s), exits {codes}; want "
+                  f"the {len(want)} whole messages")
+            bad += 1
+    return bad
+
+
 def adb_import_refuses_an_unreadable_record():
     """LOTTO-0170: a real record with an unreadable header writes nothing.
 
@@ -2232,6 +2289,7 @@ CASES = (
     ("android_import_failure", android_import_failure),
     ("adb_import_keeps_the_dump", adb_import_keeps_the_dump),
     ("adb_import_carries_records_over", adb_import_carries_records_over),
+    ("adb_import_writes_a_message_once", adb_import_writes_a_message_once),
     ("adb_import_refuses_an_unreadable_record",
      adb_import_refuses_an_unreadable_record),
     ("cr_cannot_forge_a_record", cr_cannot_forge_a_record),

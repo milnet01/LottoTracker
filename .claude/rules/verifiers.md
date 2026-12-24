@@ -85,6 +85,7 @@ python3 tools/verify_watch.py     # INV-32..INV-39: the cable-free SMS path writ
                                   # short is finished by the next one. INV-190: a
                                   # long thread is asked range by range. INV-161: the
                                   # adb import keeps every record the phone did not send
+                                  # and writes one message once
 python3 tools/verify_senders.py   # INV-72..INV-75: a lottery SMS from a sender
                                   # the bank is not known to use is KEPT and
                                   # flagged on the page and in check.py, never
