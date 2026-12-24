@@ -42,9 +42,55 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Your browser now keeps the page's typeface and colour themes instead of
   receiving them again on every load. The page itself, with your tickets on it,
   is still never stored.
+- **An unreadable ticket or draw says so** (LOTTO-0172, LOTTO-0169)
+  A ticket whose numbers could not be read now says "not checkable" instead of
+  showing R0.00 won. No ticket is judged on the draw after one that could not
+  be read. A Lotto board of more than 20 numbers is not checkable either.
+- **A prize is stored only once it is final** (LOTTO-0173)
+  That is seven days after the draw. In the terminal, wins the bank has not
+  paid have their own line and no longer count in the bank totals.
+- **A push of code from a changed folder is refused** (LOTTO-0174)
+  The checks test the files in the folder, so uncommitted code would be tested
+  in place of what is sent.
 
 ### Fixed
 
+- **One odd text message no longer stops the app** (LOTTO-0169)
+  A message with an impossible date, amount or board could stop the tray and
+  the page. It is now refused, and the page and the tray say so.
+- **An interrupted import is finished by the next one** (LOTTO-0170)
+  Older tickets could be missed for good before.
+- **Importing by cable keeps the messages you already have** (LOTTO-0170)
+  It adds what the phone sends instead of replacing the saved messages.
+- **Other accounts on the computer cannot read your messages** (LOTTO-0171)
+  Messages already saved are closed to them the next time the app starts.
+- **A ticket that arrives while the page updates is no longer left out**
+  (LOTTO-0166)
+  It also gets its re-buy check that day.
+- **The settings switches show what is saved** (LOTTO-0162)
+  Start-at-login also keeps working after an update of the app.
+- **Older results you hold are kept when a new page cannot be fully read**
+  (LOTTO-0172)
+  Fetching them also works before the year's first draw.
+- **Amounts, ball numbers and the Paid stamp are readable in every theme**
+  (LOTTO-0163)
+- **The page and the tray say what really happened** (LOTTO-0164, LOTTO-0165,
+  LOTTO-0167)
+  Refresh waits for a check already running. A damaged file of older results is
+  named. The tray says if it stops collecting tickets, and Quit no longer waits
+  for a download.
+- **The tray copes with more** (LOTTO-0168, LOTTO-0177)
+  A damaged settings file or a network proxy no longer stops it, and it no
+  longer takes another program on its port for its own page.
+- **The app picks the device that holds your messages** (LOTTO-0175)
+  With a tablet or second computer connected, it could pick the wrong one.
+- **The phone app shows the right day's answer** (LOTTO-0176)
+  Opening it on a new day reloads the page. A failed import no longer closes
+  it, and no re-buy reminder is lost while notifications are off.
+- **The desktop app's build no longer sees your messages** (LOTTO-0174)
+- **The privacy check reads more** (LOTTO-0174, LOTTO-0178)
+  It now reads every board line of a ticket, file names, release tags and whole
+  commit messages.
 - **The phone page no longer hides behind the title bar** (LOTTO-0159)
   On newer Android the top of the page, with the Refresh results button, sat
   under the title bar, and its last lines under the navigation buttons. The

@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=161 -->
+<!-- ants-roadmap-id-high-water: LOTTO=188 -->
 
 # ROADMAP — LottoTracker
 
@@ -1282,6 +1282,231 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: fix.
   Source: review-code-2026-12-23.
   Priority: 4 — a narrow window in an app that is not released.
+
+- ✅ [LOTTO-0162] **Settings and start-at-login must show and do what was saved.**
+  Shipped 2026-12-24. Contract: docs/specs/LOTTO-0002-local-web-page.md
+  INV-145 and docs/specs/LOTTO-0015-linux-appimage.md s4.4.
+  **Layman:** The settings switches always show what is saved, and start-at-login keeps working after an update.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0163] **Amounts, ball numbers and the Paid stamp must be readable in every theme.**
+  Shipped 2026-12-24. Checked by calculation, not in a browser: the
+  balls' shine is now a small spot near the top edge.
+  **Layman:** Win amounts, ball numbers and the Paid stamp are readable in every colour theme.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0164] **The page's messages must say what is true.**
+  Shipped 2026-12-24. The Overview also says when it does not know
+  whether to buy again. Contract: LOTTO-0002 INV-146.
+  **Layman:** Refresh waits for a check already running and says plainly what went wrong.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0165] **The page's server must handle its edge cases.**
+  Shipped 2026-12-24. Request framing, a refresh that cannot start, and
+  the stylesheet's cross-origin header.
+  **Layman:** A damaged file of older results is named, instead of blaming the results site.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0166] **A ticket that arrives during a build must reach the page.**
+  Shipped 2026-12-24. It also gets its re-buy check that day.
+  Contract: INV-150, INV-151.
+  **Layman:** A ticket that arrives while the page is updating now appears on it.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0167] **The tray's messages must match what happened, and Quit must quit.**
+  Shipped 2026-12-24. Contract: INV-152, INV-153.
+  **Layman:** The tray says if ticket collection stops, and Quit no longer waits for a download.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0168] **The tray must survive bad settings, broken replies and a proxy.**
+  Shipped 2026-12-24. Contract: INV-154.
+  **Layman:** A damaged settings file or a network proxy no longer stops the tray.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0169] **One odd text message must never stop the app.**
+  Shipped 2026-12-24. A Lotto board over 20 numbers is not checkable; an
+  impossible amount, ball or start date is refused and reported.
+  The limits are the session's choice while the user was away.
+  Contract: docs/specs/LOTTO-0001-lottery-ticket-tracker.md INV-155.
+  **Layman:** One odd or damaged text message can no longer stop the app.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0170] **An import must never lose messages.**
+  Shipped 2026-12-24. A cable import merges (the session's choice while
+  the user was away). Contract: INV-160, INV-161. Not run against a real
+  phone.
+  **Layman:** An interrupted import picks up where it left off, and importing by cable never drops messages you already have.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 1 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0171] **Only the user's own account may read the saved messages.**
+  Shipped 2026-12-24. An existing file is closed at the next app start.
+  Contract: INV-162.
+  **Layman:** Other accounts on your computer can no longer read your saved messages.
+  Kind: security.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0172] **A ticket must never be judged on a draw it did not enter, nor called a loss unread.**
+  Shipped 2026-12-24. A year page with an unreadable row leaves the held
+  archive alone (the session's choice), and fetching older results works
+  on 1 January. Contract: INV-165, INV-166, INV-167.
+  **Layman:** A ticket whose numbers or draw could not be read now says not checkable.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0173] **Prizes and the bank comparison must count only what is final and comparable.**
+  Shipped 2026-12-24. A rebuild on the real data moved no figure.
+  **Layman:** A prize is stored only once it is final, and unpaid wins no longer distort the bank totals.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0174] **The checks before publishing must read everything and fail when broken.**
+  Shipped 2026-12-24. A code push from a folder with uncommitted changes
+  is refused (the session's choice), and the build containers see tracked
+  files only. tools/build_appimage.sh has not been run since: build and
+  run verify_appimage.py before the next release.
+  **Layman:** The checks before anything is published now read more and cannot pass by accident.
+  Kind: security.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0175] **The app must pick the device that holds the messages.**
+  Shipped 2026-12-24.
+  **Layman:** With a tablet or second PC connected, the app picks the device that holds your messages.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 🚧 [LOTTO-0176] **The phone app must show today's answer and lose no reminder.**
+  Built 2026-12-24; waits for a test build to compile the Kotlin.
+  Contract: docs/specs/LOTTO-0106-android-app.md INV-180 to INV-183.
+  **Layman:** The phone app shows the right day's answer and no longer loses a buy-again reminder.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0177] **The tray must recognise its own server.**
+  Shipped 2026-12-24. Contract: INV-168.
+  **Layman:** The tray no longer mistakes another program for its own page.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- ✅ [LOTTO-0178] **Tests that could not fail must be able to.**
+  Shipped 2026-12-24. Each was proved by breaking the guarded code.
+  **Layman:** The project's own checks now catch mistakes they used to miss.
+  Kind: test.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0179] **A ticket with no result yet must not read as won nothing.**
+  The entries table shows Won R0.00 for an entry with no draw covered, and
+  the spend section compares it. LOTTO-0002 s4.1 prescribes the zero, so
+  the spec changes with the code. Recommended: yes, say "no result yet".
+  Waiting-on: user (should it say "no result yet"?, 2026-12-23)
+  **Layman:** A new ticket shows R0.00 won before any draw has been checked, which looks like a loss.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 2 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0180] **Every entry should show the numbers chosen.**
+  Recommended: add a "Your numbers" column; drawn numbers for entries that
+  did not win need new model data, or a corrected README.
+  Waiting-on: user (add the column?, 2026-12-23)
+  **Layman:** The All entries table does not show your numbers, though the README says it does.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0181] **The phone may use mobile data when its page holds no ticket.**
+  INV-130 forbids a rebuild on mobile data. Recommended: allow it when the
+  shown page has no ticket and messages were just read.
+  Waiting-on: user (may it use mobile data then?, 2026-12-23)
+  **Layman:** On mobile data a new phone install stays empty after you allow SMS.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0182] **The phone app must remember its colour theme.**
+  The page's address changes at every start, so the browser store is lost.
+  Recommended: keep the theme in the app's settings file; INV-63 changes.
+  Waiting-on: user (store the theme there?, 2026-12-23)
+  **Layman:** The phone app forgets your colour theme each time it restarts.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0183] **Check the results site's undrawn, short and old pages against the new refusals.**
+  Run Fetch older results once: a past year page with one unreadable row
+  now refuses every time. Also look at how a listed but undrawn row reads
+  (backfill.py), and whether a short feed page can end the read early
+  (history.py).
+  **Layman:** One look at the live results site is needed to be sure fetching older results still works.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0184] **One purchase message received twice must count once.**
+  serve.py joins wins to tickets by reference, so two tickets with one
+  reference each show both wins. No repeat exists in the real messages.
+  **Layman:** If the bank sent the same purchase text twice, its win would show twice.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 4 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0185] **One message holding many large boards needs a total limit.**
+  The limit is 20 numbers per board (INV-67); nothing
+  limits the boards one message expands to.
+  **Layman:** A made-up text with dozens of big boards could still use a lot of memory.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 4 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0186] **A phone that drops off Wi-Fi during an import must not count as finished.**
+  KDE Connect stays up, so the catch-up ends and saves its mark. Stated in
+  docs/specs/LOTTO-0003-live-sms-watch.md.
+  **Layman:** If the phone loses Wi-Fi during an import, some older tickets could be missed.
+  Kind: fix.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0187] **Small white text on two ticket cards must be readable.**
+  Calculated at about 3.99:1 and 4.46:1 in the lightest corner; 4.5:1 is
+  the floor.
+  **Layman:** The small line on the Daily Lotto and PowerBall cards is slightly too faint in one corner.
+  Kind: accessibility.
+  Source: review-code-2026-12-23.
+  Priority: 4 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0188] **Finish the test review and run the readability review.**
+  Not reviewed on 2026-12-23: the page content and tray cases of
+  verify_page.py, verify_watch.py, verify_senders.py, verify_expiry.py,
+  verify_boards.py, verify_coverage.py, verify_sources.py. review-readability
+  has not run. The fixes LOTTO-0162 to LOTTO-0178 had no second reader.
+  **Layman:** Part of the project's checks and its readability have not been reviewed yet.
+  Kind: test.
+  Source: review-code-2026-12-23.
+  Priority: 3 — set by the review's calibrated severity.
 
 ## Core
 
