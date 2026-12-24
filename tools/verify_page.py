@@ -259,6 +259,26 @@ def serve_on(builder, token="tok", **kw):
         handler._host_ok = lambda self: (
             (self.headers.get("Host") or "").lower().endswith(allow)
         )
+    if broken("host_any_port"):
+        # RED-TEST for INV-12: our name on any port.
+        handler._host_ok = lambda self: (
+            (self.headers.get("Host") or "").rsplit(":", 1)[0].lower()
+            in ("127.0.0.1", "localhost"))
+    if broken("origin_startswith"):
+        # RED-TEST for INV-13: an origin that only begins like ours.
+        handler._origin_ok = lambda self: (
+            self.headers.get("Origin") or "http://127.0.0.1").startswith("http://127.0.0.1")
+    if broken("post_answer_bare"):
+        # RED-TEST for INV-12: a POST that worked answers with no security header.
+        whole_send = handler._send
+        handler._send = lambda self, code, *a, **kw: whole_send(
+            self, code, *a, **(dict(kw, headers=()) if self.command == "POST" and code < 300
+                               else kw))
+    if broken("query_in_a_header"):
+        # RED-TEST for INV-14: the query echoed into a header a page may carry.
+        plain_send = handler._send
+        handler._send = lambda self, code, body=b"", ctype=None, *a, **kw: plain_send(
+            self, code, body, ctype and ctype + self.path.partition("?")[2], *a, **kw)
     if broken("no_security_headers"):
         # Dropped as each is sent: _send() took the tuple as a default when the
         # handler was made, so emptying the name here would change nothing.
@@ -296,6 +316,11 @@ def serve_on(builder, token="tok", **kw):
         real_tok = handler._token_ok
         handler._token_ok = lambda self: (
             real_tok(self) or self._matches(self._cookie_token()))
+    if broken("cookie_writes"):
+        # RED-TEST for INV-122: the cookie alone opens the routes that write.
+        strict_tok = handler._token_ok
+        handler._token_ok = lambda self: strict_tok(self) or (
+            self._path() != "/refresh" and self._matches(self._cookie_token()))
     if broken("stdlib_error_bare"):
         # RED-TEST for LOTTO-0124: the stdlib's own error page, no headers.
         handler.send_error = serve.BaseHTTPRequestHandler.send_error
@@ -381,6 +406,7 @@ def host_allowlist():
             f"evil.example:{port}",            # port-only check
             f"127.0.0.1.evil.example:{port}",  # startswith
             f"evil.example.127.0.0.1:{port}",  # endswith
+            "127.0.0.1", f"127.0.0.1:{port + 1}",  # the port not compared
         ]
         routes = [("GET", "/"), ("GET", "/status"), ("POST", "/refresh"),
                   ("POST", "/settings"), ("POST", "/accept")]
@@ -407,8 +433,9 @@ def host_allowlist():
             st, hdrs, _ = req(port, "GET", "/", host=h)
             need(st == 200, f"GET / Host={h}: expected 200, got {st}")
             check_headers(hdrs, f"GET / Host={h}")
-            st, _, _ = req(port, "GET", "/status", host=h)
+            st, hdrs, _ = req(port, "GET", "/status", host=h)
             need(st == 200, f"GET /status Host={h}: expected 200, got {st}")
+            check_headers(hdrs, f"GET /status Host={h}")
         for method, path in routes:
             st, hdrs, _ = req(port, method, path, host=good[0],
                                headers={"X-Lotto-Token": "tok", **evil},
@@ -416,13 +443,15 @@ def host_allowlist():
             want = 403 if method == "POST" else 200
             need(st == want, f"{method} {path} from another site: expected {want}, got {st}")
             check_headers(hdrs, f"{method} {path} from another site")
-        st, _, _ = req(port, "POST", "/settings", host=good[0],
-                        headers={"X-Lotto-Token": "tok"}, body={"autostart": False})
+        st, hdrs, _ = req(port, "POST", "/settings", host=good[0],
+                           headers={"X-Lotto-Token": "tok"}, body={"autostart": False})
         need(st == 200, f"tokened POST /settings: expected 200, got {st}")
+        check_headers(hdrs, "tokened POST /settings")
         state.wait_idle(5)
-        st, _, _ = req(port, "POST", "/refresh", host=good[0],
-                        headers={"X-Lotto-Token": "tok"})
+        st, hdrs, _ = req(port, "POST", "/refresh", host=good[0],
+                           headers={"X-Lotto-Token": "tok"})
         need(st == 202, f"tokened POST /refresh: expected 202, got {st}")
+        check_headers(hdrs, "tokened POST /refresh")
     finally:
         srv.shutdown()
 
@@ -463,6 +492,11 @@ def token_required():
                 "wrong Origin with right token",
             ),
         ]
+        # Near misses of our own origin, for the reason `wrong` is a prefix.
+        rejects += [({"X-Lotto-Token": "realtoken-abcdefghij", "Origin": o},
+                     f"right token, Origin {o}")
+                    for o in ("http://127.0.0.1.evil.example", f"http://127.0.0.1:{port + 1}",
+                              f"http://evil.example.127.0.0.1:{port}", "null")]
         # Every rejected POST runs BEFORE any accepted one, from a config dir
         # where the file does not exist: "still absent" is only an assertion in
         # that order.
@@ -588,9 +622,15 @@ def android_routes_need_token():
             for path in ("/status", "/style.css"):
                 st, _h, _b = req(port, "GET", path, host=host, headers=hdrs)
                 need(st == 200, f"GET {path} ({label}): expected 200, got {st}")
-        st, _h, _b = req(port, "POST", "/refresh", host=host,
-                         headers={"Cookie": f"lotto_token={tok}"})
-        need(st == 403, f"POST /refresh with the cookie alone: expected 403, got {st}")
+        bodies = {"/refresh": None, "/settings": {"autostart": True},
+                  "/accept": {"win": accept_key(fixture_model()["wins"][0]),
+                              "accepted": True}}
+        for path, sent in bodies.items():
+            st, _h, _b = req(port, "POST", path, host=host, body=sent,
+                             headers={"Cookie": f"lotto_token={tok}"})
+            need(st == 403, f"POST {path} with the cookie alone: expected 403, got {st}")
+        need(not os.path.exists(serve.autostart_path()) and not os.path.exists(serve.ACCEPTED),
+             "a POST with the cookie alone wrote a file")
         need(stub.calls == 0, "POST /refresh with the cookie alone started a build")
     finally:
         srv.shutdown()
@@ -639,8 +679,11 @@ def no_reflected_headers():
         # handler sees "/a", and the case passes against a server with no
         # header hygiene at all — measured.
         poison = "/a%0d%0aX-Injected:+yes"
-        for method, path in [("GET", poison), ("GET", "/status" + "%0d%0aX-I:+y"),
-                             ("POST", poison)]:
+        # Every one names X-Injected, which the loop looks for; the last two are
+        # answered with a page, not a 404.
+        for method, path in [("GET", poison), ("GET", "/status%0d%0aX-Injected:+y"),
+                             ("POST", poison), ("GET", "/?x=%0d%0aX-Injected:+y"),
+                             ("GET", "/status?x=%0d%0aX-Injected:+y")]:
             st, hdrs, _ = req(port, method, path, host=host,
                                headers={"X-Lotto-Token": "tok"},
                                body={} if method == "POST" else None)
@@ -1333,9 +1376,10 @@ def refresh_reports_the_build():
     # POST /refresh re-invokes that same callable: one cannot both block and
     # raise. The gate is an Event rather than a sleep so the case CONTROLS when
     # the build finishes - a machine under load cannot turn this into a flake.
-    gate = threading.Event()
+    gate, building = threading.Event(), threading.Event()
 
     def gated():
+        building.set()
         gate.wait(30)
         return fixture_model()
 
@@ -1381,6 +1425,9 @@ def refresh_reports_the_build():
             target=lambda: out.update(r=sup.refresh(interval=0.2)), daemon=True
         )
         job.start()
+        # Until the build runs, "still running" below would test nothing and the
+        # second refresh would be the one accepted.
+        need(building.wait(15), "the refresh never started a build")
         job.join(0.6)  # three poll intervals
         need(
             job.is_alive(),
@@ -1418,7 +1465,7 @@ def refresh_reports_the_build():
         # 4. Still blocked when a short budget expires: RUNNING, and neither of
         #    the two verdicts nothing observed.
         gate.clear()
-        running = sup.refresh(timeout=0.5, interval=0.2)
+        running = sup.refresh(timeout=2.0, interval=0.2)  # the POST's budget too
         need(
             running == supervise.REFRESH_RUNNING,
             f"an unfinished build reported {running!r}, expected REFRESH_RUNNING",
@@ -4700,6 +4747,9 @@ def style_is_kept():
     temp_home()
     if broken("style_not_kept"):
         serve.KEPT_HEADERS = serve.SECURITY_HEADERS
+    if broken("style_never_stored"):
+        serve.KEPT_HEADERS = tuple((k, "no-store, " + v if k == "Cache-Control" else v)
+                                   for k, v in serve.KEPT_HEADERS)
     if broken("style_open_to_other_sites"):
         serve.SAME_ORIGIN = ()
     if broken("style_address_fixed"):
@@ -4733,7 +4783,10 @@ def style_is_kept():
         need(low.get("content-type") == "text/css; charset=utf-8",
              f"the stylesheet is served as {low.get('content-type')!r}")
         kept = low.pop("cache-control", "")
-        need("immutable" in kept and "max-age=" in kept and "private" in kept,
+        rules = {d.strip() for d in kept.split(",")}
+        ages = [int(d[8:]) for d in rules if re.fullmatch(r"max-age=\d+", d)]
+        need({"immutable", "private"} <= rules and not {"no-store", "no-cache"} & rules
+             and ages and ages[0] >= 30 * 86400,
              f"the browser may not keep the stylesheet: {kept!r}")
         check_headers({**low, "Cache-Control": "no-store"}, "GET /style.css")
         need(low.get("cross-origin-resource-policy") == "same-origin",
@@ -4968,6 +5021,11 @@ def android_page_wording():
         "error": {"error": {"what": "unreachable", "pools": ["lotto"]},
                   "settings": settings},
         "stale": fixture_model(stale=True),
+        "restored": fixture_model(restored=True),
+        "battery_saver": fixture_model(stale=True, battery_saver=True),
+        **{f"failed_{cause}": {"error": {"what": "archive_results.json", "cause": cause,
+                                         "pools": ["lotto"]}, "settings": settings}
+           for cause in ("unreachable", "refused", "unreadable", "archive")},
         "no_archive": fixture_model(no_archive=True),
         "quiet": fixture_model(sms_quiet={"newest": "2026-07-01", "days": 20}),
         "quiet_none": fixture_model(sms_quiet={"newest": None, "days": None}),
@@ -5645,7 +5703,10 @@ def status_poll_stops_on_error():
     stop = js.find("x.status!==200")
     need(stop != -1, "the poll does not stop on a non-200 answer")
     need(stop < js.find("JSON.parse"), "the poll reads the body before the status")
-    need("return" in js[stop:js.find("JSON.parse")], "the non-200 branch does not return")
+    branch = js[stop:js.find("}", stop)]
+    need("return" in branch, "the non-200 branch does not return")
+    need("again(" not in branch and "setTimeout" not in branch,
+         "the non-200 branch asks again")
 
 
 def unstarted_refresh_fails():
@@ -5946,7 +6007,8 @@ def status_poll_survives_a_hang():
     need("x.ontimeout=again" in body, "a timed-out request does not ask again")
     need("asked.abort()" in body and "clearTimeout(timer)" in body,
          "a new poll does not replace the one before it")
-    need('addEventListener("visibilitychange"' in js,
+    need(re.search(r'addEventListener\("visibilitychange",function\(\)\{\s*'
+                   r"if\(!document\.hidden&&\(busy\|\|lost\)\)poll\(\)\}\)", js),
          "a page back on the screen does not ask at once")
 
 
@@ -6051,6 +6113,7 @@ BREAKS = {
     "android_tray_heading": "android_page_wording",
     "android_notice_desktop_words": "android_page_wording",
     "android_js_wires_switches": "android_page_wording",
+    "restored_says_tray": "android_page_wording",
     "oldest_first": "latest_first_and_sortable",
     "iso_dates_shown": "dates_read_as_words",
     "sort_reads_the_words": "dates_read_as_words",
@@ -6060,6 +6123,7 @@ BREAKS = {
     "no_icon": "app_icon_in_page",
     "no_font": "typeface_in_page",
     "style_not_kept": "style_is_kept",
+    "style_never_stored": "style_is_kept",
     "style_address_fixed": "style_is_kept",
     "style_open_to_other_sites": "style_is_kept",
     "warning_in_a_tab": "tabs_never_hide_a_warning",
@@ -6091,12 +6155,16 @@ BREAKS = {
     "blank_numbers_cell": "numbers_chosen_and_drawn",
     "disclaimer_with_data_only": "disclaimer_on_every_state",
     "host_endswith": "host_allowlist",
+    "host_any_port": "host_allowlist",
+    "post_answer_bare": "host_allowlist",
     "no_security_headers": "host_allowlist",
     "cors_echoes_origin": "host_allowlist",
     "token_exempt_refresh": "token_required",
+    "origin_startswith": "token_required",
     "get_token_unchecked": "android_routes_need_token",
     "cookie_ignored": "android_routes_need_token",
     "post_takes_cookie": "android_routes_need_token",
+    "cookie_writes": "android_routes_need_token",
     "token_default_on": "desktop_get_needs_no_token",
     "metered_rebuilds": "android_return_rule",
     "interval_ignored": "android_return_rule",
@@ -6111,6 +6179,7 @@ BREAKS = {
     "settings_write_one_key": "wifi_choice_stored",
     "wifi_choice_unmarked": "wifi_choice_stored",
     "reflect_path": "no_reflected_headers",
+    "query_in_a_header": "no_reflected_headers",
     "blank_money_cell": "uncheckable_not_a_loss",
     "dash_for_unscorable": "uncheckable_not_a_loss",
     "drop_unscorable_rows": "uncheckable_not_a_loss",
@@ -6205,6 +6274,7 @@ BREAKS = {
     "font_unchecked": "page_values_escaped",
     "missing_date_as_none": "missing_dates_in_words",
     "poll_rearms_on_error": "status_poll_stops_on_error",
+    "poll_refusal_rearms": "status_poll_stops_on_error",
     "busy_refresh_not_followed": "refresh_button_answers",
     "stale_page_declined": "refresh_button_answers",
     "lost_server_declined": "refresh_button_answers",
@@ -6222,6 +6292,7 @@ BREAKS = {
     "archive_blamed_on_site": "failure_said_in_words",
     "battery_saver_unnamed": "failure_said_in_words",
     "poll_without_timeout": "status_poll_survives_a_hang",
+    "wake_does_not_ask": "status_poll_survives_a_hang",
     "failure_not_retried": "android_return_rule",
     "failure_not_passed": "android_return_state",
 }
@@ -6465,6 +6536,9 @@ def apply_render_breaks():
 
         page._periods_section = zero_month
     real_notice, real_archive = page._notice, page._archive_section
+    if broken("restored_says_tray"):
+        page._notice = lambda m: real_notice(m).replace(
+            "The app is checking for", "The tray is checking for")
     if broken("no_dump_hides_folder"):
         page._notice = lambda m: real_notice({k: v for k, v in m.items() if k != "data_dir"})
     if broken("no_dump_inspect_advice"):
@@ -6513,6 +6587,11 @@ def apply_render_breaks():
             f"<td>{page._e(iso)}{after}</td>" if not iso else real_date_cell(iso, after, cls))
     if broken("poll_rearms_on_error"):
         page.JS = page.JS.replace("if(x.status!==200)", "if(false)")
+    if broken("poll_refusal_rearms"):
+        page.JS = page.JS.replace('"the page to try again.");return}',
+                                  '"the page to try again.");again();return}')
+    if broken("wake_does_not_ask"):
+        page.JS = page.JS.replace("if(!document.hidden&&(busy||lost))", "if(false)")
     if broken("poll_without_timeout"):
         page.JS = page.JS.replace("x.timeout=10000;", "")
     if broken("url_pushstate"):
@@ -6555,13 +6634,17 @@ def main(argv):
             return 2
         only = only or need_case
         print(f"RED TEST: break={BREAK} — {need_case} is expected to FAIL\n")
+    if only and only not in [c[0] for c in CASES]:
+        print(f"unknown case {only!r}; --list shows them all")
+        return 2
     apply_render_breaks()
 
-    failures = 0
+    failures = ran = 0
     unproven = ""  # why a red under --break is not the break's own
     for name, inv, fn in CASES:
         if only and name != only:
             continue
+        ran += 1
         try:
             fn()
             print(f"  PASS  {inv}  {name}")
@@ -6588,7 +6671,7 @@ def main(argv):
             return 0
         print(f"\nRED TEST DID NOT GO RED: {BREAKS[BREAK]} passed with {BREAK} applied")
         return 1
-    print(f"\n{len(CASES) - failures}/{len(CASES)} cases passed")
+    print(f"\n{ran - failures}/{ran} cases passed")
     return 1 if failures else 0
 
 

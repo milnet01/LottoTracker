@@ -383,9 +383,10 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   *Test:* `tools/verify_page.py::android_routes_need_token`, which starts
   `make_server(..., token_on_every_route=True)` on `fixture_model()` and requests
   each route bare, with a wrong cookie, with a wrong header, with the right
-  cookie alone and with the right header alone; and `POST /refresh` with the
-  right cookie and no header, which gets `403`. Red under `--break`
-  `get_token_unchecked`, `cookie_ignored` and `post_takes_cookie`.
+  cookie alone and with the right header alone; and each POST route with the
+  right cookie and no header, which gets `403` and writes nothing. Red under
+  `--break` `get_token_unchecked`, `cookie_ignored`, `post_takes_cookie` and
+  `cookie_writes`.
   *Breaks when:* `do_GET` checks the token only for POST, or reads the cookie
   but not the header, or the reverse, or a POST accepts the cookie.
 
@@ -446,7 +447,7 @@ spec (`grep -oh "INV-[0-9]\+" docs/specs/*.md | sort -t- -k2 -n | tail -1` →
   "KDE Connect", "python3" or "autostart" in any letter case, in every notice
   state `fixture_model()` can produce.
   *Test:* `tools/verify_page.py::android_page_wording`; red under `--break`
-  `android_tray_heading`, `android_notice_desktop_words` and
+  `android_tray_heading`, `android_notice_desktop_words`, `restored_says_tray` and
   `android_js_wires_switches`.
   *Breaks when:* `page.py` gains a desktop sentence with no `platform` branch.
 

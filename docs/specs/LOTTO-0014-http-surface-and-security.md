@@ -410,8 +410,8 @@ names only what the splits moved.
   rules are part of this invariant rather than free-floating prose in §4.4,
   because §11 assigns them to its case and an implementer building from §5 alone
   would otherwise ship neither.
-  *Test:* `tools/verify_page.py`, case `host_allowlist` — **five** `Host`
-  values — seven, once the good ones below are counted — with every host string
+  *Test:* `tools/verify_page.py`, case `host_allowlist` — the `Host`
+  values below, with every host string
   built from **the port the case actually bound**, never the literal 4322. The case binds an ephemeral free port like every other
   case, so hard-coded values would silently stop being poison: against a server
   on port 5000, `evil.example.127.0.0.1:4322` does not satisfy
@@ -421,12 +421,14 @@ names only what the splits moved.
   has two entries and §4.2 requires a lowercased comparison, so a case carrying
   only the numeric lowercase form passes against a server that allowlists
   `127.0.0.1` alone, case-sensitively — which 421s the URL a user actually
-  types. That makes seven values in all. The four poisons must each draw
+  types. The poisons must each draw
   421 — `evil.example:<port>` (defeats a port-only check),
   `127.0.0.1.evil.example:<port>` (defeats `startswith`),
-  `evil.example.127.0.0.1:<port>` (defeats `endswith`), and **no `Host` header at
-  all** (defeats trusting absence). §4.2's table maps each to the comparison it catches; without all four,
-  a weakened check passes. Sending no `Host` needs a raw socket or
+  `evil.example.127.0.0.1:<port>` (defeats `endswith`), `127.0.0.1` alone and on
+  another port (defeat a name-only check, break `host_any_port`), and **no `Host`
+  header at all** (defeats trusting absence). Without all of them,
+  a weakened check passes. The security headers are read on every answer of the
+  case, accepted POSTs included (break `post_answer_bare`). Sending no `Host` needs a raw socket or
   `http.client.HTTPConnection(..., skip_host=1)` — `urllib` supplies one
   automatically, so a case written the obvious way silently tests nothing here.
   The good request is what stops the case passing against a server that answers
@@ -457,9 +459,10 @@ names only what the splits moved.
   token returns 403 and changes nothing: no file is written and no rebuild is
   started. ("Nothing on disk" alone is unfalsifiable for `/refresh`, which
   writes nothing even when it succeeds.)
-  *Test:* `tools/verify_page.py`, case `token_required` — five POSTs, all with
+  *Test:* `tools/verify_page.py`, case `token_required` — these POSTs, all with
   a valid `Host`: no token (403), a wrong token (403), a wrong `Origin` with the
-  right token (403, §4.2's table), the right token with no `Origin` (accepted —
+  right token (403, §4.2's table), near misses of our own origin and `null` (403,
+  break `origin_startswith`), the right token with no `Origin` (accepted —
   the tray's own case), and the right token with `Origin: http://127.0.0.1:<port>`
   (accepted — the browser's own case, and the row that stops a handler which
   403s *every* present `Origin` from passing while every in-page toggle fails).
@@ -539,7 +542,9 @@ names only what the splits moved.
   with `application/json` and `no-store`, so the assertion could never pass. And
   the expected name set is **per response shape**, not one fixed list, because
   §4.1 gives a 421, a 404 and a 405 no `Content-Type` and gives a 405 an `Allow`
-  header the others do not have.
+  header the others do not have. `GET /` and `GET /status` are also asked with the
+  poison in the query, so a page that is served is tested too (break
+  `query_in_a_header`).
   **Asserting the absence of that one name is the tautology this case exists to
   avoid**, and it is the shape an implementer naturally writes: a handler that
   reflects `self.path` *raw* into a header — the likelier defect, since it

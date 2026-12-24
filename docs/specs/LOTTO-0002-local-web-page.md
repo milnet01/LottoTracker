@@ -1554,7 +1554,7 @@ them unqualified.
   On the phone the port changes with each start of the app, so a kept copy
   serves the loads of one run.
   *Test:* `tools/verify_page.py`, case `style_is_kept`. Breaks
-  `style_not_kept`, `style_address_fixed` and `style_open_to_other_sites`
+  `style_not_kept`, `style_never_stored`, `style_address_fixed` and `style_open_to_other_sites`
   (LOTTO-0014 §4.1's header on it).
   *Breaks when:* the page itself becomes storable, or the address stops following
   the content.
@@ -1677,7 +1677,8 @@ them unqualified.
   limit and a timeout asks again, a newer `poll()` replaces an older one, and a
   page returning to the screen while waiting asks at once.
   *Test:* `tools/verify_page.py`, case `status_poll_survives_a_hang`, which reads
-  the script; **nothing** runs it. Break `poll_without_timeout`.
+  the script; **nothing** runs it. Breaks `poll_without_timeout` and
+  `wake_does_not_ask`.
   *Breaks when:* the timeout or the `visibilitychange` listener is dropped.
 
 ## 6. Failure modes
@@ -2002,10 +2003,10 @@ LOTTO-0014 §8.)
 | INV-138 only a settled draw's prize table is remembered | `tools/verify_page.py::only_settled_tables_kept` — red-tested by `--break recent_table_kept`, `--break empty_table_kept` and `--break old_table_trusted` |
 | §4.2 a build whose thread cannot start is a failed refresh | `tools/verify_page.py::unstarted_refresh_fails` — red-tested by `--break failed_start_keeps_building` |
 | INV-139 a failed check said in plain words | `tools/verify_page.py::failure_said_in_words` — red-tested by `--break raw_network_error`, `--break battery_saver_unnamed` and `--break archive_blamed_on_site`. Reading Android's own Battery Saver switch is checked by **nothing** but the phone |
-| INV-140 a hung request never ends the poll | `tools/verify_page.py::status_poll_survives_a_hang` — red-tested by `--break poll_without_timeout`. It reads the script; **nothing** runs it in a browser |
+| INV-140 a hung request never ends the poll | `tools/verify_page.py::status_poll_survives_a_hang` — red-tested by `--break poll_without_timeout` and `--break wake_does_not_ask`. It reads the script; **nothing** runs it in a browser |
 | INV-96 only a woff2 `data:` address reaches the stylesheet; `draws_remaining` escaped | `tools/verify_page.py::page_values_escaped` — red-tested by `--break font_unchecked` |
 | §4.5 a missing draw or claim date said in words, never `None` or `9999` | `tools/verify_page.py::missing_dates_in_words` — red-tested by `--break missing_date_as_none` |
-| §6 the `/status` poll stops on any answer but 200 | `tools/verify_page.py::status_poll_stops_on_error` — red-tested by `--break poll_rearms_on_error`. It reads the script; **nothing** runs it in a browser |
+| §6 the `/status` poll stops on any answer but 200 | `tools/verify_page.py::status_poll_stops_on_error` — red-tested by `--break poll_rearms_on_error` and `--break poll_refusal_rearms`. It reads the script; **nothing** runs it in a browser |
 | §6 a failed first build draws the Refresh button its notice names | `tools/verify_page.py::first_failure_offers_refresh` — red-tested by `--break first_failure_no_button` |
 | §6 a dump with no ticket shows only a notice naming why | `tools/verify_page.py::empty_dump_names_why`, which calls `build_model()` over an empty throwaway dump — red-tested by `--break no_tickets_notice_dropped` |
 | INV-24 the port comes from `$PORT`, then `$LOTTO_PORT`, then 4322, and a bad non-empty value exits | `tools/verify_page.py::port_from_environment` — which also covers `supervise.py`'s matching precedence and its opposite policy on a bad value (LOTTO-0013 §4.5) |
@@ -2019,7 +2020,7 @@ LOTTO-0014 §8.)
 | INV-86 a centred column at 75% of the window, turning to cards when narrow | `tools/verify_page.py::page_follows_window_width` — red-tested by `--break capped_width` and `--break no_cards`. **Nothing** measures a table against a real window |
 | INV-87 the tab icon on every page state, with no route for it | `tools/verify_page.py::app_icon_in_page` — red-tested by `--break no_icon` |
 | INV-96 the page's own typeface, with a system fallback | `tools/verify_page.py::typeface_in_page` — red-tested by `--break no_font`. **Nothing** judges the look |
-| INV-143 the stylesheet kept, the page never | `tools/verify_page.py::style_is_kept` — red-tested by `--break style_not_kept`, `--break style_address_fixed` and `--break style_open_to_other_sites`. A browser using its copy was seen by hand in Chrome, 2026-12-23 |
+| INV-143 the stylesheet kept, the page never | `tools/verify_page.py::style_is_kept` — red-tested by `--break style_not_kept`, `--break style_never_stored`, `--break style_address_fixed` and `--break style_open_to_other_sites`. A browser using its copy was seen by hand in Chrome, 2026-12-23 |
 | INV-97 a win's balls say what matched, by the engine's rule | `tools/verify_page.py::matched_balls_marked` — red-tested by three breaks |
 | INV-98 a period's bars draw its figures, and a zero draws nothing | `tools/verify_page.py::period_bars_say_the_figures` — red-tested by `--break bars_ignore_zero`. **Nothing** judges the look |
 | INV-100 a table's dates read as words and sort on their ISO form | `tools/verify_page.py::dates_read_as_words` — red-tested by `--break iso_dates_shown` and `--break sort_reads_the_words` |
