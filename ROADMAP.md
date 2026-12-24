@@ -1,6 +1,6 @@
 <!-- ants-roadmap-format: 1 -->
 <!-- Generated from the Ants Terminal roadmap store. Edit it with roadmap_log; hand edits are discarded by the next write. -->
-<!-- ants-roadmap-id-high-water: LOTTO=188 -->
+<!-- ants-roadmap-id-high-water: LOTTO=191 -->
 
 # ROADMAP — LottoTracker
 
@@ -1461,6 +1461,12 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   now refuses every time. Also look at how a listed but undrawn row reads
   (backfill.py), and whether a short feed page can end the read early
   (history.py).
+  Looked 2026-12-24 04:21, into a throwaway folder: Fetch older results
+  completed for every game and year, and every draw already held matched.
+  No listed row lacked a link, a ball list or numbers, so the site does
+  not list undrawn draws; a linked past row with no numbers can count as
+  unread in backfill.parse_page(). Still open: that change, and the short
+  feed page (history.py).
   **Layman:** One look at the live results site is needed to be sure fetching older results still works.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -1507,6 +1513,33 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Kind: test.
   Source: review-code-2026-12-23.
   Priority: 3 — set by the review's calibrated severity.
+
+- 📋 [LOTTO-0189] **A long message thread must be read to its end.**
+  watch_sms.py asks each thread once for 200 messages, then marks it
+  collected. Also: --once reports success while the list still grows, the
+  saved mark reaches the disk before the messages do, and a failed print
+  can leave the watcher collecting nothing.
+  **Layman:** If the bank's message thread is very long, a first import over Wi-Fi could miss the oldest tickets.
+  Kind: fix.
+  Source: review-code-2026-12-24.
+  Priority: 2 — older tickets could be missed silently on a first import.
+
+- 📋 [LOTTO-0190] **A cable import must not count a ticket twice.**
+  tools/import_adb.py carries over a record the new stream holds in full,
+  and repeats within the phone's own list are kept.
+  **Layman:** A message cut short by an earlier cable import could be kept beside its whole version, so the ticket counts twice.
+  Kind: fix.
+  Source: review-code-2026-12-24.
+  Priority: 2 — the merge added by LOTTO-0170 can double a ticket.
+
+- 📋 [LOTTO-0191] **A board or prize page that is short must not read as a loss.**
+  history.py scores a board with too few numbers; check.py scores two
+  matches as a loss when a page lacks its Division 8 row, and its terminal
+  report prints R0.00 when no ticket could be read.
+  **Layman:** A ticket with a number missing, or a prize page with a row missing, could show as won nothing.
+  Kind: fix.
+  Source: review-code-2026-12-24.
+  Priority: 2 — breaks the rule that no data never reads as did not win.
 
 ## Core
 
