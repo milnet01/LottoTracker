@@ -146,7 +146,9 @@ def alive(pid):
 
 
 def stop_and_check_reaped(proc, roles):
-    proc.send_signal(signal.SIGTERM)
+    """End the AppImage, if it still runs, and require its children gone too."""
+    if proc.poll() is None:
+        proc.send_signal(signal.SIGTERM)
     try:
         proc.wait(timeout=REAP_TIMEOUT)
     except subprocess.TimeoutExpired:
@@ -158,7 +160,7 @@ def stop_and_check_reaped(proc, roles):
     left = [r for r, p in roles.items() if alive(p)]
     for r in left:
         os.kill(roles[r], signal.SIGKILL)
-    need(not left, f"SIGTERM left {left} running")
+    need(not left, f"the AppImage ended and left {left} running")
 
 
 def env_report(pid, launched):
@@ -241,9 +243,9 @@ def run_with_data(appimage, scratch):
             time.sleep(WATCH_WAIT)
             need(alive(roles["watch"]), "the watcher died at start (is dbus or gi bundled?)")
             env_report(roles["watch"], env)
+            need(proc.poll() is None, f"the AppImage ended by itself (exit {proc.returncode})")
         finally:
-            if proc.poll() is None:
-                stop_and_check_reaped(proc, roles or children_by_role(proc.pid))
+            stop_and_check_reaped(proc, roles or children_by_role(proc.pid))
     with open(os.path.join(data, "lotto_sms_raw.txt"), "rb") as fh:
         need(fh.read() == before, "the watcher wrote into the copied dump: was the phone reachable?")
     want = source_rows()
@@ -270,9 +272,9 @@ def run_without_data(appimage, scratch):
             need(data in html, f"the notice does not name {data}")
             need("<table " not in html and "<table>" not in html,
                  "a table renders beneath the no-messages notice")
+            need(proc.poll() is None, f"the AppImage ended by itself (exit {proc.returncode})")
         finally:
-            if proc.poll() is None:
-                stop_and_check_reaped(proc, roles or children_by_role(proc.pid))
+            stop_and_check_reaped(proc, roles or children_by_role(proc.pid))
 
 
 def preconditions(appimage):

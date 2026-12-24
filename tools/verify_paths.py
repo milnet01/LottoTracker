@@ -72,22 +72,25 @@ def data_paths():
         need(not os.path.exists(EXPECT), "importing the modules created the data folder")
 
 
+def paths_with(old, new):
+    """Import paths.py with `old` replaced: its paths are fixed at import, so a
+    break puts its defect into the source."""
+    import types
+    src = open(os.path.join(ROOT, "paths.py")).read()
+    if old not in src:
+        raise RuntimeError("BREAK ANCHOR GONE: paths.py changed")
+    mod = types.ModuleType("paths")
+    mod.__file__ = os.path.join(ROOT, "paths.py")
+    exec(compile(src.replace(old, new), mod.__file__, "exec"), mod.__dict__)
+    sys.modules["paths"] = mod
+
+
 def data_override():
-    # Each break puts its defect into the source and imports that, since paths
-    # are fixed at import (as android_form does).
     anchor = {"override_ignored": ('_absolute_env("LOTTO_DATA_DIR")', "None"),
               "relative_xdg_kept": ('_absolute_env("XDG_DATA_HOME")',
                                     'os.environ.get("XDG_DATA_HOME")')}.get(BREAK)
     if anchor:
-        import types
-        src = open(os.path.join(ROOT, "paths.py")).read()
-        if anchor[0] not in src:
-            raise RuntimeError("BREAK ANCHOR GONE: paths.py changed")
-        mod = types.ModuleType("paths")
-        mod.__file__ = os.path.join(ROOT, "paths.py")
-        exec(compile(src.replace(anchor[0], anchor[1]), mod.__file__, "exec"),
-             mod.__dict__)
-        sys.modules["paths"] = mod
+        paths_with(*anchor)
     import paths
     need(paths.DATA == EXPECT, f"paths.DATA is {paths.DATA}, want {EXPECT}")
     need(os.path.dirname(paths.DUMP) == EXPECT, f"paths.DUMP is {paths.DUMP}")
@@ -110,17 +113,8 @@ def resources_from_bundle():
 
 def android_form():
     if BREAK == "android_data_is_code":
-        # LOTTO-0106 INV-128's defect: DATA tests FROZEN alone. Paths are fixed
-        # at import, so the defect is put into the source and that is imported.
-        import types
-        src = open(os.path.join(ROOT, "paths.py")).read()
-        if "if FROZEN or ANDROID else" not in src:
-            raise RuntimeError("BREAK ANCHOR GONE: paths.py changed")
-        mod = types.ModuleType("paths")
-        mod.__file__ = os.path.join(ROOT, "paths.py")
-        exec(compile(src.replace("if FROZEN or ANDROID else", "if FROZEN else"),
-                     mod.__file__, "exec"), mod.__dict__)
-        sys.modules["paths"] = mod
+        # LOTTO-0106 INV-128's defect: DATA tests FROZEN alone.
+        paths_with("if FROZEN or ANDROID else", "if FROZEN else")
     import paths
     need(paths.ANDROID and not paths.FROZEN, "sys.platform 'android' is not read as Android")
     here = os.path.realpath(ROOT)
@@ -280,6 +274,10 @@ def host_env():
 
 
 def state_writes():
+    if BREAK == "write_no_fsync":
+        paths_with("os.fsync(fh.fileno())", "pass")
+    import contextlib
+    import io
     import json
     import stat
     import backfill, serve, supervise, watch_sms  # noqa: E401
@@ -290,6 +288,24 @@ def state_writes():
            "pool_id": 0, "line": "A", "date": "2026-07-01"}
     store = json.dumps({"version": 1, "accepted": [key]})
     backfill.build = lambda years=None: {}
+
+    def keep_model():
+        """It never raises: a write that failed is said on stderr instead."""
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said):
+            serve.keep_model(paths.MODEL, {"entries": []}, "2026-07-01")
+        if said.getvalue():
+            raise OSError(said.getvalue())
+
+    if BREAK == "model_written_in_place":
+        real_write = paths.write_atomic
+
+        def in_place(path, text):
+            if path != paths.MODEL:
+                return real_write(path, text)
+            with open(path, "w") as fh:
+                fh.write(text)
+        paths.write_atomic = in_place
     # (name, the file it replaces, what that file held, the write)
     writers = [
         ("supervise._write_warned", supervise.expiry_state_path(), "{}",
@@ -301,6 +317,9 @@ def state_writes():
         ("serve.write_settings", supervise.settings_path(), "{}",
          lambda: serve.write_settings({"open_on_start": True})),
         ("backfill.write_archive", backfill.ARCHIVE, "{}", backfill.write_archive),
+        ("watch_sms.write_caught_up", watch_sms.caught_up_path(watch_sms.DUMP), "1",
+         lambda: watch_sms.write_caught_up(5, watch_sms.DUMP)),
+        ("serve.keep_model", paths.MODEL, "{}", keep_model),
     ]
     real_fsync = os.fsync
     for name, path, old, write in writers:
@@ -311,16 +330,13 @@ def state_writes():
 
         def fsync(fd):
             modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
-            if BREAK != "write_no_fsync":
-                real_fsync(fd)
+            real_fsync(fd)
 
         os.fsync = fsync
         try:
             write()
         finally:
             os.fsync = real_fsync
-        if BREAK == "write_no_fsync":
-            modes = []
         need(modes, f"{name}: nothing was fsynced before the rename")
         need(modes[0] == 0o600, f"{name}: the new file was {oct(modes[0])} "
              "when its bytes reached the disk, not 0600")
@@ -616,6 +632,7 @@ BREAKS = {
     "android_data_is_code": "android_form",
     "phone_import_unlisted": "phone_sources",
     "write_no_fsync": "state_writes",
+    "model_written_in_place": "state_writes",
     "created_open": "private_files",
     "existing_left_open": "private_files",
     "users_folder_closed": "private_files",

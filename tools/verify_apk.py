@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -102,10 +103,11 @@ def digest(content):
     return hashlib.sha256(content).hexdigest()
 
 
-def local_data():
-    """The digests of this machine's own data files; empty on a fresh clone."""
-    files = [os.path.join(ROOT, n) for n in DATA_FILES]
-    files += glob.glob(os.path.join(ROOT, DATA_FOLDER, "**"), recursive=True)
+def local_data(root=ROOT):
+    """The digests of the data files in `root`, by default this machine's own;
+    empty on a fresh clone."""
+    files = [os.path.join(root, n) for n in DATA_FILES]
+    files += glob.glob(os.path.join(root, DATA_FOLDER, "**"), recursive=True)
     digests = set()
     for path in files:
         if os.path.isfile(path) and os.path.getsize(path) >= MIN_CONTENT:
@@ -205,8 +207,13 @@ def main(argv):
             raise Fail(f"no {APP_PYTHON} in the APK, so its Python was not checked")
         known = local_data()
         if broken == "known_content":
-            found.append(("assets/notes.bin", b"planted"))
-            known = known | {digest(b"planted")}
+            # A data file in a scratch folder, so local_data() must find it.
+            planted = b"planted " * MIN_CONTENT
+            found.append(("assets/notes.bin", planted))
+            with tempfile.TemporaryDirectory() as root:
+                with open(os.path.join(root, "accepted.json"), "wb") as out:
+                    out.write(planted)
+                known = known | local_data(root)
         elif not known:
             print("  NOTE  this folder holds no data file, so no content was compared")
         leaks = data_leaks(found, python_sources(), known)

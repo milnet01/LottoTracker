@@ -405,8 +405,8 @@ project's modules, because every path is fixed at import.
   and started from there with a data folder holding copies of the real dump,
   archive and cache, serves a page with as many entry rows (`tr[data-pool]`) as a source
   checkout's page over the same files; its watcher is still alive after
-  `SmsWatch.died_early()`'s wait; and `SIGTERM` to it leaves neither
-  child running.
+  `SmsWatch.died_early()`'s wait; it runs until it is stopped; and `SIGTERM`
+  to it leaves neither child running.
   *Test:* `tools/verify_appimage.py`, local lane only, run by hand and before a
   release. It starts the AppImage in the desktop session: with
   `QT_QPA_PLATFORM=offscreen` Qt reports no system tray, and `tray.main()`
