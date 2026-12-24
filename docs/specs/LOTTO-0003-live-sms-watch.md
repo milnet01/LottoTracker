@@ -186,10 +186,16 @@ bank notice sitting on top of a ticket — invisible to the snapshot, because
 which this design does not repeal).
 
 Both are closed by asking: `requestConversation(thread, 0, 200)`, whose answer
-arrives as `conversationUpdated` signals. **Which threads get asked is the part
-that needs a bound.** 543 of the phone's 2,325 threads match the filter — the
-bank sends from many shortcodes — so asking all of them for 200 messages each
-would move a hundred thousand messages on every start.
+arrives as `conversationUpdated` signals. The two numbers are a start and an
+end counted from the thread's newest message, and nothing from the end on is
+sent. So a thread that owes more is asked for its next range, `(200, 400)` and
+on, while the last one came back full and its oldest message is still newer
+than the bound below (INV-190). An answer is full once as many messages of the
+thread have come as the range's end, wanted by the filter or not. **Which
+threads get asked is the part that needs a bound.** 543 of the phone's 2,325
+threads match the filter — the bank sends from many shortcodes — so asking all
+of them for 200 messages each would move a hundred thousand messages on every
+start.
 
 `pull_targets()` asks only for threads that have **moved**: whose newest
 message is newer than the date everything has been collected up to
@@ -205,14 +211,16 @@ each thread's newest message before the history underneath is asked for, so a
 catch-up cut short would find its own records newer than everything it still
 owed. `sms_caught_up.json`, beside the dump, holds the date a catch-up last
 **completed** up to: the newest date in the list it read, saved once every
-request is sent and the phone has been quiet, and only if that list had
-stopped growing rather than been cut off by `CATCHUP_CAP`. The bound is the
-lower of that date and `high_water()`, so a dump deleted or put back from an
-older copy lowers it. With no saved date the bound is `high_water()`, saved at
-once: a first catch-up that is cut short then starts from the same place, and
-an install that has no such file asks for no more than its dump lacks. "The
-phone has been quiet" is not proof that it answered: a phone that drops off
-the network while the KDE Connect daemon stays up is not noticed (INV-160).
+request is sent and the phone has been quiet, and only if that list had stopped
+growing rather than been cut off by `CATCHUP_CAP`. The bound is the lower of
+that date and `high_water()`, so a dump deleted or put back from an older copy
+lowers it. With no saved date the bound is `high_water()`, saved at once: a
+first catch-up that is cut short then starts from the same place, and an
+install that has no such file asks for no more than its dump lacks. The dump is
+synced to the disk before that date is saved, so a power cut cannot keep the
+date and lose the messages. "The phone has been quiet" is not proof that it
+answered: a phone that drops off the network while the KDE Connect daemon stays
+up is not noticed (INV-160).
 
 **An empty dump has no high-water mark, and the bound deliberately opens.**
 `high_water()` returns `0` for a missing or empty file, so every matching
@@ -222,11 +230,12 @@ to nothing would make the cable mandatory again for exactly the case that has
 no other route. The bound is a steady-state economy, not a rule about the
 first run.
 
-**The requests are paced.** Sent back to back, a first run's requests
-flooded `kdeconnectd`, which crashed about a minute in (verify-delivery,
-2026-11-28). `pull_history()` queues them, and each two-second tick sends
-`PULL_PER_TICK` of them — three, a chosen rate rather than a measured safe
-one. The replies are held while the catch-up runs and written once per tick,
+**The requests are paced.** Sent back to back, a first run's requests flooded
+`kdeconnectd`, which crashed about a minute in (verify-delivery, 2026-11-28).
+`pull_history()` queues them, and each two-second tick sends `PULL_PER_TICK` of
+them — three, a chosen rate rather than a measured safe one. A further range
+joins the same queue, so it adds no timer and a thread never has two answers in
+hand. The replies are held while the catch-up runs and written once per tick,
 so a 200-message reply costs one dump read rather than one per message
 (LOTTO-0121).
 
@@ -398,8 +407,13 @@ An `ImportError` is the other thing entirely (nothing will ever work) and is
 re-raised so `main()` still names the cable, which is what INV-36 asserts.
 
 **`--once` ending before its catch-up finished raises rather than exiting 0**,
-since exiting 0 there would be this project's cardinal failure by the shortest
-road. It stops waiting once `CATCHUP_CAP` has passed since it began.
+a conversation list still growing at `CATCHUP_CAP` included, since exiting 0
+there would be this project's cardinal failure by the shortest road. It stops
+waiting once `CATCHUP_CAP` has passed since it began.
+
+**A line that cannot be printed is dropped** (`say()`). GLib removes a timer
+whose callback raised, so one print onto a full disk would otherwise stop
+every later catch-up while the process still looked alive.
 
 **SIGTERM ends the main loop, not the process.** The tray stops the watcher
 with it, and `run()` writes the replies it still holds before it returns.
@@ -474,19 +488,22 @@ object sets every field when it is made (LOTTO-0137).
   table — "no data" reading as "did not win" (INV-26).
 - **INV-39** — A KDE Connect that goes away is said so, and is **reached for
   again** until it answers — not sooner than `RETRY_EVERY` after it went,
-  unless it is seen back first (LOTTO-0120); the catch-up then re-runs against a bound re-read at
-  that moment (INV-160), not the one the process started with. A daemon that is merely
-  not ready yet never kills the watcher — only an absent `dbus-python` does
-  (INV-36), and the two must not share a path.
+  unless it is seen back first (LOTTO-0120); the catch-up then re-runs against
+  a bound re-read at that moment (INV-160), not the one the process started
+  with. A daemon that is merely not ready yet never kills the watcher — only an
+  absent `dbus-python` does (INV-36), and the two must not share a path. Nor
+  does a line it cannot print end the watcher or its timer.
 - **INV-88** — A conversation list still empty has not finished filling. The
   catch-up waits for it until `CATCHUP_CAP`, and `--once` that reaches the cap
-  with an empty list exits non-zero rather than reporting nothing to collect.
+  with an empty list, or one still growing, exits non-zero rather than reporting
+  a finished catch-up. The listening form says a list was still growing.
   `find_lotto_sms.py` waits the same way up to its own `SETTLE_CAP`, then exits
   non-zero saying nothing was checked.
   Added 2026-11-02 (LOTTO-0088).
   *Test:* `tools/verify_watch.py::empty_list_is_not_finished` covers
-  `discovery_settled()`. **`--once`'s non-zero exit needs a live daemon and no
-  case runs it.** `::inspection_reads_a_whole_list` covers
+  `discovery_settled()`. `::once_says_the_list_was_cut` covers a list still
+  growing (red under `LOTTO_BREAK=cut_list_is_whole`). **No case runs
+  `--once` against an empty list.** `::inspection_reads_a_whole_list` covers
   `find_lotto_sms.py` (red under `LOTTO_BREAK=empty_list_settles`).
   *Breaks when:* "unchanged for `QUIET` seconds" is read as finished at a count
   of zero, which is what `--once` did on 2026-11-02: "0 threads ... 0 written",
@@ -507,16 +524,26 @@ object sets every field when it is made (LOTTO-0137).
   and `QUIET` has passed (LOTTO-0121).
   *Test:* `tools/verify_watch.py::history_requests_are_paced`,
   `::history_replies_read_the_dump_once`.
-- **INV-160** — A catch-up that is cut short never raises the date the next
-  one starts from, whether KDE Connect went away, a write failed or the
-  process ended. That date rises only when a catch-up completes. A dump with
-  no saved date is bounded by its newest record. SIGTERM writes the replies
-  still held (LOTTO-0170).
+- **INV-160** — A catch-up that is cut short never raises the date the next one
+  starts from, whether KDE Connect went away, a write failed or the process
+  ended. That date rises only when a catch-up completes. A dump with no saved
+  date is bounded by its newest record. The date is saved only once the
+  messages it speaks for are synced to the disk. SIGTERM writes the replies still held
+  (LOTTO-0170).
   *Test:* `tools/verify_watch.py::interrupted_catch_up_is_finished`,
-  `::stop_signal_writes_what_is_held`.
+  `::stop_signal_writes_what_is_held`, `::append_is_on_disk_before_the_mark`.
   *Breaks when:* the bound is the dump's newest record alone
-  (`LOTTO_BREAK=mark_is_dump_newest`), or SIGTERM keeps its default
-  (`LOTTO_BREAK=sigterm_kills`).
+  (`LOTTO_BREAK=mark_is_dump_newest`), SIGTERM keeps its default
+  (`LOTTO_BREAK=sigterm_kills`), or the append is not synced
+  (`LOTTO_BREAK=append_not_synced`).
+- **INV-190** — A thread asked for history is asked range by range until a
+  range comes back short or reaches the date everything has been collected up
+  to (INV-160). A range is asked only once the one before it came back full,
+  so never past the messages KDE Connect holds.
+  *Test:* `tools/verify_watch.py::long_thread_is_read_to_its_end`.
+  *Breaks when:* a thread is asked once only
+  (`LOTTO_BREAK=first_range_only`), which loses every older ticket of a long
+  thread and then records it as collected.
 
 ## 6. Failure modes
 
@@ -647,16 +674,18 @@ unique across all 953.
 One extra Python process, idle in a GLib main loop. Startup **polls** the
 phone's conversation list every two seconds until it stops growing, then
 consumes it once — 21 seconds against a warm KDE Connect daemon, up to about
-twelve minutes against a cold one that must fill it first (§4.1), so five
-reads of the list warm and a few hundred cold — plus one 200-message history
-request per thread that has moved, usually zero or one (§4.5). **The exception
-is a first run against an empty dump, which asks every matching thread once —
-543 on this phone** (§4.5), sent three per tick, so about six minutes, with
-one dump read per tick for the replies (LOTTO-0121). Steady state is one D-Bus signal per incoming message and one 210 KB
-file read per accepted message, and no timer: the two-second tick stops once
-the catch-up ends, and a reconnect or a failed write starts it again
-(LOTTO-0134; `verify_watch::idle_watcher_stops_its_timer`). The tray's growth check is two integers every
-five seconds on a timer that already existed.
+twelve minutes against a cold one that must fill it first (§4.1), so five reads
+of the list warm and a few hundred cold — plus one history request of up to 200
+messages per thread that has moved, usually zero or one, and one more for each
+further range it owes (§4.5). **The exception is a first run against an empty
+dump, which asks every matching thread — 543 on this phone** (§4.5), sent three
+per tick, so about six minutes and longer where a thread holds more than one
+range, with one dump read per tick for the replies (LOTTO-0121). Steady state
+is one D-Bus signal per incoming message and one 210 KB file read per accepted
+message, and no timer: the two-second tick stops once the catch-up ends, and a
+reconnect or a failed write starts it again (LOTTO-0134;
+`verify_watch::idle_watcher_stops_its_timer`). The tray's growth check is two
+integers every five seconds on a timer that already existed.
 
 **The dominant startup cost WAS the dump, and is not any more** — fixed
 2026-08-15 as LOTTO-0007 (j). `snapshot()` called `consume()` per entry and
@@ -691,11 +720,12 @@ which is idempotent — that is the safe direction of the two.
 | INV-152 | `tools/verify_page.py::tray_says_what_failed` |
 | INV-150 | `tools/verify_page.py::arrival_refresh_waits_its_turn`, `::tray_scores_an_arrival` |
 | INV-38 | `tools/verify_watch.py::concurrent_appends_serialise`, `::lock_never_creates_the_dump`, `::adb_import_keeps_the_dump` (the adb import takes the same lock) |
-| INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start), `::retry_waits_a_minute_after_gone` — see below |
-| INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; `--once`'s non-zero exit is unchecked; `::inspection_reads_a_whole_list` |
+| INV-39 | `tools/verify_watch.py::daemon_restart_is_read` (the reading), `::not_ready_at_start_is_waited_for` (a daemon not ready at start), `::retry_waits_a_minute_after_gone` — see below; `::unwritable_output_stops_nothing` (red under `LOTTO_BREAK=print_raises`) |
+| INV-88 | `tools/verify_watch.py::empty_list_is_not_finished` — **the rule only**; `::once_says_the_list_was_cut`; `--once` against an empty list is unchecked; `::inspection_reads_a_whole_list` |
 | INV-133 | `tools/verify_watch.py::device_with_messages_is_chosen`, `::other_device_is_dropped`, `::signal_write_failure_is_caught`, `::failing_disk_is_retried_slowly` |
 | INV-134 | `tools/verify_watch.py::history_requests_are_paced`, `::history_replies_read_the_dump_once` |
-| INV-160 | `tools/verify_watch.py::interrupted_catch_up_is_finished`, `::stop_signal_writes_what_is_held`. **Nothing** checks that the phone answered every request before the date is saved |
+| INV-160 | `tools/verify_watch.py::interrupted_catch_up_is_finished`, `::stop_signal_writes_what_is_held`, `::append_is_on_disk_before_the_mark`. **Nothing** checks that the phone answered every request before the date is saved |
+| INV-190 | `tools/verify_watch.py::long_thread_is_read_to_its_end`, against a stand-in that answers as KDE Connect does |
 
 **Three gaps, and none is a decision.**
 

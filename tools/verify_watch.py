@@ -599,6 +599,7 @@ class FakePhone:
         self.ready, self.asked = ready, 0
         self.threads = list(threads)
         self.requests = []
+        self.ranges = []        # (thread, start, end) of each request
         self.on_request = on_request
 
     def requestAllConversationThreads(self):
@@ -610,15 +611,16 @@ class FakePhone:
     def activeConversations(self):
         return list(self.threads)
 
-    def requestConversation(self, thread, _start, _count):
+    def requestConversation(self, thread, start, end):
         self.requests.append(thread)
+        self.ranges.append((thread, start, end))
         if self.on_request:
             self.on_request(thread)
 
 
-def conv_msg(body, date_ms, thread, address="Std Bank"):
+def conv_msg(body, date_ms, thread, address="Std Bank", uid=0):
     """One ConversationMessage in KDE Connect's field order (watch_sms.py)."""
-    return (0, body, [(address,)], date_ms, 1, 1, thread, 0, 0, [])
+    return (0, body, [(address,)], date_ms, 1, 1, thread, uid, 0, [])
 
 
 def deliver(receivers, signal, *args, path=None):
@@ -1194,6 +1196,220 @@ def interrupted_catch_up_is_finished():
     finally:
         watch_sms.read_caught_up, watch_sms.write_caught_up = saved
     return bad
+
+
+def long_thread_is_read_to_its_end():
+    """INV-190: a thread longer than one request is asked for range by range.
+
+    The phone's side is KDE Connect's: newest first, nothing from `end` on. A
+    ticket below the first range must reach the dump, on a first run and from a
+    saved mark, and no range is asked past the mark, past the thread's end or
+    before the one above it was answered.
+    LOTTO_BREAK=first_range_only asks once, as if every answer were short.
+    """
+    newest = 1700000000000
+    page = 200      # written out: watch_sms.HISTORY_PAGE is under test
+    real = watch_sms.Watch.note_history
+    if os.environ.get("LOTTO_BREAK") == "first_range_only":
+        watch_sms.Watch.note_history = (
+            lambda self, thread, uid, date_ms: None)
+
+    def ask(length, mark):
+        """-> (the ranges asked, whether the thread's oldest ticket came)."""
+        # Index 0 is the newest. Only the oldest and the newest are tickets.
+        held = [conv_msg(BODIES[9], newest - i, 5, uid=1000 + i)
+                for i in range(length)]
+        held[0] = conv_msg(BODIES[2], newest, 5, uid=1000)
+        held[-1] = conv_msg(BODIES[0], newest - length + 1, 5,
+                            uid=1000 + length - 1)
+        phone = FakePhone(threads=[held[0]])
+        box: list = []
+
+        def answer(_thread):
+            _t, start, end = phone.ranges[-1]
+            for msg in held[start:end]:
+                deliver(box[0], "conversationUpdated", msg,
+                        path=phone.object_path)
+
+        phone.on_request = answer
+
+        def drive(tick, clock, receivers):
+            box.append(receivers)
+            for _ in range(500):
+                clock[0] += 2
+                if tick() is False:
+                    return
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "dump.txt")
+            if mark:
+                watch_sms.append_new([("Std Bank", mark, BODIES[1])], path)
+            got = _run_with_fakes(lambda: phone, drive, once=True, folder=tmp)
+            dates = {d for _a, d, _b in tickets.rows(tickets.read_dump(path))}
+            saved = watch_sms.read_caught_up(path)
+        if got["died"] or saved != newest:
+            print(f"  LONG THREAD: the run did not complete ({got['died']}, "
+                  f"mark {saved})")
+        return [r[1:] for r in phone.ranges], newest - length + 1 in dates
+
+    bad = 0
+    first, second, third = (0, page), (page, 2 * page), (2 * page, 3 * page)
+    try:
+        for name, length, mark, ranges, oldest_in in (
+            ("a first run", 450, 0, [first, second, third], True),
+            ("short", 199, 0, [first], True),
+            ("an exact page", 200, 0, [first, second], True),
+            ("a mark in the first range", 450, newest - 150, [first], False),
+            ("a mark in the second", 450, newest - 250, [first, second], False),
+        ):
+            got = ask(length, mark)
+            if got != (ranges, oldest_in):
+                print(f"  LONG THREAD {name}: asked {got[0]}, oldest ticket "
+                      f"{'in' if got[1] else 'not in'} the dump; want {ranges}, "
+                      f"{'in' if oldest_in else 'not in'}")
+                bad += 1
+    finally:
+        watch_sms.Watch.note_history = real
+    return bad
+
+
+def once_says_the_list_was_cut():
+    """INV-88: --once fails when the phone's list was still growing at the cap.
+
+    It used to print a count and exit 0. The listening form says it instead.
+    LOTTO_BREAK=cut_list_is_whole calls every list whole.
+    """
+    phone = FakePhone(threads=[conv_msg(BODIES[2], 1700000000000, 0)])
+
+    def drive(tick, clock, _receivers):
+        for step in range(3000):
+            clock[0] += 2
+            if clock[0] < 1000 + watch_sms.CATCHUP_CAP + 10:
+                phone.threads.append(conv_msg(BODIES[9], 1600000000000 + step,
+                                              step + 1))
+            if tick() is False:
+                return
+
+    quiet = watch_sms.QUIET
+    if os.environ.get("LOTTO_BREAK") == "cut_list_is_whole":
+        watch_sms.QUIET = 0
+    try:
+        once = _run_with_fakes(lambda: phone, drive, once=True)
+        # The same phone, now with a list that has stopped growing.
+        steady = FakePhone(threads=phone.threads)
+        fine = _run_with_fakes(lambda: steady, drive, once=True)
+        del phone.threads[1:]
+        live = _run_with_fakes(lambda: phone, drive)
+    finally:
+        watch_sms.QUIET = quiet
+    bad = 0
+    if once["died"] != "RuntimeError":
+        print(f"  CUT LIST: --once ended as if complete ({once['died']})")
+        bad += 1
+    if fine["died"]:
+        print(f"  CUT LIST: --once failed on a whole list ({fine['died']})")
+        bad += 1
+    if live["died"] or "still growing" not in live["out"]:
+        print(f"  CUT LIST: the listening form did not say so ({live['died']})")
+        bad += 1
+    return bad
+
+
+def unwritable_output_stops_nothing():
+    """INV-39: a line the watcher cannot print never ends its timer.
+
+    Standard output that refuses every line, as on a full disk, while KDE
+    Connect goes away and comes back. The catch-up must still run to its end
+    and the message must reach the dump. LOTTO_BREAK=print_raises lets the
+    error out.
+    """
+    import types
+
+    real = watch_sms.say
+    if os.environ.get("LOTTO_BREAK") == "print_raises":
+        watch_sms.say = lambda text, stream=None: print(
+            text, file=stream or watch_sms.sys.stdout, flush=True)
+    phones = []
+    ended = []
+
+    def connect():
+        phones.append(FakePhone(threads=[conv_msg(BODIES[2], 1700000000000, 5)]))
+        if len(phones) == 1:
+            raise FakeDBusException("not yet")
+        return phones[-1]
+
+    def refuse(_text):
+        raise OSError(28, "No space left on device")
+
+    full = types.SimpleNamespace(write=refuse, flush=lambda: None)
+    real_sys = watch_sms.sys
+
+    def drive(tick, clock, _receivers):
+        for _ in range(200):
+            clock[0] += 2
+            if tick() is False:     # raising here is GLib dropping the timer
+                ended.append(True)
+                return
+
+    with tempfile.TemporaryDirectory() as tmp:
+        watch_sms.sys = types.SimpleNamespace(stdout=full, stderr=full)
+        try:
+            got = _run_with_fakes(connect, drive, folder=tmp)
+        finally:
+            watch_sms.sys, watch_sms.say = real_sys, real
+        path = os.path.join(tmp, "dump.txt")
+        n = len(tickets.rows(tickets.read_dump(path))) if os.path.exists(path) else 0
+    if got["died"] or not ended or n != 1:
+        print(f"  UNWRITABLE: the watcher ended with {got['died']}, "
+              f"{n} message(s) written, listening: {bool(ended)}")
+        return 1
+    return 0
+
+
+def append_is_on_disk_before_the_mark():
+    """INV-160: the dump is synced before the caught-up mark is saved.
+
+    A power cut must not keep the mark and lose the messages it speaks for.
+    LOTTO_BREAK=append_not_synced skips the append's own sync.
+    """
+    events = []
+    real_sync, real_mark = watch_sms.os.fsync, watch_sms.write_caught_up
+    skip = os.environ.get("LOTTO_BREAK") == "append_not_synced"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dump.txt")
+
+        def sync(fd):
+            real_sync(fd)
+            if not skip and os.path.exists(path) and os.path.samestat(
+                    os.fstat(fd), os.stat(path)):
+                events.append(("synced", os.path.getsize(path)))
+
+        def mark(date_ms, path=path):
+            events.append(("mark", date_ms))
+            real_mark(date_ms, path)
+
+        phone = FakePhone(threads=[conv_msg(BODIES[2], 1700000000000, 5)])
+
+        def drive(tick, clock, _receivers):
+            for _ in range(200):
+                clock[0] += 2
+                if tick() is False:
+                    return
+
+        watch_sms.os.fsync, watch_sms.write_caught_up = sync, mark
+        try:
+            got = _run_with_fakes(lambda: phone, drive, once=True, folder=tmp)
+        finally:
+            watch_sms.os.fsync, watch_sms.write_caught_up = real_sync, real_mark
+        size = os.path.getsize(path) if os.path.exists(path) else 0
+    last = events.index(("mark", 1700000000000)) \
+        if ("mark", 1700000000000) in events else -1
+    if got["died"] or last < 0 or ("synced", size) not in events[:last]:
+        print(f"  SYNC: the mark was saved with the dump not synced ({events}, "
+              f"{size} bytes, {got['died']})")
+        return 1
+    return 0
 
 
 def failing_disk_is_retried_slowly():
@@ -2000,6 +2216,10 @@ CASES = (
     ("signal_write_failure_is_caught", signal_write_failure_is_caught),
     ("history_requests_are_paced", history_requests_are_paced),
     ("interrupted_catch_up_is_finished", interrupted_catch_up_is_finished),
+    ("long_thread_is_read_to_its_end", long_thread_is_read_to_its_end),
+    ("once_says_the_list_was_cut", once_says_the_list_was_cut),
+    ("unwritable_output_stops_nothing", unwritable_output_stops_nothing),
+    ("append_is_on_disk_before_the_mark", append_is_on_disk_before_the_mark),
     ("failing_disk_is_retried_slowly", failing_disk_is_retried_slowly),
     ("stop_signal_writes_what_is_held", stop_signal_writes_what_is_held),
     ("idle_watcher_stops_its_timer", idle_watcher_stops_its_timer),

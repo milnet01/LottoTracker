@@ -82,7 +82,8 @@ python3 tools/verify_watch.py     # INV-32..INV-39: the cable-free SMS path writ
                                   # LOTTO-0134: a caught-up watcher runs no timer.
                                   # LOTTO-0137: run()'s state sets every field it
                                   # reads when it is made. INV-160: a catch-up cut
-                                  # short is finished by the next one. INV-161: the
+                                  # short is finished by the next one. INV-190: a
+                                  # long thread is asked range by range. INV-161: the
                                   # adb import keeps every record the phone did not send
 python3 tools/verify_senders.py   # INV-72..INV-75: a lottery SMS from a sender
                                   # the bank is not known to use is KEPT and

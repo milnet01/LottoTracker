@@ -67,6 +67,19 @@ _ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ",
                              "abcdefghijklmnopqrstuvwxyz")
 
 
+def say(text, stream=None):
+    """Print `text`, on standard output unless `stream` is given.
+
+    A line that cannot be written (a log on a full disk, a closed terminal) is
+    dropped. Raised inside run()'s timer it would end the timer for good, and
+    inside a signal handler it would read as a message that was not saved.
+    """
+    try:
+        print(text, file=stream or sys.stdout, flush=True)
+    except (OSError, ValueError):  # ValueError: the stream is closed
+        pass
+
+
 def wanted(body):
     """True if this message belongs in the dump. INV-32."""
     low = body.translate(_ASCII_LOWER)
@@ -178,12 +191,17 @@ def _append_whole(path, text):
     ticket counted twice. Call it with the lock held. A dump this call created
     is removed again, since an empty one hides the page's "no messages have
     been imported" notice (lock_path()).
+
+    On disk before it returns: the caught-up mark is, and one that outlived
+    the messages it speaks for in a power cut would hide them for good.
     """
     size = os.path.getsize(path) if os.path.exists(path) else None
     try:
         with open(path, "a", encoding="utf-8", newline="",
                   opener=paths.open_private) as fh:
             fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
     except BaseException:
         # After the file is closed, or its buffer would be written again.
         if size is not None:
@@ -260,7 +278,7 @@ def write_caught_up(date_ms, path=DUMP):
 # KDE Connect's ConversationMessage struct, in its own field order:
 #   0 event, 1 body, 2 addresses, 3 date(ms), 4 type, 5 read,
 #   6 threadID, 7 uID, 8 subID, 9 attachments
-BODY, ADDRS, DATE, THREAD = 1, 2, 3, 6
+BODY, ADDRS, DATE, THREAD, UID = 1, 2, 3, 6, 7
 
 # The daemon's well-known bus name, watched so a restart can be recovered from
 # rather than survived by half (INV-39).
@@ -279,6 +297,9 @@ TICK_S = 2
 # kdeconnectd crashed about a minute in (LOTTO-0121). Three is a guess, not a
 # measured safe rate: 543 threads then take about six minutes.
 PULL_PER_TICK = 3
+# Messages asked for per history request. requestConversation(thread, start,
+# end) counts from the newest message, 0, and answers nothing from `end` on.
+HISTORY_PAGE = 200
 
 
 def discovery_settled(count, still, elapsed):
@@ -349,7 +370,7 @@ def pull_targets(snapshot, known, newest_held):
 
     That bound is the whole point. 543 of the phone's 2,325 threads match the
     filter (measured 2026-08-13, the bank sends from many shortcodes), so
-    asking all of them for 200 messages each would be a hundred thousand
+    asking all of them for a full page each would be a hundred thousand
     messages on every start. Asking only the threads that moved is usually
     asking for nothing at all.
 
@@ -388,9 +409,9 @@ def high_water(path=DUMP):
     dates = [d for _a, d, _b in tickets.rows(raw)]
     usable = [d for d in dates if 0 <= d <= now_ms]
     if len(usable) != len(dates):
-        print(f"{len(dates) - len(usable)} dump record(s) are dated outside "
-              f"[0, now] and are ignored when working out how far the "
-              f"catch-up has already reached.", file=sys.stderr, flush=True)
+        say(f"{len(dates) - len(usable)} dump record(s) are dated outside "
+            f"[0, now] and are ignored when working out how far the "
+            f"catch-up has already reached.", sys.stderr)
     return max(usable, default=0)
 
 
@@ -411,6 +432,17 @@ def catch_up_bound(path=DUMP):
     if bound != mark:
         write_caught_up(bound, path)
     return bound
+
+
+class HistoryAsked:
+    """How far back one thread's history has been asked for, and what came."""
+
+    __slots__ = ("end", "uids", "oldest")
+
+    def __init__(self):
+        self.end = HISTORY_PAGE     # the request in hand stops here
+        self.uids: set = set()      # the thread's messages received so far
+        self.oldest: Optional[int] = None   # the earliest date among them
 
 
 class Watch:
@@ -445,7 +477,9 @@ class Watch:
         # write is tried again with the next one.
         self.threads_unsaved = False
         self.pulled = set()
-        self.queue = []         # threads whose history is still to be asked
+        self.queue = []         # threads whose next history request is due
+        self.asked = {}         # thread -> HistoryAsked, while one may go on
+        self.newest_held = 0    # history is wanted back to this date (ms)
         self.written = 0
         self.last_signal = time.monotonic()
         # The object path of the device connect() chose. The match rule has
@@ -473,8 +507,8 @@ class Watch:
         try:
             self.consume(msg)
         except OSError as exc:
-            print(f"writing a new SMS failed: {type(exc).__name__} - catching "
-                  "up again", file=sys.stderr, flush=True)
+            say(f"writing a new SMS failed: {type(exc).__name__} - catching "
+                "up again", sys.stderr)
             if self.on_failure:
                 self.on_failure()
 
@@ -516,8 +550,7 @@ class Watch:
         self.written += n
         if n:
             # The count, never the message (see the module docstring).
-            print(f"+{n} new lottery SMS (total this run: {self.written})",
-                  flush=True)
+            say(f"+{n} new lottery SMS (total this run: {self.written})")
         return n
 
     def consume(self, msg):
@@ -525,13 +558,14 @@ class Watch:
 
         Outside a catch-up the signal path carries one message, so there is
         nothing to batch and delaying it would only postpone the tray's
-        notice. During one, a history reply is up to 200 signals, so they are
-        held for flush() instead.
+        notice. During one, a history reply is up to HISTORY_PAGE signals, so
+        they are held for flush() instead.
         """
         try:
-            decoded = decode(msg)
+            decoded, uid = decode(msg), int(msg[UID])
         except (IndexError, TypeError, ValueError):
             return  # a struct we do not recognise is not a reason to die
+        self.note_history(decoded[3], uid, decoded[1])
         got = self.accept_and_note_thread(decoded)
         if self.buffering:
             if got:
@@ -577,8 +611,37 @@ class Watch:
         self.record(batch)
         return len(rows), rows
 
-    def pull_history(self, conv, ids):
-        """Ask for the recent history of the threads that have moved.
+    def note_history(self, thread, uid, date_ms):
+        """Count one message of a thread being asked, and ask further if due.
+
+        A request that came back full may have left older messages unsent, so
+        the next range is queued while the oldest received is still newer than
+        newest_held (INV-190). Every message counts, wanted or not: what is
+        being measured is how much of the thread has come. A live arrival
+        counts too, which can only ask sooner. Never past what KDE Connect
+        holds: a range is asked only once that many messages have come.
+        """
+        asked = self.asked.get(thread)
+        if asked is None:
+            return
+        asked.uids.add(uid)
+        asked.oldest = date_ms if asked.oldest is None else min(asked.oldest, date_ms)
+        if len(asked.uids) < asked.end or thread in self.queue:
+            return
+        if asked.oldest > self.newest_held:
+            asked.end += HISTORY_PAGE
+            self.queue.append(thread)
+        else:
+            del self.asked[thread]
+
+    def forget_history(self):
+        """Drop every request still owed, and what the answers have counted."""
+        self.pulled.clear()
+        self.queue.clear()
+        self.asked.clear()
+
+    def pull_history(self, conv, ids, newest_held=0):
+        """Ask for the threads that have moved, back to `newest_held` (ms).
 
         New messages arrive live while we run; the ones that arrived while we
         did not are reachable two ways. The snapshot above carries each
@@ -592,6 +655,7 @@ class Watch:
         """
         asked = sorted(ids - self.pulled)
         self.pulled.update(asked)
+        self.newest_held = newest_held
         self.queue.extend(asked)
         self.send_some(conv)
         return len(asked)
@@ -601,7 +665,8 @@ class Watch:
         batch, self.queue = (self.queue[:PULL_PER_TICK],
                              self.queue[PULL_PER_TICK:])
         for thread in batch:
-            conv.requestConversation(thread, 0, 200)
+            end = self.asked.setdefault(thread, HistoryAsked()).end
+            conv.requestConversation(thread, end - HISTORY_PAGE, end)
         if batch:
             # Quiet is counted from the last request, not the last signal.
             self.last_signal = time.monotonic()
@@ -673,8 +738,8 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         raise
     except Exception as err:  # noqa: BLE001 - transient
         conv = None
-        print(f"KDE Connect is not answering yet ({err.__class__.__name__}) - "
-              "waiting for it.", flush=True)
+        say(f"KDE Connect is not answering yet ({err.__class__.__name__}) - "
+            "waiting for it.")
 
     state = RunState(conv)
 
@@ -719,7 +784,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         Everything the cycle is bounded by is re-read here rather than closed
         over once, and that is what makes it re-runnable after a reconnect:
         the bound may have moved, the known-thread set has grown, and
-        `pulled` has to forget what it asked the now-dead proxy for or the
+        the watch has to forget what it asked the now-dead proxy for or the
         replacement asks for nothing.
 
         The phase is set last, so a failure anywhere here leaves the watcher
@@ -733,8 +798,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         state.started = time.monotonic()
         state.newest_held = catch_up_bound(path)
         state.known_threads = set(watch.threads)
-        watch.pulled.clear()
-        watch.queue.clear()
+        watch.forget_history()
         watch.buffering = True
         state.phase = "discovering"
 
@@ -746,8 +810,8 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             # starts it, so a shorter wait restarts a daemon the user stopped
             # on purpose (s4.8, LOTTO-0120).
             wait_again(time.monotonic() + RETRY_EVERY)
-            print("KDE Connect stopped - no new tickets will be collected "
-                  "until it is back.", flush=True)
+            say("KDE Connect stopped - no new tickets will be collected "
+                "until it is back.")
         elif change == "back":
             # Not a reconnect on its own - the proxy is still the dead one.
             # It only says the next attempt need not wait out the interval.
@@ -788,8 +852,8 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             except Exception as exc:  # noqa: BLE001 - means "not yet"
                 if isinstance(exc, OSError):
                     # The disk, not KDE Connect, and it may not mend itself.
-                    print(f"catch-up could not start: {type(exc).__name__} - "
-                          "retrying", file=sys.stderr, flush=True)
+                    say(f"catch-up could not start: {type(exc).__name__} - "
+                        "retrying", sys.stderr)
                 # Reaching for it is also what BRINGS IT BACK: the bus name is
                 # D-Bus activatable, so the attempt starts the daemon. Measured
                 # 2026-08-15 - NOTHING else did. A watcher that only listened
@@ -801,8 +865,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
                 # rather than the answer.
                 state.retry_at = time.monotonic() + RETRY_EVERY
                 return True
-            print("KDE Connect is back - catching up on what it missed.",
-                  flush=True)
+            say("KDE Connect is back - catching up on what it missed.")
         try:
             if state.phase == "discovering":
                 discover()
@@ -823,8 +886,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             # exception's TYPE is printed: this module's header rule is that
             # nothing here prints a message body, and an exception raised
             # while handling one can quote it.
-            print(f"catch-up failed: {type(exc).__name__} - retrying",
-                  file=sys.stderr, flush=True)
+            say(f"catch-up failed: {type(exc).__name__} - retrying", sys.stderr)
             # A minute, not the next tick: a full disk fails every time, and
             # each try makes the phone send its whole list again.
             wait_again(time.monotonic() + RETRY_EVERY)
@@ -863,9 +925,14 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         watch.last_signal = time.monotonic()
         asked = watch.pull_history(
             state.conv,
-            pull_targets(rows, state.known_threads, state.newest_held))
-        print(f"catch-up: {seen} threads, {asked} asked for history, "
-              f"{watch.written} written", flush=True)
+            pull_targets(rows, state.known_threads, state.newest_held),
+            state.newest_held)
+        say(f"catch-up: {seen} threads, {asked} asked for history, "
+            f"{watch.written} written")
+        if not state.list_whole:
+            say("the phone's conversation list was still growing, so some "
+                "messages may not have been seen. The next start looks again.",
+                sys.stderr)
         state.phase = "catching-up"
 
     def catch_up():
@@ -881,6 +948,7 @@ def run(once=False, path=DUMP, threads_path=THREADS):
         if not watch.queue and watch.idle_for() >= QUIET:
             if state.list_whole and state.newest_listed > state.newest_held:
                 write_caught_up(state.newest_listed, path)
+            watch.forget_history()
             watch.buffering = False
             state.phase = "listening"
 
@@ -896,12 +964,12 @@ def run(once=False, path=DUMP, threads_path=THREADS):
             begin_catchup()
         except Exception as err:  # noqa: BLE001 - "not yet"
             wait_again(time.monotonic() + RETRY_EVERY)
-            print(f"KDE Connect is not ready yet ({err.__class__.__name__}) "
-                  "- waiting for it.", flush=True)
+            say(f"KDE Connect is not ready yet ({err.__class__.__name__}) "
+                "- waiting for it.")
     arm()
     if not once:
-        print("listening for new lottery SMSes over KDE Connect "
-              f"(known threads: {len(watch.threads)})", flush=True)
+        say("listening for new lottery SMSes over KDE Connect "
+            f"(known threads: {len(watch.threads)})")
     # The tray stops this process with SIGTERM, which would end it with replies
     # still held. Leaving the loop reaches the flush below instead.
     old_handler = signal.signal(signal.SIGTERM, lambda *_: loop.quit())
@@ -912,14 +980,14 @@ def run(once=False, path=DUMP, threads_path=THREADS):
     try:
         watch.flush()  # what a catch-up cut short still held
     except OSError as exc:
-        print(f"writing held SMSes failed: {type(exc).__name__}",
-              file=sys.stderr, flush=True)
+        say(f"writing held SMSes failed: {type(exc).__name__}", sys.stderr)
     finally:
         signal.signal(signal.SIGTERM, old_handler)
-    if once and (state.phase != "listening" or state.threads_listed == 0):
+    if once and (state.phase != "listening" or state.threads_listed == 0
+                 or not state.list_whole):
         # --once is a catch-up, so ending it before it reached "listening", or
-        # with a phone that listed nothing all the way to the cap, means the
-        # catch-up did not happen. Exiting 0 here would be the project's cardinal
+        # with a phone that listed nothing, or was still listing at the cap,
+        # means the catch-up did not finish. Exiting 0 here would be the project's cardinal
         # failure by the shortest road: nothing collected, reported as fine.
         raise RuntimeError("the catch-up did not finish. Run it again, or "
                            "import over the cable.")
