@@ -244,8 +244,8 @@ Each is one rule; its full reasoning is the linked record in
 - **The PowerBall is the final number on a board line in both eras**, marked
   with `-` only in the new format (INV-1).
   [ADR-0003](../../docs/decisions/ADR-0003-powerball-is-last.md)
-- **A Lotto board with >6 numbers is Multiplay, up to `tickets.MAX_MULTIPLAY`;
-  above that, or on PowerBall or Daily Lotto bigger than one line, a board is
+- **A Lotto board with >6 numbers is Multiplay, up to `tickets.MAX_MULTIPLAY`
+  numbers and `tickets.MAX_MULTIPLAY_LINES` lines a ticket; above either, or on PowerBall or Daily Lotto bigger than one line, a board is
   oversized and never expanded** — every entry of
   that ticket is uncheckable, and `verify_coverage.py` and `verify_pools.py`
   keep their own copy of the line sizes on purpose (INV-2, INV-67).

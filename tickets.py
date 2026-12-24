@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 from itertools import combinations
+from math import comb
 from typing import Iterable, List, Optional, Tuple
 
 import clock
@@ -96,6 +97,13 @@ MAX_START_AHEAD = timedelta(days=366)
 # raises on.
 MAX_AMOUNT_CHARS = 12
 
+# The longest first line read as a purchase, one plain SMS. A real one is far
+# shorter: the bank's name, an amount, a game and a draw count. Unbounded, the
+# pattern in _purchase_head() backtracks with the cube of the length: a crafted
+# line of 1,526 characters took 0.26 s on 2026-12-24, and one of 39,000 would
+# take about an hour, on every load.
+MAX_HEAD_CHARS = 160
+
 # No game draws a ball above 99. Unbounded, int() raises on 4,301 digits.
 MAX_BALL_DIGITS = 2
 
@@ -114,6 +122,11 @@ FULL_LINE = {**LINE_SIZE, "lotto": 6}
 # Twenty make 38,760 lines, R193,800 a draw, which is above any real ticket.
 # Unbounded, 55 numbers make 29 million lines, about 6.5 GB, on every load.
 MAX_MULTIPLAY = 20
+
+# The most lines one ticket's Multiplay boards may make together (INV-67): what
+# one board at the limit above makes. Without it a single message holding many
+# such boards makes over a million.
+MAX_MULTIPLAY_LINES = 38_760
 
 # What each tier ADDS to the board price, in whole cents, cheapest tier first,
 # per (game, era). A ticket's price per board per draw is the running sum of
@@ -197,13 +210,31 @@ def _purchase_head(body: str) -> re.Match[str] | None:
     alongside unnamed ones, so a positional read here breaks silently the
     moment another capture is added ahead of it - and a parse() that returns
     None for every message costs all 558 tickets with no error.
+
+    None for a line over MAX_HEAD_CHARS too; _overlong_purchase() reads those.
     """
+    line = body.split("\n")[0].strip()
+    if len(line) > MAX_HEAD_CHARS:
+        return None
     head = re.search(
         r"Played R(?P<cost>[\d,.]+) (?P<name>[A-Za-z0-9 ]+?)"
         r"(?: for (?P<ndraws>\d+) draw\(?s?\)?)?\s*$",
-        body.split("\n")[0].strip(),
+        line,
     )
     return head if head and head["name"].strip().lower() in GAME_MAP else None
+
+
+# An amount and a game this app knows, wherever they stand in a line. No part
+# can give back what another took, so its cost grows with the length alone.
+_NAMES_A_GAME = re.compile(
+    r"Played R[\d,.]+ +(?i:" + "|".join(sorted(GAME_MAP, key=len, reverse=True))
+    + r")(?![A-Za-z0-9])")
+
+
+def _overlong_purchase(body: str) -> bool:
+    """True when the first line names a purchase but is too long to be read."""
+    line = body.split("\n")[0].strip()
+    return len(line) > MAX_HEAD_CHARS and _NAMES_A_GAME.search(line) is not None
 
 
 def _rands(text: str) -> float:
@@ -240,30 +271,36 @@ def _boards(game: str, body: str) -> tuple[list[Board], list[str], list[str]]:
     boards: list[Board] = []
     oversized: list[str] = []
     short: list[str] = []
-    for line in body.split("\n"):
-        if bm := re.match(r"^([A-Z]): (-?\d+(?:\s+-?\d+)*)\s*$", line.strip()):
-            label, nums = bm.group(1), bm.group(2).split()
-            # Counted before the split below, so a PowerBall board's size
-            # includes its PowerBall - mains plus special, as INV-67 defines.
-            too_big = len(nums) > LINE_SIZE.get(game, MAX_MULTIPLAY)
-            if too_big:
-                oversized.append(label)
-            if len(nums) < FULL_LINE[game]:
-                short.append(label)
-            if game == "powerball":
-                # New format marks the PowerBall with "-"; old format doesn't,
-                # but it is always the final number either way.
-                boards.append(
-                    (label, [_ball(n) for n in nums[:-1]], _ball(nums[-1].lstrip("-")))
-                )
-            elif game == "lotto" and len(nums) > 6 and not too_big:
-                # Multiplay: more than 6 picks, played as every 6-number combination of
-                # them, each a separate paid line that wins independently.
-                picks = [_ball(n) for n in nums]
-                for i, combo in enumerate(combinations(picks, 6), 1):
-                    boards.append((f"{label}{i}", list(combo), None))
-            else:
-                boards.append((label, [_ball(n) for n in nums], None))
+    found = [(bm.group(1), bm.group(2).split()) for line in body.split("\n")
+             if (bm := re.match(r"^([A-Z]): (-?\d+(?:\s+-?\d+)*)\s*$", line.strip()))]
+    # The most numbers a board may hold here. A ticket whose Multiplay boards
+    # make too many lines together expands none of them (INV-67).
+    most = LINE_SIZE.get(game, MAX_MULTIPLAY)
+    if game == "lotto" and MAX_MULTIPLAY_LINES < sum(
+            comb(len(nums), 6) for _label, nums in found if 6 < len(nums) <= most):
+        most = 6
+    for label, nums in found:
+        # Counted before the split below, so a PowerBall board's size
+        # includes its PowerBall - mains plus special, as INV-67 defines.
+        too_big = len(nums) > most
+        if too_big:
+            oversized.append(label)
+        if len(nums) < FULL_LINE[game]:
+            short.append(label)
+        if game == "powerball":
+            # New format marks the PowerBall with "-"; old format doesn't,
+            # but it is always the final number either way.
+            boards.append(
+                (label, [_ball(n) for n in nums[:-1]], _ball(nums[-1].lstrip("-")))
+            )
+        elif game == "lotto" and len(nums) > 6 and not too_big:
+            # Multiplay: more than 6 picks, played as every 6-number combination of
+            # them, each a separate paid line that wins independently.
+            picks = [_ball(n) for n in nums]
+            for i, combo in enumerate(combinations(picks, 6), 1):
+                boards.append((f"{label}{i}", list(combo), None))
+        else:
+            boards.append((label, [_ball(n) for n in nums], None))
     return boards, oversized, short
 
 
@@ -334,8 +371,10 @@ def parse(body: str, bought: datetime | None = None) -> Ticket | None:
 
 # A prize payment. The bank sends one per paying draw, so a ticket entered in
 # several draws is paid several times - the unit of reconciliation is the
-# REFERENCE, never the payment (LOTTO-0029 INV-41).
-PAYOUT = re.compile(r"winnings of R([\d,]+\.?\d*) for ticket ref:\s*(VAS\d+)", re.I)
+# REFERENCE, never the payment (LOTTO-0029 INV-41). The amount's length is
+# bounded, commas included, because an endless run of digits makes the pattern
+# try every way to split it; _rands() refuses less than this lets through.
+PAYOUT = re.compile(r"winnings of R([\d,]{1,20}\.?\d{0,20}) for ticket ref:\s*(VAS\d+)", re.I)
 
 
 class Payout:
@@ -528,7 +567,8 @@ def unread_purchases(recs: list[Record]) -> int:
     (LOTTO-0001 INV-155). The page and the tray's notice both say it.
     """
     return sum(1 for _address, bought, body in recs
-               if _purchase_head(body) and parse(body, bought) is None)
+               if (_purchase_head(body) or _overlong_purchase(body))
+               and parse(body, bought) is None)
 
 
 def newest_record_date(today: date, path: str = "lotto_sms_raw.txt",

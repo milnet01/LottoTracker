@@ -33,8 +33,10 @@ import contextlib
 import io
 import os
 import subprocess
+import re
 import sys
 import tempfile
+import time
 from datetime import date, datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -131,7 +133,8 @@ def overlong_numbers_are_refused():
             raise AssertionError(f"{fn.__name__}() raised {type(exc).__name__}") from exc
 
     good = _sms("5.00", "Powerball", PB_SIX[2])
-    bad = {"320-digit amount": _sms("9" * 320, "Powerball", PB_SIX[2]),
+    bad = {"100-digit amount": _sms("9" * 100, "Powerball", PB_SIX[2]),
+           "320-digit amount": _sms("9" * 320, "Powerball", PB_SIX[2]),
            "4,400-digit ball": _sms("5.00", "Powerball", "1" * 4400 + " 02 03 04 05 06"),
            "3-digit ball": _sms("5.00", "Powerball", "123 02 03 04 05 06")}
     for what, body in bad.items():
@@ -146,6 +149,49 @@ def overlong_numbers_are_refused():
     top = answer(tickets.parse_payout, paid.format("999,999,999.99"))
     assert top is not None and top.cents == 99999999999, "R999,999,999.99 was not read"
     return "over-long amount and balls refused and counted; R999,999,999.99 read"
+
+
+def multiplay_lines_are_bounded_per_ticket():
+    """INV-67: Multiplay boards that together make more lines than one board may
+    are all left whole, and the ticket is not checkable.
+
+    Two boards only: with the limit broken they are really expanded."""
+    def numbers(n):
+        return " ".join(f"{i:02d}" for i in range(1, n + 1))
+    many = _parse("35.00", "Lotto", f"{numbers(20)}\nB: {numbers(20)}\nC: {numbers(6)}")
+    assert [len(b[1]) for b in many.boards] == [20, 20, 6], \
+        f"two 20-number boards became {len(many.boards)} lines"
+    assert many.oversized == ["A", "B"], f"oversized {many.oversized}"
+    assert not history.scorable(many, 0), "the ticket is scorable"
+    assert verify_pools.oversized(many), "verify_pools' own copy calls it readable"
+    few = _parse("35.00", "Lotto", f"{numbers(10)}\nB: {numbers(10)}\nC: {numbers(6)}")
+    assert len(few.boards) == 421 and few.oversized == [], \
+        f"two 10-number boards: {len(few.boards)} lines, oversized {few.oversized}"
+    return "two 20-number boards left whole; two of 10 numbers make 421 lines with a plain one"
+
+
+def crafted_message_costs_little():
+    """INV-155: a message built to make the patterns retry is read at once.
+
+    Processor time, so a busy machine cannot fail it. Each text took the
+    unbounded patterns about a second, never much more."""
+    def spent(fn, body):
+        began = time.process_time()
+        assert fn(body) is None, f"{fn.__name__}() read a crafted message"
+        return time.process_time() - began
+    for fn, body in ((tickets.parse, "Played R1 " * 120 + " " * 1200 + "!"),
+                     (tickets.parse_payout, "winnings of R" + "1" * 12000)):
+        took = spent(fn, body)
+        assert took < 0.2, f"{fn.__name__}(): {took:.2f} s for {len(body)} characters"
+    # Too long to read, but a purchase: said, not lost.
+    padded = "x" * 200 + " " + _sms("5.00", "Powerball Plus", PB_SIX[2])
+    trailing = _sms("5.00", "Lotto", "01 02 03 04 05 06").replace(" for 1", " " * 200 + "for 1")
+    other = "x" * 200 + " Played R5.00 Chess"
+    for body in (padded, trailing):
+        assert tickets.parse(body, BOUGHT) is None, "an over-long first line was read"
+    counted = tickets.unread_purchases([("x", BOUGHT, b) for b in (padded, trailing, other)])
+    assert counted == 2, f"{counted} over-long purchases counted, want 2"
+    return "two crafted messages cost nothing; two over-long purchases counted"
 
 
 def odd_board_counted_first():
@@ -487,7 +533,10 @@ def gap_draw_is_not_the_old_era():
 CASES = [
     ("oversized_not_scored", "INV-67", oversized_not_scored),
     ("huge_multiplay_is_not_expanded", "INV-67", huge_multiplay_is_not_expanded),
+    ("multiplay_lines_are_bounded_per_ticket", "INV-67",
+     multiplay_lines_are_bounded_per_ticket),
     ("overlong_numbers_are_refused", "INV-155", overlong_numbers_are_refused),
+    ("crafted_message_costs_little", "INV-155", crafted_message_costs_little),
     ("odd_board_counted_first", "INV-67", odd_board_counted_first),
     ("oversized_not_unresolved", "INV-7", oversized_not_unresolved),
     ("odd_board_is_named", "INV-68", odd_board_is_named),
@@ -507,6 +556,10 @@ ACTIVE_CASE = None  # set by main(); a break fires only in its own case
 BREAKS = {
     "oversized_scored_as_line": "oversized_not_scored",
     "multiplay_limit_raised": "huge_multiplay_is_not_expanded",
+    "ticket_lines_unbounded": "multiplay_lines_are_bounded_per_ticket",
+    "unbounded_head": "crafted_message_costs_little",
+    "unbounded_payout_amount": "crafted_message_costs_little",
+    "overlong_purchase_unsaid": "crafted_message_costs_little",
     "unbounded_amount": "overlong_numbers_are_refused",
     "unbounded_ball": "overlong_numbers_are_refused",
     "refused_not_counted": "overlong_numbers_are_refused",
@@ -552,6 +605,16 @@ def _apply_break(name):
         tickets.parse = scoped(real, broken_parse)
     elif name == "multiplay_limit_raised":
         tickets.MAX_MULTIPLAY = 21           # one more, never unbounded
+        tickets.MAX_MULTIPLAY_LINES = 54264  # what 21 numbers make
+    elif name == "ticket_lines_unbounded":
+        tickets.MAX_MULTIPLAY_LINES = 10**9
+    elif name == "unbounded_head":
+        tickets.MAX_HEAD_CHARS = 10**6
+    elif name == "unbounded_payout_amount":
+        tickets.PAYOUT = re.compile(
+            r"winnings of R([\d,]+\.?\d*) for ticket ref:\s*(VAS\d+)", re.I)
+    elif name == "overlong_purchase_unsaid":
+        tickets._overlong_purchase = lambda body: False
     elif name == "unbounded_amount":
         tickets.MAX_AMOUNT_CHARS = 10**6
     elif name == "unbounded_ball":

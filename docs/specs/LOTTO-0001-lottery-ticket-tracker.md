@@ -268,7 +268,9 @@ Two traps, both of which produce plausible-looking wrong answers:
   ticket whose `oversized` is non-empty, and §4.4 reports the reason. A Lotto
   board over six numbers is Multiplay, up to `tickets.MAX_MULTIPLAY` numbers.
   One holding more is oversized too, and is never expanded: the lines grow so
-  fast that one text message could fill the machine's memory. Locked by INV-67.
+  fast that one text message could fill the machine's memory. So is every
+  Multiplay board of a ticket whose boards together would make more than
+  `tickets.MAX_MULTIPLAY_LINES` lines. Locked by INV-67.
   The user's decision named boards over six numbers; the per-game line size
   extends it so a six-number Daily Lotto board is not scored as one line
   either. No ticket in the dump has one (measured 2026-10-15: every PowerBall
@@ -930,29 +932,30 @@ in the project, not the next free number in this file.
   `oversized` is non-empty; and `check.py::uncheckable_report()` counts those
   entries as `odd_board`, never as `too_old` or `no_pool`. A Lotto board over
   six numbers is Multiplay (INV-2) and is oversized only above
-  `tickets.MAX_MULTIPLAY` numbers; it is then stored whole, as one board, and
-  never expanded. Added 2026-10-15 by LOTTO-0007 (d).
+  `tickets.MAX_MULTIPLAY` numbers, or on a ticket whose Multiplay boards
+  together would make more than `tickets.MAX_MULTIPLAY_LINES` lines; it is then
+  stored whole, as one board, and never expanded. Added 2026-10-15 by LOTTO-0007 (d).
   *Test:* `tools/verify_boards.py`, on the CI lane. It seeds `history._cache`
-  with one draw on each fixture's start date, as `tools/verify_payouts.py`
-  does — `check.py` imports `all_draws` by name, so patching
-  `history.all_draws` would not reach it — so a normal ticket is scorable and
-  only the size rule can make an entry unscorable. Case
-  `oversized_not_scored`: a seven-number PowerBall board and a
-  six-number Daily Lotto board each parse with `oversized == ["A"]` and every
-  entry is unscorable; a six-number
-  PowerBall board and a seven-number Lotto board parse with `oversized == []`
-  and are scorable. Case `odd_board_counted_first`: `uncheckable_report()` over
-  the two oversized fixtures counts every entry under `odd_board` and none
-  under `too_old` or `no_pool`. Breaks `oversized_scored_as_line`, which stops
-  `parse()` recording the label, and `oversized_misfiled`, which drops the
-  `odd_board` split so the entries fall to `too_old`. Each break fires only
-  inside its own case, as `ACTIVE_CASE` scopes them in
-  `tools/verify_payouts.py`, and must turn that case red. Case
-  `huge_multiplay_is_not_expanded`: a 21-number Lotto board parses to one
-  board, `oversized == ["A"]`, and is unscorable; a 20-number one expands and
-  is not oversized. Break `multiplay_limit_raised` raises the limit by one, for
-  the whole run, and no other case holds a board that long. The case never uses
-  a bigger board, because with the limit broken it is really expanded.
+  with one draw on each fixture's start date, as `tools/verify_payouts.py` does
+  — `check.py` imports `all_draws` by name, so patching `history.all_draws`
+  would not reach it — so a normal ticket is scorable and only the size rule
+  can make an entry unscorable. Case `oversized_not_scored`: a seven-number
+  PowerBall board and a six-number Daily Lotto board each parse with `oversized
+  == ["A"]` and every entry is unscorable; a six-number PowerBall board and a
+  seven-number Lotto board parse with `oversized == []` and are scorable. Case
+  `odd_board_counted_first`: `uncheckable_report()` over the two oversized
+  fixtures counts every entry under `odd_board` and none under `too_old` or
+  `no_pool`. Breaks `oversized_scored_as_line`, which stops `parse()` recording
+  the label, and `oversized_misfiled`, which drops the `odd_board` split so the
+  entries fall to `too_old`. Each break fires only inside its own case, as
+  `ACTIVE_CASE` scopes them in `tools/verify_payouts.py`, and must turn that
+  case red. Case `huge_multiplay_is_not_expanded`: a 21-number Lotto board
+  parses to one board, `oversized == ["A"]`, and is unscorable; a 20-number one
+  expands and is not oversized. Break `multiplay_limit_raised` raises the limit
+  by one, for the whole run, and no other case holds a board that long. Case
+  `multiplay_lines_are_bounded_per_ticket`, break `ticket_lines_unbounded`: two
+  20-number boards on one ticket are both left whole. Neither case uses a
+  bigger ticket, because with the limit broken it is really expanded.
   *Breaks when:* a seven-number PowerBall board is scored as six mains and a
   PowerBall, or a six-number Daily Lotto board as one line, so a ticket paid at
   a price per line nobody knows is scored and priced as if it were known — or
@@ -1024,17 +1027,22 @@ in the project, not the next free number in this file.
   said. `tickets.py::parse()` returns `None`, and never raises, for a message
   whose first line is a purchase of a game in `GAME_MAP` and whose date does
   not exist, whose draws number more than `MAX_DRAWS`, whose start is more than
-  `MAX_START_AHEAD` after the SMS arrived, whose amount is longer than
-  `MAX_AMOUNT_CHARS`, or whose board holds a number longer than
-  `MAX_BALL_DIGITS`. `parse_payout()` applies the same amount limit and also
-  returns `None`. `tickets.py::unread_purchases()` counts the refused
-  purchases; the page adds them to the tickets it could not place on the
-  calendar (LOTTO-0002 INV-93), the tray says one notice (LOTTO-0034 INV-66),
-  and `check.py` prints how many before anything else. A ticket whose draws run
-  past the last date Python has is said by the page and the tray.
+  `MAX_START_AHEAD` after the SMS arrived, whose first line is longer than
+  `MAX_HEAD_CHARS`, whose amount is longer than `MAX_AMOUNT_CHARS`, or whose
+  board holds a number longer than `MAX_BALL_DIGITS`. `parse_payout()` applies
+  the same amount limit and also returns `None`. No message takes either parser
+  more than a moment, however it is built: the patterns that retry are given a
+  bounded text. An over-long first line counts as a purchase where it names an
+  amount and a game in `GAME_MAP`. `tickets.py::unread_purchases()` counts the
+  refused purchases; the page adds them to the tickets it could not place on
+  the calendar (LOTTO-0002 INV-93), the tray says one notice (LOTTO-0034
+  INV-66), and `check.py` prints how many before anything else. A ticket whose
+  draws run past the last date Python has is said by the page and the tray.
   *Test:* `tools/verify_boards.py`, case `overlong_numbers_are_refused`, breaks
   `unbounded_amount`, `unbounded_ball` and `refused_not_counted`, and case
-  `terminal_says_nothing_was_read`, break `terminal_unread_unsaid`;
+  `terminal_says_nothing_was_read`, break `terminal_unread_unsaid`, and case
+  `crafted_message_costs_little`, breaks `unbounded_head`,
+  `unbounded_payout_amount` and `overlong_purchase_unsaid`;
   `tools/verify_expiry.py`, case `implausible_start_is_refused`, breaks
   `unbounded_start`, `refused_purchase_unsaid` and `far_draws_read_as_new_game`;
   `tools/verify_page.py`, case `refused_purchase_on_overview`, breaks
@@ -1311,7 +1319,9 @@ is observed red under its own breaks rather than against pre-fix code:
 | `oversized_not_scored` | `tools/verify_boards.py` (new) | CI | INV-67 |
 | `odd_board_counted_first` | `tools/verify_boards.py` (new) | CI | INV-67 |
 | `huge_multiplay_is_not_expanded` | `tools/verify_boards.py` | CI | INV-67 |
+| `multiplay_lines_are_bounded_per_ticket` | `tools/verify_boards.py` | CI | INV-67 |
 | `overlong_numbers_are_refused` | `tools/verify_boards.py` | CI | INV-155 |
+| `crafted_message_costs_little` | `tools/verify_boards.py` | CI | INV-155 |
 | `implausible_start_is_refused` | `tools/verify_expiry.py` | local | INV-155 |
 | `refused_purchase_on_overview` | `tools/verify_page.py` | CI | INV-155 |
 | `boardless_not_checkable` | `tools/verify_boards.py` | CI | INV-165 |
@@ -1460,8 +1470,8 @@ every memo before a build and again after it (LOTTO-0002 §4.2).
 | §6 an archive page with an unreadable row refuses its year | `tools/verify_sources.py::unread_row_refuses_year`, break `LOTTO_BREAK=unread_row_dropped`. A linked row whose balls match no pattern at all is taken for a draw not held, and is said by **nothing** |
 | §6 archive holes (LOTTO-0112) | `tools/verify_sources.py::archive_refuses_holes` — a past year with no draws is refused, 1 January before a draw is not, page or 404, and a past year's page saved while it ran is fetched again |
 | §4.3 feed rows (LOTTO-0112) | `tools/verify_sources.py::feed_rows_checked` — a wrong ball count and a `drawTime` that is not a UTC timestamp are skipped, and a feed-era draw on the second page is kept |
-| INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first` and `::huge_multiplay_is_not_expanded`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
-| INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused`, `tools/verify_expiry.py::implausible_start_is_refused`, `tools/verify_page.py::refused_purchase_on_overview` and `tools/verify_boards.py::terminal_says_nothing_was_read` |
+| INV-67 oversized board never scored as a line | `tools/verify_boards.py::oversized_not_scored`, `::odd_board_counted_first`, `::huge_multiplay_is_not_expanded` and `::multiplay_lines_are_bounded_per_ticket`. Replaces the row that leaned on LOTTO-0009 INV-7, which now leaves an oversized ticket out of `unresolved`. `tools/verify_coverage.py`'s copy of the size rule (§4.4) is checked by nothing beyond agreeing with `scorable()` on the dump, which holds no oversized board |
+| INV-155 an unreadable purchase stops nothing and is said | `tools/verify_boards.py::overlong_numbers_are_refused` and `::crafted_message_costs_little`, `tools/verify_expiry.py::implausible_start_is_refused`, `tools/verify_page.py::refused_purchase_on_overview` and `tools/verify_boards.py::terminal_says_nothing_was_read` |
 | INV-165 a ticket with no readable board is not checkable | `tools/verify_boards.py::boardless_not_checkable`, which also runs `tools/verify_coverage.py`'s and `tools/verify_pools.py`'s own copies of the rule |
 | INV-191 a ticket with a short board is not checkable | `tools/verify_boards.py::short_board_not_checkable`, which also runs the two copies of the rule in `tools/verify_coverage.py` and `tools/verify_pools.py` |
 | INV-192 `check.py` prints no total over a dump with no ticket | `tools/verify_boards.py::terminal_says_nothing_was_read` |
