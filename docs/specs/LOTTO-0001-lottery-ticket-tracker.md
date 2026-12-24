@@ -646,8 +646,9 @@ in the project, not the next free number in this file.
   verbatim message whose reference was scrubbed but whose numbers, date and
   amount identify the ticket anyway. `tools/verify_privacy.py` therefore
   compares tracked files, and their names, against the dump itself, not against
-  a guessed pattern. A board line counts whatever its letter, and an amount
-  whatever its commas. In a push it also reads each commit's files, file names
+  a guessed pattern. A board line counts whatever its letter, an amount
+  whatever its commas, and a reference's number without its letters. Text saved
+  as UTF-16 is read; the inside of a compressed file is not. In a push it also reads each commit's files, file names
   and message, and each annotated tag's message. A commit message is read
   whole; only the diff `git commit -v` shows below its scissors line is left
   out, and only when an editor was used. An unknown option exits 2. The check

@@ -114,7 +114,8 @@ python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # A real git push must start the gate, a hook
                                   # that is not executable fails it, and the CI
                                   # lane never prints what the privacy check
-                                  # matched;
+                                  # matched. LOTTO-0178: a refused secret scan
+                                  # stops the push; a UTF-16 leak is read;
                                   # --break/--list like verify_page
 python3 tools/verify_paths.py     # INV-105..INV-109: a frozen build keeps its data
                                   # in the user's data folder and its icons in the

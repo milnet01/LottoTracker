@@ -62,6 +62,9 @@ SCRIPT_BREAKS = {
                          "--require-content\nelse"),
     "other_tip_gated": ("local-CI.sh", 'if [ "$TIP_OK" -eq 0 ]; then', "if false; then"),
     "push_starts_no_gate": (".githooks/pre-push", "exec ./local-CI.sh", "exit 0"),
+    "secret_scan_dropped": (".githooks/pre-push", 'if [ -x "$SHARED_HOOK" ]; then', "if false; then"),
+    "secret_scan_ignored": (".githooks/pre-push", '--secrets-only "$1" || exit 1',
+                            '--secrets-only "$1" || true'),
     "push_range_is_empty": (".githooks/pre-push", '"$ranges $remote_sha..$local_sha"',
                             '"$ranges $local_sha..$local_sha"'),
     "hook_mode_unchecked": ("local-CI.sh", 'elif [ -n "$unrunnable" ]; then', "elif false; then"),
@@ -301,21 +304,37 @@ def long_file_list_keeps_its_code():
 
 def deletion_only_runs_scan_only():
     """A push that only deletes a ref runs the secret scan and no gate; it
-    used to fall back to upstream..HEAD and gate unrelated work."""
+    used to fall back to upstream..HEAD and gate unrelated work. The scan is a
+    stand-in that writes down what it was given; its refusal stops the push."""
     with tempfile.TemporaryDirectory() as tmp:
         base = gate_repo(tmp)
         marker = os.path.join(tmp, "gate-ran")
         write(tmp, "local-CI.sh", f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
         env = _clean_env()
-        env["ANTS_GLOBAL_HOOKS"] = os.path.join(tmp, "no-shared-hooks")
-        hook = subprocess.run(
-            ["bash", os.path.join(".githooks", "pre-push"), "origin", "x"],
-            cwd=tmp, input=f"(delete) {ZERO} refs/heads/gone {base}\n",
-            capture_output=True, text=True, env=env)
+        env["ANTS_GLOBAL_HOOKS"] = os.path.join(tmp, "shared-hooks")
+        os.mkdir(env["ANTS_GLOBAL_HOOKS"])
+        scan = os.path.join("shared-hooks", "pre-push")
+        said = os.path.join(tmp, "scan-said")
+        refs = f"(delete) {ZERO} refs/heads/gone {base}\n"
+
+        def push(scan_answer):
+            write(tmp, scan, f"#!/bin/sh\n{{ echo \"$@\"; cat; }} > '{said}'\nexit {scan_answer}\n")
+            os.chmod(os.path.join(tmp, scan), 0o755)
+            return subprocess.run(
+                ["bash", os.path.join(".githooks", "pre-push"), "origin", "x"],
+                cwd=tmp, input=refs, capture_output=True, text=True, env=env)
+        hook, refused = push(0), push(1)
         ran = os.path.exists(marker)
+        given = ""
+        if os.path.exists(said):
+            with open(said, encoding="utf-8") as fh:
+                given = fh.read().rstrip("\n")
     need(not ran, "a deletion-only push started the gate")
     need(hook.returncode == 0, f"a deletion-only push was refused: {hook.stderr.strip()[-200:]!r}")
-    return "deletion-only push: gate not started, push allowed"
+    need(given == f"--secrets-only origin\n{refs}".rstrip("\n"),
+         f"the secret scan was not run on the pushed refs: {given!r}")
+    need(refused.returncode != 0, "a push the secret scan refused went through")
+    return "deletion-only push: scanned, gate not started; the scan can refuse it"
 
 
 def push_starts_the_gate():
@@ -684,18 +703,20 @@ def pasted_line_with_extra_words_found():
 def every_board_and_amount_found():
     """A board line is found whatever its letter, a header whatever its commas,
     and a reference whatever stands before it."""
-    dump = (SYNTH_DUMP + "C: 99 99 99 99 99 -99\nZ: 99 98 99 98 99 98\n"
+    dump = (SYNTH_DUMP + f"C: 99 99 99 99 99 -99\nZ: 99 98 99 98 99 98\nRef:{FAKE_REF}\n"
             "Played R9,999.00 Lotto for 1 draw(s)\n")
     leaks = {
         "third.md": "C: 99 99 99 99 99 -99\n",
         "last.md": "my line _Z: 99 98 99 98 99 98_\n",
         "comma.md": "Played R9,999.00 Lotto for 1 draw(s)\n",
         "joined.md": f"ticket_{FAKE_REF}\n",
+        "bare.md": f"my number is {FAKE_REF[3:]}\n",
     }
     with tempfile.TemporaryDirectory() as tmp:
         need(git(tmp, "init", "-q").returncode == 0, "git init failed")
         write(tmp, "dump.txt", dump)
-        write(tmp, "clean.md", "D: 11 12 13 14 15 16\nUTC: 99 99\nPlayed R8,888.00 Lotto\n")
+        write(tmp, "clean.md", "D: 11 12 13 14 15 16\nUTC: 99 99\nPlayed R8,888.00 Lotto\n"
+                               "22222222222\n")
         for name, text in leaks.items():
             write(tmp, name, text)
         git(tmp, "add", "clean.md", *leaks)
@@ -706,7 +727,31 @@ def every_board_and_amount_found():
     missed = [name for name in leaks if f"LEAK {name}" not in out]
     need(not missed, f"text from the dump was not found in {missed}")
     need("clean.md" not in out, f"values the dump does not hold were reported: {out.strip()!r}")
-    return "lines C and Z, a comma amount and a joined reference each found"
+    return "lines C and Z, a comma amount, a joined and a bare reference each found"
+
+
+def other_encoding_is_read():
+    """A leak saved as UTF-16, which some editors and exports write, is refused
+    in the working copy, the index and a pushed commit."""
+    with tempfile.TemporaryDirectory() as tmp:
+        base = gate_repo(tmp)
+        with open(os.path.join(tmp, "notes.txt"), "w", encoding="utf-16") as fh:
+            fh.write(f"sample {FAKE_REF}\n")
+        git(tmp, "add", "notes.txt")
+
+        def answer(*args):
+            with privacy_in(tmp, "no-dump-here.txt"), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                return verify_privacy.main(list(args))
+        got = {"working copy": answer(), "index": answer("--staged")}
+        git(tmp, "commit", "-q", "-m", "leak", "--no-verify")
+        git(tmp, "rm", "-q", "notes.txt")
+        git(tmp, "commit", "-q", "-m", "remove it")
+        need(answer() == 0, "the tree is clean, yet the plain run failed - wrong scenario")
+        got["pushed commit"] = answer("--commits", f"{base}..HEAD")
+    passed = [where for where, code in got.items() if code != 1]
+    need(not passed, f"a UTF-16 leak passed in the {passed}")
+    return "UTF-16 leak refused in the working copy, the index and a push"
 
 
 def bank_line_without_reference_found():
@@ -784,6 +829,7 @@ CASES = [
     ("names_and_tags_are_read", "LOTTO-0174", names_and_tags_are_read),
     ("unknown_option_refused", "LOTTO-0174", unknown_option_refused),
     ("every_board_and_amount_found", "LOTTO-0174", every_board_and_amount_found),
+    ("other_encoding_is_read", "LOTTO-0178", other_encoding_is_read),
     ("pasted_line_with_extra_words_found", "LOTTO-0131", pasted_line_with_extra_words_found),
     ("bank_line_without_reference_found", "LOTTO-0154", bank_line_without_reference_found),
     ("ci_output_is_withheld", "LOTTO-0174", ci_output_is_withheld),
@@ -798,6 +844,8 @@ BREAKS = {
     "docs_push_unread": "pushed_commits_are_read",
     "code_push_unread": "pushed_commits_are_read",
     "other_tip_gated": "tip_not_head_refused",
+    "secret_scan_dropped": "deletion_only_runs_scan_only",
+    "secret_scan_ignored": "deletion_only_runs_scan_only",
     "push_starts_no_gate": "push_starts_the_gate",
     "push_range_is_empty": "push_starts_the_gate",
     "hook_mode_unchecked": "unrunnable_hook_is_reported",
@@ -820,6 +868,8 @@ BREAKS = {
     "two_board_letters_only": "every_board_and_amount_found",
     "amount_without_commas": "every_board_and_amount_found",
     "reference_needs_a_space": "every_board_and_amount_found",
+    "bare_reference_unread": "every_board_and_amount_found",
+    "zero_bytes_kept": "other_encoding_is_read",
 }
 
 BROKEN = None
@@ -873,6 +923,10 @@ def _apply_break(name):
         verify_privacy.IDENTIFYING = (board, amount, *rest)
     elif name == "reference_needs_a_space":
         verify_privacy.REFERENCE = re.compile(r"\bVAS[0-9]{6,}", re.I)
+    elif name == "bare_reference_unread":
+        verify_privacy.BARE_NUMBER = re.compile(r"(?!)")
+    elif name == "zero_bytes_kept":
+        verify_privacy.as_text = lambda data: data.decode("utf-8", "replace")
     # hook_skips_check is applied inside its case, and SCRIPT_BREAKS by
     # script_text(), both to the scratch repository's copy.
 

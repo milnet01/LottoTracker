@@ -61,6 +61,9 @@ DUMP = os.path.join(ROOT, "lotto_sms_raw.txt")
 # before it: "ticket_" and a reference have no word boundary between them.
 SENTINEL = "VAS00000000000"
 REFERENCE = re.compile(r"VAS[0-9]{6,}", re.I)
+# A long number on its own: a reference pasted without its letters. Reported only
+# when the dump holds a reference of that number.
+BARE_NUMBER = re.compile(r"(?<![0-9])(?<!VAS)[0-9]{9,}", re.I)
 
 # Shapes that carry ticket identity: played board lines, and purchase headers
 # with their amount and game. The last four carry the bank's side (LOTTO-0154):
@@ -117,6 +120,16 @@ def dead_patterns(dump):
     return [p.pattern for p in IDENTIFYING if not p.search(dump)]
 
 
+def as_text(data):
+    """The bytes of a file as text to search.
+
+    Bytes that are not UTF-8 read as noise. Zero bytes are dropped, so plain text
+    saved as UTF-16, which puts one beside each letter, is read as well. The
+    inside of a compressed file is not read.
+    """
+    return data.replace(b"\0", b"").decode("utf-8", errors="replace")
+
+
 def read_text(rel, staged):
     """The text of tracked file `rel`: its working copy, or with `staged`
     the copy in git's index.
@@ -129,15 +142,15 @@ def read_text(rel, staged):
     <path>` hand a hook the temporary index they are about to commit.
     """
     if not staged:
-        with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as fh:
-            return fh.read()
+        with open(os.path.join(ROOT, rel), "rb") as fh:
+            return as_text(fh.read())
     out = subprocess.run(
         ["git", "-C", ROOT, "show", f":{rel}"], capture_output=True
     )
     if out.returncode != 0:
         # An OSError, so main() names and counts it like any unreadable file.
         raise OSError(f"git show :{rel} failed (rc={out.returncode})")
-    return out.stdout.decode("utf-8", errors="replace")
+    return as_text(out.stdout)
 
 
 def dump_hits(dump):
@@ -166,7 +179,7 @@ def scan(where, text, dump, hits):
             leaks += 1
     if dump is None:
         return leaks
-    found = set()
+    found = {n for n in set(BARE_NUMBER.findall(text)) if "VAS" + n in dump}
     for pattern, real in zip(IDENTIFYING, hits):
         lengths = {len(h) for h in real}
         for hit in set(pattern.findall(text)):
@@ -238,7 +251,7 @@ def pushed_texts(spec):
             seen.add((path, fields[3]))
             yield f"commit {short} file name", path
             yield (f"commit {short} {path}",
-                   git_out("cat-file", "blob", fields[3]).decode("utf-8", "replace"))
+                   as_text(git_out("cat-file", "blob", fields[3])))
 
 
 # The line `git commit -v` puts above the diff it shows, after a comment mark.
