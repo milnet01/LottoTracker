@@ -98,7 +98,9 @@ python3 tools/verify_boards.py    # INV-67, INV-68, INV-7's oversized half: a
                                   # is not checkable, never a loss. INV-166:
                                   # nor is one over a draw that could not be read.
                                   # INV-167: an archive draw ahead of the feed waits;
-                                  # --break/--list like verify_page
+                                  # INV-11: a ticket checkable in one pool only is
+                                  # reported so. verify_pools names a pool that lost
+                                  # its draws; --break/--list like verify_page
 python3 tools/verify_hooks.py     # LOTTO-0004: .githooks/pre-commit refuses a
                                   # commit carrying a reference, reading the
                                   # STAGED copy; commit-msg refuses one in the

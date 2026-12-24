@@ -220,6 +220,46 @@ def boardless_not_checkable():
     return "not checkable, with its own reason in the report, the entry and the banner"
 
 
+def _one_pool_undrawn():
+    """A Daily Lotto ticket in two pools, one with no draws, and a PowerBall one."""
+    both = _parse("4.50", "Daily Lotto Plus", "01 02 03 04 05")
+    assert [pf for pf, _ in both.pools] == [0, 1], f"entered pools {both.pools}"
+    return both, _parse(*PB_SIX)
+
+
+def gap_report_is_exact():
+    """INV-11: a ticket checkable in one pool only is reported as partly
+    uncheckable, and verify_pools' own comparison says when it is not."""
+    both, whole = _one_pool_undrawn()
+    kept = history._cache["daily", 1]
+    history._cache["daily", 1] = []
+    try:
+        tk = [both, whole, _parse(*PB_SEVEN)]
+        _lines, counts = check.uncheckable_report(tk)
+        partly, faults = verify_pools.gap_report_faults(tk, counts)
+    finally:
+        history._cache["daily", 1] = kept
+    assert partly == [both], f"{len(partly)} partly checkable tickets, want 1"
+    assert not faults, f"the report is wrong: {faults}"
+    assert counts["partly"] == [both], f"{len(counts['partly'])} reported partly, want 1"
+    return "one ticket partly uncheckable, one wholly, one neither"
+
+
+def lost_pool_is_named():
+    """verify_pools names a pool tickets were entered in that has no draws,
+    where dropping it from the sweep would check less and pass."""
+    tk = list(_one_pool_undrawn())
+    assert verify_pools.unreached_pools(tk) == [], "a pool with draws is called lost"
+    kept = history._cache["powerball", 0]
+    history._cache["powerball", 0] = []
+    try:
+        got = verify_pools.unreached_pools([*tk, _parse(*DAILY_SIX)])
+    finally:
+        history._cache["powerball", 0] = kept
+    assert [g[:2] for g in got] == [("powerball", 0)], f"lost pools: {got}"
+    return "a pool that lost its draws is named, a healthy one is not"
+
+
 def _daily_row(day, numbers="1 2 3 4 5", when=None):
     return {"winPoolName": "DAILY LOTTO", "wagerIssue": str(9000 + day),
             "winNumList": numbers.split(),
@@ -371,6 +411,8 @@ CASES = [
     ("odd_board_is_named", "INV-68", odd_board_is_named),
     ("early_reason_reads_as_a_date", "INV-68", early_reason_reads_as_a_date),
     ("boardless_not_checkable", "INV-165", boardless_not_checkable),
+    ("gap_report_is_exact", "INV-11", gap_report_is_exact),
+    ("lost_pool_is_named", "INV-26", lost_pool_is_named),
     ("unread_draw_not_skipped", "INV-166", unread_draw_not_skipped),
     ("archive_waits_for_the_feed", "INV-167", archive_waits_for_the_feed),
     ("gap_draw_is_not_the_old_era", "INV-31", gap_draw_is_not_the_old_era),
@@ -393,6 +435,8 @@ BREAKS = {
     "boardless_scored": "boardless_not_checkable",
     "boardless_misfiled": "boardless_not_checkable",
     "boardless_unnamed": "boardless_not_checkable",
+    "partly_unreported": "gap_report_is_exact",
+    "lost_pool_unsaid": "lost_pool_is_named",
     "hole_slid_over": "unread_draw_not_skipped",
     "undated_row_unmarked": "unread_draw_not_skipped",
     "unread_draw_misfiled": "unread_draw_not_skipped",
@@ -475,6 +519,15 @@ def _apply_break(name):
         real = serve.entry_reason
         serve.entry_reason = scoped(
             real, lambda t, rows: real(t, rows) if t.boards else None)
+    elif name == "partly_unreported":
+        real = check.uncheckable_report
+
+        def drops_partly(tk):
+            lines, counts = real(tk)
+            return lines, {**counts, "partly": []}
+        check.uncheckable_report = scoped(real, drops_partly)
+    elif name == "lost_pool_unsaid":
+        verify_pools.unreached_pools = scoped(verify_pools.unreached_pools, lambda tk: [])
     elif name == "hole_slid_over":
         history.crosses_hole = scoped(history.crosses_hole, lambda t, pf: False)
     elif name == "undated_row_unmarked":

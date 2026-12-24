@@ -160,6 +160,39 @@ def reaches(ticket, plus_flag):
             and not covers_hole(ticket, rows, holes))
 
 
+def gap_report_faults(tickets, counts):
+    """INV-11 -> (partly checkable tickets, what the report says wrongly).
+
+    Both lists are worked out here from reaches(), then the report's own must
+    name the same tickets: one left out is as wrong as one put in the other.
+    """
+    want = {"partly": [], "wholly": []}
+    for t in tickets:
+        reached = [reaches(t, pf) for pf, _ in t.pools]
+        if not all(reached):
+            want["partly" if any(reached) else "wholly"].append(t)
+    faults = []
+    for kind, mine in want.items():
+        theirs = counts[kind]
+        faults += [f"{t.ref}: {kind} uncheckable, and not reported so"
+                   for t in mine if t not in theirs]
+        faults += [f"{t.ref}: reported {kind} uncheckable, and is not"
+                   for t in theirs if t not in mine]
+    return want["partly"], faults
+
+
+def unreached_pools(tickets):
+    """The pools a readable ticket was entered in and no ticket's draws reach.
+
+    A pool that loses its draws leaves the sweep of live pools, so without
+    this nothing would say its divisions went unchecked.
+    """
+    entered = {(t.game, pf, pool) for t in tickets
+               if t.boards and not oversized(t) for pf, pool in t.pools}
+    return sorted(entered - {(t.game, pf, pool) for t in tickets
+                             for pf, pool in t.pools if reaches(t, pf)})
+
+
 # The Lotto divisions the probes below treat as the current set, and the
 # archive page they read: Division 8 spelled as a plain "2", as all three Lotto
 # pools' sampled pages spell it.
@@ -363,12 +396,9 @@ def main(argv=()):
     # derivation: a ticket with one checkable pool and one uncheckable one must
     # be reported as partly uncheckable and still scored on the rest.
     _, counts = uncheckable_report(tickets)
-    partly = [
-        t
-        for t in tickets
-        if any(reaches(t, pf) for pf, _ in t.pools)
-        and not all(reaches(t, pf) for pf, _ in t.pools)
-    ]
+    partly, faults = gap_report_faults(tickets, counts)
+    for fault in faults:
+        print(f"  GAP REPORT {fault}")
     # And a floor for this sweep, because `wrong` cannot be non-empty unless
     # `partly` is. The known population is the Daily Lotto Plus tickets older
     # than that pool's first listed draw (LOTTO-0085) - so a GAME_MAP or parse()
@@ -396,6 +426,7 @@ def main(argv=()):
     print(
         f"{len(partly)} partly-uncheckable tickets, {len(wrong)} reported as "
         f"wholly uncheckable, {len(double)} double-counted"
+        + (f", {len(faults)} misreported" if faults else "")
     )
 
     # INV-22 (LOTTO-0007a): a known win whose price cannot be looked up must
@@ -476,6 +507,10 @@ def main(argv=()):
     # of the spec has already demoted to a non-asserted figure.
     if not pools:
         print("  NO LIVE POOLS: nothing was checked for division-label reach")
+        vacuous += 1
+    for game, plus_flag, pool_id in unreached_pools(tickets):
+        print(f"  NO DRAWS {game}/{plus_flag} pool {pool_id}: tickets were entered "
+              f"in it and no draw reaches one, so it is not swept")
         vacuous += 1
     # The checks above filled the memos, from the recording in a replayed run,
     # and live() cannot reach past a memo.
@@ -702,6 +737,7 @@ def main(argv=()):
     return (
         0
         if bad == 0
+        and not faults
         and not wrong
         and not double
         and not unpriceable

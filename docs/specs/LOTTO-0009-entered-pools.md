@@ -548,8 +548,11 @@ a handle.
   *Test:* `python3 tools/verify_pools.py` → a second line of its own,
   `11 partly-uncheckable tickets, 0 reported as wholly uncheckable, 0 double-counted`.
   The script calls `check.py::uncheckable_report()` — the thing this invariant
-  is about (§4.6) — and asserts the two zero-terms; asserting only the
-  derivation would test a different claim from the one stated. The `11` is
+  is about (§4.6) — and asserts the two zero-terms, and that the report's
+  partly and wholly lists hold exactly the tickets its own derivation finds;
+  asserting only the derivation would test a different claim from the one
+  stated. `tools/verify_boards.py::gap_report_is_exact` holds the same over a
+  synthetic ticket (break `partly_unreported`). The `11` is
   informational and moves with the dump; it holds today because `daily/1` is the
   only pool with no results at all, every other pool sharing its game's earliest
   known draw (`lotto:0/1/2` share one date, `powerball:0/1` share another, and
@@ -726,7 +729,7 @@ Zero archive fetches in either run, as LOTTO-0001 §10 describes.
 | INV-8 | §5 command, `tickets.py::entered_pools()`; also `tools/verify_pools.py`, which compares every ticket's `pools` against its own derivation and fails on a mismatch |
 | INV-9 | §5 command, `tickets.py::entered_pools()`; `tools/verify_pools.py` additionally *reports* every name/price disagreement, without asserting on the count |
 | INV-10 | §5 command, `tickets.py::parse()` |
-| INV-11 | `tools/verify_pools.py` |
+| INV-11 | `tools/verify_pools.py`, and `tools/verify_boards.py::gap_report_is_exact` |
 | §4.2 price table fitting every ticket in the dump | `tools/verify_pools.py` |
 | §4.2 price table matching the operator's published prices | **nothing** — a table wrong in a way the dump cannot distinguish would pass |
 | §4.3 era taken from the purchase timestamp, not the start date | `tools/verify_pools.py` — it re-reads each SMS's epoch from the dump and fails any ticket whose `bought` differs, so a `load()` that stopped passing it (falling back to the start date, which is later on 319 of 558) is caught. `--era-audit` prints both figures |
