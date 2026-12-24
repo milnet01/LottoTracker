@@ -1397,9 +1397,11 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Source: review-code-2026-12-23.
   Priority: 3 — set by the review's calibrated severity.
 
-- 🚧 [LOTTO-0176] **The phone app must show today's answer and lose no reminder.**
+- ✅ [LOTTO-0176] **The phone app must show today's answer and lose no reminder.**
   Built 2026-12-24; waits for a test build to compile the Kotlin.
   Contract: docs/specs/LOTTO-0106-android-app.md INV-180 to INV-183.
+  Shipped 2026-12-24: the test build compiles the Kotlin and passes
+  tools/verify_apk.py. Not run on a phone.
   **Layman:** The phone app shows the right day's answer and no longer loses a buy-again reminder.
   Kind: fix.
   Source: review-code-2026-12-23.
