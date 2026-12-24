@@ -1480,9 +1480,11 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Source: review-code-2026-12-23.
   Priority: 4 — set by the review's calibrated severity.
 
-- 📋 [LOTTO-0185] **One message holding many large boards needs a total limit.**
+- ✅ [LOTTO-0185] **One message holding many large boards needs a total limit.**
   The limit is 20 numbers per board (INV-67); nothing
   limits the boards one message expands to.
+  Shipped 2026-12-24: the first line and the lines one ticket expands to
+  are bounded (tickets.py, INV-67).
   **Layman:** A made-up text with dozens of big boards could still use a lot of memory.
   Kind: fix.
   Source: review-code-2026-12-23.
@@ -1514,28 +1516,34 @@ Work this section before the rest of the roadmap. Each item comes from the four 
   Source: review-code-2026-12-23.
   Priority: 3 — set by the review's calibrated severity.
 
-- 📋 [LOTTO-0189] **A long message thread must be read to its end.**
+- ✅ [LOTTO-0189] **A long message thread must be read to its end.**
   watch_sms.py asks each thread once for 200 messages, then marks it
   collected. Also: --once reports success while the list still grows, the
   saved mark reaches the disk before the messages do, and a failed print
   can leave the watcher collecting nothing.
+  Shipped 2026-12-24. Contract: docs/specs/LOTTO-0003-live-sms-watch.md
+  INV-190. Not run against a phone: that a request stops at 200 messages
+  is from knowledge of KDE Connect, not measured here.
   **Layman:** If the bank's message thread is very long, a first import over Wi-Fi could miss the oldest tickets.
   Kind: fix.
   Source: review-code-2026-12-24.
   Priority: 2 — older tickets could be missed silently on a first import.
 
-- 📋 [LOTTO-0190] **A cable import must not count a ticket twice.**
+- ✅ [LOTTO-0190] **A cable import must not count a ticket twice.**
   tools/import_adb.py carries over a record the new stream holds in full,
   and repeats within the phone's own list are kept.
+  Shipped 2026-12-24. A message the watcher collects whole after a cut
+  import stays beside the cut copy until the next cable import.
   **Layman:** A message cut short by an earlier cable import could be kept beside its whole version, so the ticket counts twice.
   Kind: fix.
   Source: review-code-2026-12-24.
   Priority: 2 — the merge added by LOTTO-0170 can double a ticket.
 
-- 📋 [LOTTO-0191] **A board or prize page that is short must not read as a loss.**
+- ✅ [LOTTO-0191] **A board or prize page that is short must not read as a loss.**
   history.py scores a board with too few numbers; check.py scores two
   matches as a loss when a page lacks its Division 8 row, and its terminal
   report prints R0.00 when no ticket could be read.
+  Shipped 2026-12-24. Contract: INV-191. The real figures did not move.
   **Layman:** A ticket with a number missing, or a prize page with a row missing, could show as won nothing.
   Kind: fix.
   Source: review-code-2026-12-24.

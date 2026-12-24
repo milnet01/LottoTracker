@@ -46,6 +46,9 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   A ticket whose numbers could not be read now says "not checkable" instead of
   showing R0.00 won. No ticket is judged on the draw after one that could not
   be read. A Lotto board of more than 20 numbers is not checkable either.
+- **A short board or an incomplete prize page is not a loss** (LOTTO-0191)
+  A ticket whose board has too few numbers says "not checkable". The terminal
+  no longer prints totals when no ticket could be read.
 - **A prize is stored only once it is final** (LOTTO-0173)
   That is seven days after the draw. In the terminal, wins the bank has not
   paid have their own line and no longer count in the bank totals.
@@ -57,11 +60,16 @@ this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **One odd text message no longer stops the app** (LOTTO-0169)
   A message with an impossible date, amount or board could stop the tray and
-  the page. It is now refused, and the page and the tray say so.
+  the page. It is now refused, and the page and the tray say so. A very long
+  message can no longer keep the app busy either (LOTTO-0185).
 - **An interrupted import is finished by the next one** (LOTTO-0170)
   Older tickets could be missed for good before.
+- **A long conversation is read to its end** (LOTTO-0189)
+  Over Wi-Fi, the app asked for the newest 200 messages of a conversation and
+  no more.
 - **Importing by cable keeps the messages you already have** (LOTTO-0170)
-  It adds what the phone sends instead of replacing the saved messages.
+  It adds what the phone sends instead of replacing the saved messages. A copy
+  cut short, or sent twice, is not counted twice (LOTTO-0190).
 - **Other accounts on the computer cannot read your messages** (LOTTO-0171)
   Messages already saved are closed to them the next time the app starts.
 - **A ticket that arrives while the page updates is no longer left out**
